@@ -51,6 +51,7 @@ A project that pins its Node major (its test runner needs a feature of that majo
 - **Where it reads the pin**: `.nvmrc`, `.node-version`, the `nodejs` line of `.tool-versions`, and `engines.node` of `package.json`, at the root and in each workspace. `engines` counts when it names one major (`24`, `24.x`, `^24.1`, `~24`); a `>=20` floor is compared as a floor; any other range is not read. An alias such as `lts/*` is noted as unread. A `FROM` line of an image is not read: a multi-stage build pins several things, and the image is not where the gate runs.
 - **What it does**: a note, `runtime mismatch: node 22 running, the project pins 24 (.nvmrc)`, and on a runner a warning annotation. Never a failure: the gate cannot switch runtimes, and a check that turned red on the calendar of Node releases would be silenced. The project's own tests (`50-project.sh`) still run; their result under that runtime is not one.
 - **NA-2 still runs**: the kit's scripts need Node 20 or later, whatever the project pins.
+- **A test matrix** that runs other majors on purpose gets the note and the annotation on those legs: there the mismatch is intended, and the line can be read past.
 
 ### Other package managers
 

@@ -413,6 +413,9 @@ test('dependency freezes: due, overdue, behind their bound, unreadable', () => i
   assert.match(freezeLines(reg, now, new Map([[key, { used: 2, latest: 5 }]]))[0], /@​acme\/tool is \*\*3 major\(s\) behind\*\* \(2 in use, 5 published\), the freeze allows 1/);
   assert.deepEqual(freezeLines(reg, now, new Map([[key, { used: 4, latest: 5 }]])), [], 'within its bound');
   assert.match(freezeLines(reg, now, new Map([[key, { error: 'the registry answered 503' }]]))[0], /could not be read \(the registry answered 503\)/);
+  const both = freezeLines({ freezes: [{ ...tracked, review_by: '2030-02-01' }] }, now, new Map([[key, { used: 1, latest: 5 }]]));
+  assert.equal(both.length, 1, 'one line per freeze, overdue and behind');
+  assert.match(both[0], /overdue since 2030-02-01.*; .*4 major\(s\) behind/);
   assert.match(freezeLines({ error: 'not valid JSON' }, now)[0], /cannot be read \(not valid JSON\): run the gate/);
   assert.doesNotMatch(freezeLines({ freezes: [f({ dependency: '@scope/`x`', review_by: '2030-02-01' })] }, now)[0], /`x`|@scope/, 'no mention, no code span opened');
   const d = buildDigest({ now, prs: [], alerts: [], deadlines: [], schedules: [], mainCi: null, ...res, freezes: { freezes: [f({ review_by: '2030-02-01' })] } });

@@ -8,7 +8,8 @@
 #         that is missing, or that names an earlier head, is a record to
 #         write or to renew. It shows that a statement was made; it does not
 #         prove the passes were good.
-#   RR-2  in that section, a pass written as not run is either one the tier
+#   RR-2  in that section, a pass written as not run (or skipped, not
+#         performed, omitted, did not run) is either one the tier
 #         does not ask for, said on its line ("not required"), or covered by
 #         a `Derogation:` line with its reason: one such line per pass. Which
 #         passes a tier asks for is the project's chain, not something a
@@ -86,9 +87,13 @@ fi
 # is untrusted). "not run" and "not-run", any case; "not running" is not one.
 if [ "$found" -gt 0 ]; then
   lc=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z')
-  dero='^[[:space:]]*([-*+][[:space:]]+)?(\*\*)?derogation(\*\*)?:(\*\*)?[[:space:]]*[^[:space:]]'
-  skipped=$(printf '%s\n' "$lc" | grep -v -E "$dero" | grep -E '(^|[^a-z])not[ -]run([^a-z]|$)' | grep -v -c -E 'not[ -]run([^a-z].*)?not required' || true)
-  derogations=$(printf '%s\n' "$lc" | grep -c -E "$dero" || true)
+  # A derogation line: a plain line, a bullet, a numbered item or a table
+  # cell, with a reason that is not a placeholder (none, n/a, -).
+  dero='^[[:space:]]*([-*+][[:space:]]+|[0-9]+\.[[:space:]]+|\|[[:space:]]*)?(\*\*)?derogation(\*\*)?:(\*\*)?[[:space:]]*[^[:space:]]'
+  placeholder='derogation(\*\*)?:(\*\*)?[[:space:]]*(none|n/?a|-+|no|nil)[[:space:].|]*$'
+  skip='(^|[^a-z])(not[ -]run|skipped|not performed|omitted|did ?n.t run)([^a-z]|$)'
+  skipped=$(printf '%s\n' "$lc" | grep -v -E "$dero" | grep -E "$skip" | grep -v -c -E '(not[ -]run|skipped|not performed|omitted|did ?n.t run)([^a-z].*)?not required' || true)
+  derogations=$(printf '%s\n' "$lc" | grep -E "$dero" | grep -v -c -E "$placeholder" || true)
   if [ "$skipped" -eq 0 ]; then
     ok "RR-2: no pass marked not run without a reason the tier gives"
   elif [ "$derogations" -ge "$skipped" ]; then

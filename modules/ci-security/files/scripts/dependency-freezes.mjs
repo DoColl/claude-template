@@ -59,7 +59,7 @@ export function readIgnores(yml) {
   if (raw.some((l) => /\t/.test(l.replace(/#.*$/, '')))) throw new Error('dependabot.yml: a tab in the indentation, which this reader does not read');
   // A quoted value holding ` #` would be cut by the comment stripping below: refused.
   raw.forEach((l, i) => {
-    if (/(['"])[^'"]*\s#[^'"]*\1/.test(l)) throw new Error(`dependabot.yml line ${i + 1}: a quoted value holding " #", which this reader does not read`);
+    if (!/^\s*#/.test(l) && /(:|^\s*-)\s+(['"])[^'"]*\s#/.test(l)) throw new Error(`dependabot.yml line ${i + 1}: a quoted value holding " #", which this reader does not read`);
   });
   // Comments go: a `#` at the start or after a space.
   const lines = raw.map((l) => l.replace(/(^|\s)#.*$/, '').replace(/\s+$/, ''));
@@ -75,6 +75,9 @@ export function readIgnores(yml) {
     if (lines.some((l) => /^["']?updates["']?\s*:/.test(l))) throw new Error('dependabot.yml: `updates` written as a flow list, which this reader does not read');
     return [];
   }
+  // A second YAML document is not read: refused rather than merged into the last block.
+  const docMark = lines.findIndex((l, i) => i > top && /^(---|\.\.\.)(\s|$)/.test(l));
+  if (docMark !== -1) throw new Error(`dependabot.yml line ${docMark + 1}: a second YAML document, which this reader does not read`);
   // The update blocks: list items under `updates:`.
   const blocks = [];
   let itemIndent = null;

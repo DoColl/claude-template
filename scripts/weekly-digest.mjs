@@ -320,18 +320,18 @@ export function freezeLines(register, now, lags = new Map()) {
     // A date that does not exist (2030-02-30) does not round-trip: no date.
     const real = due && !Number.isNaN(due.getTime()) && isoDay(due) === f.review_by;
     const days = real ? Math.round((due - today) / DAY) : null;
-    if (days === null) lines.push(`- [ ] freeze of ${what}: no review date this digest reads — run the gate (DF-2)`);
-    else if (days < 0) lines.push(`- [ ] freeze of ${what}: **review overdue since ${f.review_by}** — look at it again, then move the date or lift the ignore`);
-    else if (days <= FREEZE_SOON_DAYS) lines.push(`- [ ] freeze of ${what}: review due ${f.review_by}`);
+    // One line per freeze, whatever it waits for: the digest counts decisions.
+    const parts = [];
+    if (days === null) parts.push('no review date this digest reads — run the gate (DF-2)');
+    else if (days < 0) parts.push(`**review overdue since ${f.review_by}** — look at it again, then move the date or lift the ignore`);
+    else if (days <= FREEZE_SOON_DAYS) parts.push(`review due ${f.review_by}`);
     const track = f.track;
-    if (!track) continue;
-    const lag = lags.get(freezeKey(f));
-    if (!lag) continue;
-    if (lag.error) { lines.push(`- [ ] freeze of ${what}: the lag of ${plain(track.package)} could not be read (${lag.error})`); continue; }
-    const behind = lag.latest - lag.used;
-    if (behind > track.max_majors_behind) {
-      lines.push(`- [ ] freeze of ${what}: ${plain(track.package)} is **${behind} major(s) behind** (${lag.used} in use, ${lag.latest} published), the freeze allows ${track.max_majors_behind}`);
+    const lag = track ? lags.get(freezeKey(f)) : null;
+    if (lag?.error) parts.push(`the lag of ${plain(track.package)} could not be read (${lag.error})`);
+    else if (lag && lag.latest - lag.used > track.max_majors_behind) {
+      parts.push(`${plain(track.package)} is **${lag.latest - lag.used} major(s) behind** (${lag.used} in use, ${lag.latest} published), the freeze allows ${track.max_majors_behind}`);
     }
+    if (parts.length) lines.push(`- [ ] freeze of ${what}: ${parts.join('; ')}`);
   }
   return lines;
 }

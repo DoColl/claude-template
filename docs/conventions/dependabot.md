@@ -39,14 +39,14 @@ An `ignore` entry removes the only signal that a dependency is falling behind. W
 }
 ```
 
-- **`ecosystem`, `directory`, `dependency`** spell the `package-ecosystem`, the `directory` and the `dependency-name` of the ignore entry (`/app/` and `/app` are the same directory). One freeze per entry; one entry per freeze.
+- **`ecosystem`, `directory`, `dependency`** spell the `package-ecosystem`, the `directory` and the `dependency-name` of the ignore entry (`/app/` and `/app` are the same directory). One freeze per ecosystem, directory and dependency: the same ignore in two blocks of that directory (another `target-branch`) shares one freeze, with one reason and one date.
 - **`reason`** — why it is frozen, and what would lift it.
 - **`review_by`** — `YYYY-MM-DD`, at most 366 days ahead: an edit cannot push the review out of sight. Past that date the freeze still holds; it is reported, not enforced (below).
 - **`track`** (optional, npm only) — one package whose lag the freeze bounds, `max_majors_behind` from 0 to 3. A scheduled report can compare the major in the lockfile with the latest published one.
 
 **DF-2** fails when an ignore entry has no freeze, a freeze matches no ignore entry, or a freeze is malformed (a missing field, an unknown key, a date that is not one or is too far ahead). A review date that has passed is a note on every run, never a failure: the gate must not turn red on a calendar date.
 
-**The reader of `dependabot.yml` fails closed.** It reads the block style Dependabot documents for `ignore` — a list of mappings with `dependency-name`, `versions` and `update-types`, each value a scalar, a one-line `[…]` list or a block list — and refuses anything else with the line: a flow-style `ignore`, an anchor, an alias or a merge key, an unknown key, an entry with no single `dependency-name`, an `ignore` in a block with `directories` (give each directory its own block). An entry it could not read would be an ignore with no freeze.
+**The reader of `dependabot.yml` fails closed.** It reads the block style Dependabot documents for `ignore` — a list of mappings with `dependency-name`, `versions` and `update-types`, each value a scalar, a one-line `[…]` list or a block list — and refuses anything else with the line: a flow-style `ignore`, an anchor, an alias or a merge key, an unknown key, an entry with no single `dependency-name`, an `ignore` in a block with `directories` (give each directory its own block), a key written twice in a block, a quoted value holding ` #`, a second YAML document. An entry it could not read would be an ignore with no freeze.
 
 ### Blind spots
 
