@@ -79,14 +79,14 @@ node /path/to/claude-template/bin/harness.mjs show . scripts/security-checks.sh 
 | `parallel-sessions` | day 1, opt-in, when several sessions share the repository | a read-only report of how far a branch is behind the default branch and which files it shares with the branches of the other worktrees, a skill to sync and to warn another session, a commented `.worktreeinclude`, and a guard that keeps session worktrees out of git |
 | `agents` | day 1 | `implementer`, `verifier`, `doc-sync` and `reviewer` agents, and the tested Bash allowlist that confines the read-only ones |
 | `security-review` | day 1 | `security-reviewer` agent (fresh context, read-only), the project review skill, and a check that Claude Code plugins stay at the commit that was reviewed |
-| `ci-security` | first CI | `security.yml` in two tiers, GitHub Actions rules with zizmor at zero, pinned scanners, a Dependabot skeleton |
+| `ci-security` | first CI | `security.yml` in two tiers, GitHub Actions rules with zizmor at zero, pinned scanners, a Dependabot skeleton whose `ignore` entries each need a dated, justified freeze (DF-2) |
 | `ci-workflow` | first CI, when the project has no CI workflow yet | a seed `ci.yml` that runs on every pull request with no path filter: its first job calls `security.yml`, and a `changes` job lets the costly jobs skip on documentation (CW-1..3) |
 | `node-audit` | first CI, Node projects | an `npm audit` gate with per-advisory derogations, and a note when the Node major running is not the one the project pins |
 | `auto-merge` | pull-request flow | unattended squash-merge on green CI (and a green automated review where `claude-review` is installed), with the gates that hold instruction files, CI-session branches, risky bumps and — once the project names its tests — changes that delete or rewrite existing test lines, for a human |
 | `claude-review` | pull-request flow | an automated, read-only Claude review of every code pull request, started once its CI is green; with `auto-merge`, a merge waits for CI and the review |
 | `claude-rework` | pull-request flow | when the review holds a pull request, a read-and-edit-only Claude session proposes a fix of its blocking findings as a pull request into the held one, pushed by a job without Claude; two attempts, then `needs-human` |
 | `ready-on-green` | pull-request flow, without `auto-merge` | a draft pull request is marked ready for review once its CI run is green; nothing is merged |
-| `weekly-digest` | pull-request flow | one issue a week listing what waits on a human |
+| `weekly-digest` | pull-request flow | one issue a week listing what waits on a human, dependency freezes due for review included |
 | `eco-design` | pull-request flow | the green-claude audit (eco-design rules drawn from RGESN and GR491) of what each pull request changes, at a pinned commit: annotations and a job summary for the findings it adds, a failing check past a level you set |
 | `claude-ci` | on demand | `@claude` on plain issues of a private repository, with the job token only |
 | `openspec` | on demand | the OpenSpec convention (specs for current behaviour, changes for work in flight) and its validation guard |

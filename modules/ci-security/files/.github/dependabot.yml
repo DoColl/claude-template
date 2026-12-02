@@ -74,7 +74,7 @@ updates:
   #       update-types: [minor]
   #   # `ignore` holds the deliberate pins only — a major that is a migration
   #   # to schedule, a set of packages that must move together — each with
-  #   # its reason:
+  #   # its reason, and its freeze in scripts/dependency-freezes.json (DF-2):
   #   # ignore:
   #   #   - dependency-name: typescript
   #   #     update-types: [version-update:semver-major]
