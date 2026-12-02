@@ -2333,3 +2333,42 @@ test("RR-1..2: a pull request description without a current review record, or wi
   assert.equal(rr({ PR_BODY_FILE: path.join(dir, "missing.md") }).status, 1, "a named file that does not exist is an error");
   assert.equal(rr({ PR_HEAD_SHA: "zz", PR_BODY: good }).status, 1, "a head that is not a hash is an error");
 });
+
+// NA-3: the Node major running against the project's pin. A mismatch is a note, never a failure: the tests that
+// fail under another major are not results, and the line says so. Each row writes the pin files, then reads NA-3.
+test("NA-3: a Node runtime other than the pinned major is noted, never a failure", () => {
+  if (!kit.modules.has("node-audit")) return;
+  const dir = tmp();
+  install(dir, ["node-audit"]);
+  const major = Number(process.versions.node.split(".")[0]);
+  const pinFiles = [".nvmrc", ".node-version", ".tool-versions", "package.json"];
+  // NA-3 alone: the guard up to NA-2, whose self-test takes seconds a row and is tested by itself.
+  const guard = read(dir, "scripts/guards.d/35-node-audit.sh");
+  const cut = guard.indexOf("if selftest=");
+  assert.ok(cut > 0 && guard.indexOf("# ─── NA-3") < cut, "NA-3 runs before NA-2");
+  write(dir, "scripts/guards.d/na3-only.sh", `${guard.slice(0, cut)}finish\n`);
+  const na3 = (files) => {
+    for (const f of pinFiles) fs.rmSync(path.join(dir, f), { force: true });
+    for (const [f, text] of Object.entries(files)) write(dir, f, text);
+    const r = run(dir, "bash", ["scripts/guards.d/na3-only.sh"], { env: { ...ENV, CI: "", GITHUB_ACTIONS: "" } });
+    assert.equal(r.status, 0, `NA-3 never fails the guard:\n${output(r)}`);
+    return r.stdout.split("\n").filter((l) => /NA-3/.test(l)).join("\n");
+  };
+  const rows = [
+    [{}, /ok +NA-3: no Node major pinned/, "nothing pinned"],
+    [{ ".nvmrc": `${major}\n` }, /ok +NA-3: node \d+ running, as the project pins it/, "the same major"],
+    [{ ".nvmrc": `v${major}.1.2\n` }, /ok +NA-3/, "a full version with v"],
+    [{ ".node-version": `${major + 1}\n` }, new RegExp(`note +NA-3: runtime mismatch: node ${major} running, the project pins ${major + 1} \\(\\.node-version\\)`), "another major"],
+    [{ ".tool-versions": `python 3.12\nnodejs ${major - 1}.4.0\n` }, /runtime mismatch.*\(\.tool-versions\)/, "a nodejs line of .tool-versions"],
+    [{ "package.json": JSON.stringify({ engines: { node: `^${major}.2` } }) }, /ok +NA-3/, "engines with a caret"],
+    [{ "package.json": JSON.stringify({ engines: { node: `${major + 3}.x` } }) }, /runtime mismatch.*package\.json engines/, "engines with .x"],
+    [{ "package.json": JSON.stringify({ engines: { node: `>=${major + 1}` } }) }, new RegExp(`pins ${major + 1} or later`), "a floor above"],
+    [{ "package.json": JSON.stringify({ engines: { node: ">=18" } }) }, /ok +NA-3/, "a floor below"],
+    [{ "package.json": JSON.stringify({ engines: { node: "18 || 20" } }) }, /ok +NA-3: no Node major pinned/, "a range it does not read"],
+    [{ ".nvmrc": "lts/*\n" }, /note +NA-3: \.nvmrc holds no version number/, "an alias"],
+  ];
+  for (const [files, re, why] of rows) assert.match(na3(files), re, why);
+  assert.equal(na3({ ".nvmrc": `${major + 1}\n`, "package.json": JSON.stringify({ engines: { node: `${major + 1}` } }) }).split("\n").length, 1, "one line for every pin that differs");
+  const r = run(dir, "bash", ["scripts/guards.d/na3-only.sh"], { env: { ...ENV, GITHUB_ACTIONS: "true" } });
+  assert.match(r.stdout, /^::warning::NA-3: runtime mismatch/m, "a warning annotation on a runner");
+});

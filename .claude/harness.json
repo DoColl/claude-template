@@ -58,7 +58,7 @@
     },
     "docs/conventions/local-gate.md": {
       "module": "core",
-      "sha256": "ddf8d50472529da6d9d9433c65ccbc69b3722d5257e72e23153d3d31c2ab966a"
+      "sha256": "c5b1c3491f6bd04850959d9cf6b1a97639fc016f9e94b90339cce4523b8632af"
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",

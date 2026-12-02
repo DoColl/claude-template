@@ -1,7 +1,7 @@
 {
   "id": "node-audit",
   "title": "npm audit gate with per-advisory derogations",
-  "summary": "For Node projects: scripts/audit-gate.mjs fails the gate on any high+ advisory of the lockfiles (NA-1), with an allowlist that accepts one advisory for one package, with a reason and a review date.",
+  "summary": "For Node projects: scripts/audit-gate.mjs fails the gate on any high+ advisory of the lockfiles (NA-1), with an allowlist that accepts one advisory for one package, with a reason and a review date; NA-3 notes a Node major other than the one the project pins.",
   "phase": "first-ci",
   "order": 35,
   "requires": ["core"],
