@@ -1063,7 +1063,7 @@ test("git-hooks, core: the gate never writes to the repository through an inheri
   const dir = tmp();
   install(dir, ["git-hooks"]);
   // A project guard that builds a scratch repository and, when asked, sources _lib.sh first.
-  write(dir, "scripts/guards.d/97-scratch.sh", '#!/usr/bin/env bash\n[ -n "${WITH_LIB:-}" ] && . "$(dirname "$0")/_lib.sh"\nd=$(mktemp -d) && cd "$d" && git init -q && git tag scratch-probe 2>/dev/null\nexit 0\n', 0o755);
+  write(dir, "scripts/guards.d/97-scratch.sh", '#!/usr/bin/env bash\n[ -n "${WITH_LIB:-}" ] && . "$(dirname "$0")/_lib.sh"\nd=$(mktemp -d) && trap \'rm -rf "$d"\' EXIT && cd "$d" && git init -q && git tag scratch-probe 2>/dev/null\nexit 0\n', 0o755);
   const env = { ...ENV, CI: "", GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
   const git = (cwd, ...args) => { const r = run(cwd, "git", ["-c", "commit.gpgsign=false", ...args], { env }); assert.equal(r.status, 0, `git ${args.join(" ")}\n${output(r)}`); return r.stdout.trim(); };
   git(dir, "init", "-q", "-b", "main"); git(dir, "add", "-A"); git(dir, "commit", "-qm", "base");
@@ -1087,6 +1087,18 @@ test("git-hooks, core: the gate never writes to the repository through an inheri
   // A guard started on its own, through _lib.sh.
   run(wt, "bash", ["scripts/guards.d/97-scratch.sh"], { env: { ...env, GIT_DIR: gitDir, WITH_LIB: "1" } });
   intact("a guard alone under GIT_DIR");
+  // The hook on its own: in front of a gate that clears nothing, it hands over no GIT_DIR.
+  const probe = path.join(tmp(), "seen");
+  write(wt, "scripts/security-checks.sh", `#!/usr/bin/env bash\nprintf '%s' "\${GIT_DIR-}" > ${JSON.stringify(probe)}\n`, 0o755);
+  git(wt, "commit", "-qam", "stub gate"); git(wt, "push", "-q", "origin", "topic");
+  assert.equal(fs.readFileSync(probe, "utf8"), "", "the hook handed GIT_DIR to the gate");
+  git(wt, "checkout", "-q", "HEAD~1", "--", "scripts/security-checks.sh"); git(wt, "commit", "-qam", "real gate");
+  // A gate pointed at another work tree refuses rather than pass without a repository.
+  const other = tmp(); git(other, "init", "-q", "-b", "main"); git(other, "commit", "-q", "--allow-empty", "-m", "o");
+  const elsewhere = run(wt, "bash", ["scripts/security-checks.sh", "--offline"], { env: { ...env, GIT_DIR: path.join(other, ".git"), GIT_WORK_TREE: other } });
+  assert.equal(elsewhere.status, 1, output(elsewhere));
+  assert.match(elsewhere.stderr, /git was pointed at /);
+  intact("a gate pointed elsewhere");
 });
 
 // The kit installs part of itself at its root, so that its guards and workflows run somewhere. Those copies are
