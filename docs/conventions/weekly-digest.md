@@ -26,6 +26,7 @@ Once a week (cron `41 5 * * 5`, Friday morning UTC unless you change it — nomi
 | Scheduled runs | the latest CI run of the default branch itself is not green (pull-request runs from a fork branch of the same name are ignored); a scheduled workflow's last scheduled run failed, or is older than its slack, or does not exist once the workflow itself is older than its slack |
 | Dependabot alerts | an open issue labelled `dependabot-alert` that has been open for 7 days or more |
 | Deadlines | an open issue labelled `deadline` whose body has a `Due: YYYY-MM-DD` line that is past (the day itself is not overdue) or within 7 days, or that has the label and no such line |
+| Dependency freezes | only where the project keeps `scripts/dependency-freezes.json`: a freeze whose `review_by` is past or within 30 days, or has no date the digest reads; a freeze that tracks an npm package whose latest published major is further ahead of the major in the lockfile than its `max_majors_behind`; a lag that could not be read; a register that cannot be read (one line) |
 
 Output: one issue labelled `weekly-digest`, **assigned to the repository owner** — the assignment is what makes GitHub notify; an owner that cannot be assigned (an organisation, a renamed login) gets the issue unassigned, with a warning in the run. Its title carries the count. The previous open digest is commented "Superseded by #N" and closed. With nothing to report, no issue is opened and the previous one is closed. The digest never comments on a pull request, never merges, never dispatches anything.
 
@@ -36,7 +37,7 @@ Output: one issue labelled `weekly-digest`, **assigned to the repository owner**
 - **Dated follow-ups are issues**, labelled `deadline`, with a `Due: YYYY-MM-DD` line in the body — not a list in a Markdown file. A list in a review document drifts silently; an issue with a date ends up in the digest.
 - **External text goes through `safeText`.** Titles of pull requests and issues are written by whoever opened them: `@` is broken with a zero-width space so the digest never mentions anyone (a title such as "bump @types/node" would), line breaks are joined, the length is capped.
 - **Titles only, never bodies.** The body of a pull request or of an alert is third-party text (an advisory summary, the description of a pull request from a fork). Copying it into the digest would carry it into an issue that other automation may read. `deadline` bodies are read for the date and nothing else. If a CI agent answers mentions on issues in this repository, it must refuse `weekly-digest` issues before the repository accepts pull requests from forks: their titles land there.
-- **The job token only.** `contents`, `pull-requests` and `actions` read, `issues` write. Dependabot alerts are read through their issues, so no personal access token is needed.
+- **The job token only.** `contents`, `pull-requests` and `actions` read, `issues` write. Dependabot alerts are read through their issues, so no personal access token is needed. The only request outside GitHub is the npm registry's public document for a package a dependency freeze tracks, sent with no credential.
 
 ### Settings
 
@@ -63,6 +64,15 @@ A CI workflow that skips Markdown also skips `CLAUDE.md` and the agent definitio
 
 So the digest also reads the CI workflow, found by the name in `ciWorkflow`: in its `pull_request` trigger, the `paths` entries that follow the last `!` exclusion are the paths taken back. A pull request touching one of them is expected to have a run, whatever the docs-only set says. Read are a block list or a one-line `[…]` list, either line ending, with patterns made of ASCII letters and digits, `_ . - @ /`, `*` and `**`. What falls outside fails WD-1 with a pointer to `ciAlsoRunsOn`, rather than being ignored: another pattern character, a `paths` value written another way (a list over several lines, an alias), a `pull_request` written as a flow mapping, and a path taken back before a later exclusion — GitHub weighs each path against the entries in order and the last match decides, so a later `!` that does not match the path leaves it taken back, while "after the last exclusion" would drop it. A trigger that takes nothing back — no exclusion, `paths-ignore`, no `paths` at all — changes nothing.
 
+### Dependency freezes
+
+A dependency bot's `ignore` entry silences the only signal that a frozen dependency is falling behind. Where the project keeps a register of those freezes, `scripts/dependency-freezes.json` (each with a reason and a `review_by` date; its own gate checks the shape), the digest is where a lapsed date shows: the gate only notes it, since a check that turned red on a calendar date would block every pull request for a reason none of them caused.
+
+- **Review dates**: past, or within 30 days.
+- **Lag**: a freeze with `track: { package, max_majors_behind }` names one npm package. The digest reads its major in the `package-lock.json` of the freeze's directory and the major of the `latest` tag on the public npm registry (`registry.npmjs.org`, the abbreviated document, no credential), and lists the freeze when the gap is larger than the bound. A missing lockfile, a package not in it, a registry that fails or does not answer in 15 s: one line saying so, never a failed digest. A directory that leaves the repository (`..`) is not read.
+- **Text from the register** (dependency names, directories, packages) goes through `safeText`, and backticks become quotes. The reasons are not copied.
+- Without the register, no section and no request to the registry.
+
 ### What feeds the alerts section
 
 GitHub does not open issues for Dependabot alerts. The section lists issues labelled `dependabot-alert`, which a separate workflow has to create by mirroring the alerts (it needs a credential allowed to read them). The kit does not ship that workflow: without one, the section stays empty and costs nothing.
@@ -78,4 +88,5 @@ GitHub does not open issues for Dependabot alerts. The section lists issues labe
 - First live run, on the kit's own repository (§ Status): the scheduled trigger, the reads, the labels and the issue worked; nothing in the digest changed.
 - The docs-only set is built in (`DEFAULT_DOCS_RE`) whether or not `auto-merge.yml` is installed: that workflow no longer has a documentation job to read it from. A docs-only pull request with no CI run, where it is installed, is listed with the fix rather than as a merge to check. Unit-tested only.
 - Its job runs on the runner the installation value `LIGHT_RUNNER` names, `ubuntu-slim` by default (`README.md` of the kit, § Actions minutes): every job is billed rounded up to the minute, and that one-CPU runner costs less. Not run live on that runner.
+- Dependency freezes: where the project keeps `scripts/dependency-freezes.json`, the digest lists freezes due for review and tracked packages behind their bound. A frozen framework had fallen four majors behind, unnoticed, until an advisory with no fix on its line turned the audit gate red. Unit-tested only (dates, lag, unreadable register, mention-proof text); the lockfile and registry reads have not run live.
 - A scheduled workflow younger than its slack, with no scheduled run yet, is no longer listed as "no scheduled run found": a weekly workflow added two days before the digest's day had been reported as a fault. Unit-tested only; the read of the workflow's `created_at` has not run live.

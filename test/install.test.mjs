@@ -2275,7 +2275,7 @@ test("ci-security: GA-2 runs zizmor only from an archive that matches its pinned
 
 // The review record of a pull request description (RR-1): advisory, skipped when no description is given, and
 // red only when REVIEW_RECORD=enforce is set. The description is read from a file or from PR_BODY, never printed.
-test("RR-1: a pull request description without a current review record is noted, and refused when enforced", () => {
+test("RR-1..2: a pull request description without a current review record, or with a required pass skipped, is noted, and refused when enforced", () => {
   const dir = tmp();
   install(dir, []);
   const head = "0123456789abcdef0123456789abcdef01234567";
@@ -2308,7 +2308,74 @@ test("RR-1: a pull request description without a current review record is noted,
     r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
     assert.equal(r.status, 1, `${why}: the same from PR_BODY`);
   }
+  // RR-2: a pass written as not run says "not required" on its line, or a Derogation: line covers it. Counts only are printed.
+  const rec = (...lines) => `## Review record\n\nTier 2 on ${head.slice(0, 9)}.\n${lines.join("\n")}\n`;
+  const skips = [
+    [rec("- security review: done", "- general review: not run (small change)"), false, "a required pass skipped for proportion"],
+    [rec("- general review: Not-Run"), false, "not-run, any case"],
+    [rec("- general review: not run", "- simplify: not run", "- Derogation: general review — the owner's reason"), false, "two skipped, one derogation"],
+    [rec("- general review: not run", "Derogation:"), false, "a derogation with no reason"],
+    [rec("- general review: not run", "## Notes", "Derogation: general review — the owner's reason"), false, "a derogation after the section ended"],
+    [rec("- /code-review: not run, not required by tier 2", "- /simplify: not run — not required: no new code"), true, "passes the tier does not ask for"],
+    [rec("- general review: not run", "- **Derogation:** general review — the owner's reason"), true, "a derogation, in bold"],
+    [rec("- general review: not run", "* derogation: general review not run — the owner's reason"), true, "a derogation line that repeats \"not run\" counts once"],
+    [rec("- the security pass is not running twice: done once"), true, "not running is not \"not run\""],
+    [rec("- general review (not required by tier 1 only): not run"), false, "\"not required\" before the \"not run\""],
+    [rec("- general review: skipped (small change)"), false, "skipped"],
+    [rec("- general review: didn't run"), false, "didn't run"],
+    [rec("- general review: not run", "- Derogation: none"), false, "a placeholder derogation"],
+    [rec("- general review: not run", "| Derogation: n/a |"), false, "a placeholder in a table cell"],
+    [rec("- general review: not run", "1. Derogation: general review — the owner's reason"), true, "a derogation as a numbered item"],
+    [rec("- /simplify: skipped — not required: no new code"), true, "skipped, not required"],
+  ];
+  for (const [body, pass, why] of skips) {
+    let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });
+    assert.equal(r.status, 0, `${why}: advisory by default\n${output(r)}`);
+    assert.match(r.stdout, pass ? /ok +RR-2/ : /RR-2: .*advisory/, why);
+    r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
+    assert.equal(r.status, pass ? 0 : 1, `${why}, enforced\n${output(r)}`);
+    assert.doesNotMatch(output(r), /small change|the owner.s reason|general review|Not-Run/, `${why}: the description is never printed`);
+  }
   assert.equal(rr({ PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" }).status, 1, "a pull request with an empty description has no record");
   assert.equal(rr({ PR_BODY_FILE: path.join(dir, "missing.md") }).status, 1, "a named file that does not exist is an error");
   assert.equal(rr({ PR_HEAD_SHA: "zz", PR_BODY: good }).status, 1, "a head that is not a hash is an error");
+});
+
+// NA-3: the Node major running against the project's pin. A mismatch is a note, never a failure: the tests that
+// fail under another major are not results, and the line says so. Each row writes the pin files, then reads NA-3.
+test("NA-3: a Node runtime other than the pinned major is noted, never a failure", () => {
+  if (!kit.modules.has("node-audit")) return;
+  const dir = tmp();
+  install(dir, ["node-audit"]);
+  const major = Number(process.versions.node.split(".")[0]);
+  const pinFiles = [".nvmrc", ".node-version", ".tool-versions", "package.json"];
+  // NA-3 alone: the guard up to NA-2, whose self-test takes seconds a row and is tested by itself.
+  const guard = read(dir, "scripts/guards.d/35-node-audit.sh");
+  const cut = guard.indexOf("if selftest=");
+  assert.ok(cut > 0 && guard.indexOf("# ─── NA-3") < cut, "NA-3 runs before NA-2");
+  write(dir, "scripts/guards.d/na3-only.sh", `${guard.slice(0, cut)}finish\n`);
+  const na3 = (files) => {
+    for (const f of pinFiles) fs.rmSync(path.join(dir, f), { force: true });
+    for (const [f, text] of Object.entries(files)) write(dir, f, text);
+    const r = run(dir, "bash", ["scripts/guards.d/na3-only.sh"], { env: { ...ENV, CI: "", GITHUB_ACTIONS: "" } });
+    assert.equal(r.status, 0, `NA-3 never fails the guard:\n${output(r)}`);
+    return r.stdout.split("\n").filter((l) => /NA-3/.test(l)).join("\n");
+  };
+  const rows = [
+    [{}, /ok +NA-3: no Node major pinned/, "nothing pinned"],
+    [{ ".nvmrc": `${major}\n` }, /ok +NA-3: node \d+ running, as the project pins it/, "the same major"],
+    [{ ".nvmrc": `v${major}.1.2\n` }, /ok +NA-3/, "a full version with v"],
+    [{ ".node-version": `${major + 1}\n` }, new RegExp(`note +NA-3: runtime mismatch: node ${major} running, the project pins ${major + 1} \\(\\.node-version\\)`), "another major"],
+    [{ ".tool-versions": `python 3.12\nnodejs ${major - 1}.4.0\n` }, /runtime mismatch.*\(\.tool-versions\)/, "a nodejs line of .tool-versions"],
+    [{ "package.json": JSON.stringify({ engines: { node: `^${major}.2` } }) }, /ok +NA-3/, "engines with a caret"],
+    [{ "package.json": JSON.stringify({ engines: { node: `${major + 3}.x` } }) }, /runtime mismatch.*package\.json engines/, "engines with .x"],
+    [{ "package.json": JSON.stringify({ engines: { node: `>=${major + 1}` } }) }, new RegExp(`pins ${major + 1} or later`), "a floor above"],
+    [{ "package.json": JSON.stringify({ engines: { node: ">=18" } }) }, /ok +NA-3/, "a floor below"],
+    [{ "package.json": JSON.stringify({ engines: { node: "18 || 20" } }) }, /ok +NA-3: no Node major pinned/, "a range it does not read"],
+    [{ ".nvmrc": "lts/*\n" }, /note +NA-3: \.nvmrc holds no version number/, "an alias"],
+  ];
+  for (const [files, re, why] of rows) assert.match(na3(files), re, why);
+  assert.equal(na3({ ".nvmrc": `${major + 1}\n`, "package.json": JSON.stringify({ engines: { node: `${major + 1}` } }) }).split("\n").length, 1, "one line for every pin that differs");
+  const r = run(dir, "bash", ["scripts/guards.d/na3-only.sh"], { env: { ...ENV, GITHUB_ACTIONS: "true" } });
+  assert.match(r.stdout, /^::warning::NA-3: runtime mismatch/m, "a warning annotation on a runner");
 });

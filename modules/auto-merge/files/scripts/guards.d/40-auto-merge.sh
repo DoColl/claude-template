@@ -147,6 +147,8 @@ else
            scripts/weekly-digest.mjs scripts/weekly-digest.test.mjs \
            scripts/weekly-digest.config.mjs scripts/audit-gate.mjs \
            scripts/audit-gate.test.mjs scripts/audit-allowlist.json \
+           scripts/dependency-freezes.mjs scripts/dependency-freezes.test.mjs \
+           scripts/dependency-freezes.json Scripts/Dependency-Freezes.JSON \
            scripts/parallel-sessions.sh Scripts/Audit-Allowlist.JSON \
            scripts/eco-design-audit.mjs scripts/eco-design-audit.test.mjs \
            scripts/eco-design.config.json Scripts/Eco-Design.Config.JSON \
@@ -170,6 +172,8 @@ else
            scripts/plugin-pins.md scripts/plugin-pins-report.mjs scripts/fetch.sh \
            scripts/weekly-digest-notes.md scripts/weekly-digest.mjs.md \
            scripts/audit-gate.md scripts/audit-allowlist.json.example \
+           scripts/dependency-freezes.md scripts/dependency-freezes.json.example \
+           src/scripts/dependency-freezes.mjs \
            scripts/parallel-sessions.md src/scripts/audit-gate.mjs \
            scripts/eco-design-audit.md scripts/eco-design.config.json.example \
            src/scripts/eco-design-audit.mjs scripts/eco-design-audit-notes.md \

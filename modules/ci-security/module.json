@@ -1,14 +1,14 @@
 {
   "id": "ci-security",
   "title": "Security workflow, GitHub Actions rules and Dependabot",
-  "summary": "security.yml in two tiers (enforcing: gitleaks and the project gate; advisory: Semgrep, Trivy, an SBOM), scanners pinned by checksum, guards GA-1/GA-2 (SHA-pinned actions, zizmor at zero) and a Dependabot skeleton.",
+  "summary": "security.yml in two tiers (enforcing: gitleaks and the project gate; advisory: Semgrep, Trivy, an SBOM), scanners pinned by checksum, guards GA-1/GA-2 (SHA-pinned actions, zizmor at zero), a Dependabot skeleton and DF-2 (each Dependabot ignore has a dated, justified freeze).",
   "phase": "first-ci",
   "order": 30,
   "requires": ["core"],
-  "seed": [".github/dependabot.yml", ".github/zizmor.yml"],
+  "seed": [".github/dependabot.yml", ".github/zizmor.yml", "scripts/dependency-freezes.json"],
   "postInstall": [
     "Call security.yml from your CI workflow as its first job, so a red gate turns CI red: the ci-workflow module installs a skeleton that does, or add the call to your own (snippet: docs/conventions/security-workflow.md § Wiring). That CI workflow runs on every pull request and push, with no path filter: security.yml has no push trigger of its own. Until it calls security.yml, the enforcing job only runs on the weekly schedule and on manual dispatch.",
-    "Add the project's package ecosystems to .github/dependabot.yml (the TODO(harness) block shows the shape).",
+    "Add the project's package ecosystems to .github/dependabot.yml (the TODO(harness) block shows the shape). Each `ignore` entry there gets a freeze in scripts/dependency-freezes.json, with its reason and a review_by date at most a year ahead (DF-2).",
     "Run ./scripts/security-checks.sh once with network access: GA-2 downloads the pinned zizmor archive, checks its sha256 and caches it for --offline runs. Fix what it reports on your existing workflows, or record the triage in .github/zizmor.yml.",
     "Scanner pins (gitleaks, Trivy, Syft, Semgrep, zizmor) are bumped by hand: docs/conventions/security-workflow.md § Pinned scanners. Dependabot does not see them."
   ]

@@ -14,7 +14,7 @@
 
 RW=.github/workflows/claude-rework.yml
 REVIEW=.github/workflows/claude-review.yml
-REWORK_DIGEST=ef7bda3ae0d7baf1d21a609071ae38f968df8ae3
+REWORK_DIGEST=cf9395a8de7e43c8e660645655bd8fa4d83ea18e
 
 command -v git >/dev/null 2>&1 || { fail "RW-1: git is needed to compute the digest"; finish; }
 

@@ -2,7 +2,7 @@
 // scripts/guards.d/42-weekly-digest.sh, and so by CI). Pure logic only: no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ import {
   buildDigest, prReason, parseDeadline, safeText, readGateRe, readTestRe, hasSchedule,
   scheduledWorkflows, loadRules, workflowName, ciWorkflowFile, checkConfig, readCiAlso, ciAlsoRe, loadCiAlso, readCiFilters,
   DEFAULT_DOCS_RE, MAX_AGE_DAYS, SELF, DEFAULT_BRANCH, CI_WORKFLOW,
+  loadFreezes, freezeLines, lockedMajor, latestMajor, freezeDir, FREEZES,
 } from './weekly-digest.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -385,4 +386,48 @@ test('a CI workflow with no path filter expects a run on every PR, documentation
   const docsPr = pr({ ci: null, files: ['docs/x.md'], createdAt: daysAgo(1) });
   assert.match(prReason(docsPr, { ...res, ciFilters: false }, now), /\*\*no CI run\*\*/, 'no filter: a missing run is reported after 1 h');
   assert.equal(prReason(docsPr, { ...res, ciFilters: true }, now), null, 'a filter: no run expected, and young');
+});
+
+// Dependency freezes: listed when due for review or behind their bound; a register that cannot be read is one
+// line, never a failed digest. The registry and the lockfile are read by collectLags, outside this pure part.
+test('dependency freezes: due, overdue, behind their bound, unreadable', () => inTmp((dir) => {
+  assert.equal(loadFreezes(dir), null, 'no register, no section');
+  mkdirSync(join(dir, 'scripts'));
+  writeFileSync(join(dir, FREEZES), '{ "freezes": [');
+  assert.deepEqual(loadFreezes(dir), { error: 'not valid JSON' });
+  writeFileSync(join(dir, FREEZES), '{}');
+  assert.deepEqual(loadFreezes(dir), { error: 'no `freezes` list' });
+  const f = (o) => ({ ecosystem: 'npm', directory: '/', dependency: 'framework-*', reason: 'r', review_by: '2030-09-01', ...o });
+  const tracked = f({ dependency: 'tool', track: { package: '@acme/tool', max_majors_behind: 1 } });
+  writeFileSync(join(dir, FREEZES), JSON.stringify({ freezes: [f(), tracked] }));
+  const reg = loadFreezes(dir);
+  assert.equal(reg.freezes.length, 2);
+  assert.deepEqual(freezeLines(reg, now), [], 'nothing due, no lag known');
+  assert.deepEqual(freezeLines({ freezes: [] }, now), []);
+  assert.match(freezeLines({ freezes: [f({ review_by: '2030-02-28' })] }, now)[0], /review overdue since 2030-02-28/);
+  assert.match(freezeLines({ freezes: [f({ review_by: '2030-03-31' })] }, now)[0], /review due 2030-03-31/);
+  assert.deepEqual(freezeLines({ freezes: [f({ review_by: '2030-04-01' })] }, now), [], 'beyond 30 days');
+  assert.match(freezeLines({ freezes: [f({ review_by: undefined })] }, now)[0], /no review date/);
+  assert.match(freezeLines({ freezes: [f({ review_by: '2030-02-30' })] }, now)[0], /no review date/, 'a date that does not exist');
+  const key = 'npm / tool';
+  assert.match(freezeLines(reg, now, new Map([[key, { used: 2, latest: 5 }]]))[0], /@​acme\/tool is \*\*3 major\(s\) behind\*\* \(2 in use, 5 published\), the freeze allows 1/);
+  assert.deepEqual(freezeLines(reg, now, new Map([[key, { used: 4, latest: 5 }]])), [], 'within its bound');
+  assert.match(freezeLines(reg, now, new Map([[key, { error: 'the registry answered 503' }]]))[0], /could not be read \(the registry answered 503\)/);
+  const both = freezeLines({ freezes: [{ ...tracked, review_by: '2030-02-01' }] }, now, new Map([[key, { used: 1, latest: 5 }]]));
+  assert.equal(both.length, 1, 'one line per freeze, overdue and behind');
+  assert.match(both[0], /overdue since 2030-02-01.*; .*4 major\(s\) behind/);
+  assert.match(freezeLines({ error: 'not valid JSON' }, now)[0], /cannot be read \(not valid JSON\): run the gate/);
+  assert.doesNotMatch(freezeLines({ freezes: [f({ dependency: '@scope/`x`', review_by: '2030-02-01' })] }, now)[0], /`x`|@scope/, 'no mention, no code span opened');
+  const d = buildDigest({ now, prs: [], alerts: [], deadlines: [], schedules: [], mainCi: null, ...res, freezes: { freezes: [f({ review_by: '2030-02-01' })] } });
+  assert.equal(d.count, 1);
+  assert.match(d.markdown, /### Dependency freezes \(1\)/);
+}));
+
+test('dependency freezes: the lockfile, the registry document, the directory', () => {
+  assert.equal(lockedMajor({ packages: { 'node_modules/@acme/tool': { version: '12.3.0' } } }, '@acme/tool'), 12);
+  assert.equal(lockedMajor({ dependencies: { tool: { version: '3.0.0-rc.1' } } }, 'tool'), 3, 'a v1 lockfile');
+  assert.equal(lockedMajor({ packages: {} }, 'tool'), null);
+  assert.equal(latestMajor({ 'dist-tags': { latest: '7.1.0' } }), 7);
+  assert.equal(latestMajor({}), null);
+  assert.deepEqual(['/', '/app/', 'app/web', '/../etc', 'a/../../b'].map(freezeDir), ['', 'app', 'app/web', null, null]);
 });

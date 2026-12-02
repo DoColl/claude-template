@@ -87,7 +87,7 @@ export const SELF = 'weekly-digest.yml';
 // the merge gate cannot drift. DEFAULT_DOCS_RE is the documentation set a CI
 // workflow that still filters its triggers skips (the kit's skeleton no longer
 // does: it runs on every pull request).
-export const DEFAULT_GATE_RE = '(^|/)\\.claude(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json)$|^security_review[^/]*\\.md$|^docs/conventions/';
+export const DEFAULT_GATE_RE = '(^|/)\\.claude(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|dependency-freezes(\\.test)?\\.mjs|dependency-freezes\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json)$|^security_review[^/]*\\.md$|^docs/conventions/';
 export const DEFAULT_DOCS_RE = '(\\.md$|^docs/|^LICENSE$|^\\.gitignore$)';
 
 /**
@@ -263,6 +263,79 @@ export function parseDeadline(body) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+// ── Dependency freezes ────────────────────────────────────────────────────────
+// When the project keeps scripts/dependency-freezes.json (a freeze per ignore
+// entry of its dependency bot: a reason, a review date, optionally one npm
+// package whose lag is bounded), the digest lists the freezes due for review
+// and those behind their bound. Its gate checks the register's shape; here a
+// register that cannot be read is one line, never a failed digest.
+export const FREEZES = 'scripts/dependency-freezes.json';
+export const FREEZE_SOON_DAYS = 30;
+const NPM_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+const plain = (s) => safeText(s, 80).replace(/`/g, "'");
+
+/** The register's freezes, null when the project has none, { error } when it cannot be read. */
+export function loadFreezes(root = ROOT) {
+  const file = join(root, FREEZES);
+  if (!existsSync(file)) return null;
+  let data;
+  try { data = JSON.parse(readFileSync(file, 'utf8')); } catch { return { error: 'not valid JSON' }; }
+  if (!data || !Array.isArray(data.freezes)) return { error: 'no `freezes` list' };
+  return { freezes: data.freezes.filter((f) => f && typeof f === 'object') };
+}
+
+/** The major of the version of `pkg` in a package-lock.json (v2 or v3), or null. */
+export function lockedMajor(lock, pkg) {
+  const v = lock?.packages?.[`node_modules/${pkg}`]?.version ?? lock?.dependencies?.[pkg]?.version;
+  const m = typeof v === 'string' && v.match(/^(\d+)\./);
+  return m ? Number(m[1]) : null;
+}
+
+/** The major of the `latest` dist-tag of a registry document, or null. */
+export function latestMajor(doc) {
+  const m = String(doc?.['dist-tags']?.latest ?? '').match(/^(\d+)\./);
+  return m ? Number(m[1]) : null;
+}
+
+/** The directory of a freeze as a relative path, or null when it leaves the repository. */
+export function freezeDir(d) {
+  const rel = String(d ?? '').replace(/^\/+|\/+$/g, '');
+  return rel.split('/').some((part) => part === '..') ? null : rel;
+}
+
+const freezeKey = (f) => `${f.ecosystem} ${f.directory} ${f.dependency}`;
+
+/**
+ * Pure: the digest lines for the freezes. `lags` maps a freeze's key to
+ * { used, latest } or { error } for a freeze that tracks a package.
+ */
+export function freezeLines(register, now, lags = new Map()) {
+  if (!register) return [];
+  if (register.error) return [`- [ ] \`${FREEZES}\` cannot be read (${register.error}): run the gate (DF-2)`];
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const lines = [];
+  for (const f of register.freezes) {
+    const what = `${plain(f.dependency)} (${plain(f.ecosystem)}, ${plain(f.directory)})`;
+    const due = typeof f.review_by === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f.review_by) ? new Date(`${f.review_by}T00:00:00Z`) : null;
+    // A date that does not exist (2030-02-30) does not round-trip: no date.
+    const real = due && !Number.isNaN(due.getTime()) && isoDay(due) === f.review_by;
+    const days = real ? Math.round((due - today) / DAY) : null;
+    // One line per freeze, whatever it waits for: the digest counts decisions.
+    const parts = [];
+    if (days === null) parts.push('no review date this digest reads — run the gate (DF-2)');
+    else if (days < 0) parts.push(`**review overdue since ${f.review_by}** — look at it again, then move the date or lift the ignore`);
+    else if (days <= FREEZE_SOON_DAYS) parts.push(`review due ${f.review_by}`);
+    const track = f.track;
+    const lag = track ? lags.get(freezeKey(f)) : null;
+    if (lag?.error) parts.push(`the lag of ${plain(track.package)} could not be read (${lag.error})`);
+    else if (lag && lag.latest - lag.used > track.max_majors_behind) {
+      parts.push(`${plain(track.package)} is **${lag.latest - lag.used} major(s) behind** (${lag.used} in use, ${lag.latest} published), the freeze allows ${track.max_majors_behind}`);
+    }
+    if (parts.length) lines.push(`- [ ] freeze of ${what}: ${parts.join('; ')}`);
+  }
+  return lines;
+}
+
 /**
  * Why an open PR waits on the owner, or null when it is not (yet) the owner's move.
  * `autoMerge`: auto-merge.yml is installed (green PRs are expected to merge on
@@ -326,7 +399,7 @@ export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, aut
 }
 
 /** Pure: data in, { count, markdown } out. */
-export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, hasCi = true, ciFilters = true }) {
+export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, hasCi = true, ciFilters = true, freezes = null, lags = new Map() }) {
   const sections = [];
   let count = 0;
   const section = (title, lines) => {
@@ -375,6 +448,8 @@ export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, ga
       : null;
     return rest ? [item(d.number, d.title, rest)] : [];
   }));
+
+  section('Dependency freezes', freezeLines(freezes, now, lags));
 
   const markdown = count
     ? [
@@ -504,6 +579,37 @@ function ciAlsoOrWarn() {
   }
 }
 
+/** The lag of each freeze that tracks an npm package: Map key → { used, latest } | { error }. Never throws. */
+async function collectLags(register, root = ROOT) {
+  const lags = new Map();
+  for (const f of register?.freezes ?? []) {
+    const t = f.track;
+    if (!t || typeof t !== 'object') continue;
+    const key = freezeKey(f);
+    try {
+      if (typeof t.package !== 'string' || !NPM_NAME.test(t.package)) throw new Error('not an npm package name');
+      if (!Number.isInteger(t.max_majors_behind)) throw new Error('no max_majors_behind');
+      const dir = freezeDir(f.directory);
+      if (dir === null) throw new Error('a directory outside the repository');
+      const lockFile = join(root, dir, 'package-lock.json');
+      if (!existsSync(lockFile)) throw new Error(`no package-lock.json in /${dir}`);
+      const used = lockedMajor(JSON.parse(readFileSync(lockFile, 'utf8')), t.package);
+      if (used === null) throw new Error(`not in /${dir ? `${dir}/` : ''}package-lock.json`);
+      const res = await fetch(`https://registry.npmjs.org/${t.package.replace('/', '%2f')}`, {
+        headers: { accept: 'application/vnd.npm.install-v1+json', 'user-agent': 'weekly-digest' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) throw new Error(`the registry answered ${res.status}`);
+      const latest = latestMajor(await res.json());
+      if (latest === null) throw new Error('the registry gave no latest version');
+      lags.set(key, { used, latest });
+    } catch (e) {
+      lags.set(key, { error: e.name === 'TimeoutError' ? 'the registry did not answer' : safeText(e.message, 80) });
+    }
+  }
+  return lags;
+}
+
 async function collect(gh, repo, now) {
   const rules = loadRules();
   const ciFile = ciWorkflowFile(CI_WORKFLOW); // null: no workflow carries that name
@@ -518,8 +624,12 @@ async function collect(gh, repo, now) {
     mapLimit(watched, 4, (w) => workflowCreated(gh, w)),
   ]);
 
+  const freezes = loadFreezes();
+
   return {
     now,
+    freezes,
+    lags: await collectLags(freezes),
     prs,
     alerts: alertIssues.map((i) => ({ number: i.number, title: i.title, createdAt: i.created_at })),
     deadlines: deadlineIssues.map((i) => ({ number: i.number, title: i.title, body: i.body })),

@@ -22,7 +22,7 @@
   "files": {
     ".claude/skills/retro/SKILL.md": {
       "module": "core",
-      "sha256": "051d764a3e01e29f4bfe91b0107a09a202ab781a63824327f5c10ddaddb8f81d"
+      "sha256": "168598d71a8887226cacdd3f66f10b53ac3bc3a869c2252c4b9ce57f509e4679"
     },
     ".gitleaks.toml": {
       "module": "core",
@@ -58,11 +58,11 @@
     },
     "docs/conventions/local-gate.md": {
       "module": "core",
-      "sha256": "ac81e4ef7c114f71a36cd3c8b36c16a791d48a5a2abbffd82d6266ecb881398c"
+      "sha256": "c5b1c3491f6bd04850959d9cf6b1a97639fc016f9e94b90339cce4523b8632af"
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",
-      "sha256": "cea09c1aa9a4025158970dcc3a0fbd4549235b7c6fb3d5e12c1ff9660df8d24e"
+      "sha256": "1a7efebe7d8d9c4b2be95e48648970e3e997b38cca2710859a9abfc4d188e5d0"
     },
     "docs/conventions/session-cost.md": {
       "module": "core",
@@ -82,7 +82,7 @@
     },
     "scripts/guards.d/12-review-record.sh": {
       "module": "core",
-      "sha256": "9d0b5482908f70a1525b08d600b7ff10c4db5f343d3497e636c7384f48a4498c"
+      "sha256": "3eb28cc49465dcfa17bba367d57ad669da477092436adc6b495a10576149e2e3"
     },
     "scripts/guards.d/50-project.sh": {
       "module": "core",
@@ -126,7 +126,7 @@
     },
     ".claude/rules/dependabot.md": {
       "module": "ci-security",
-      "sha256": "5df6b5a94ee7baa55fa04ad4835eb8a4aa7f47490636ec917be3944269787046"
+      "sha256": "64775a2bb6e5418b1780fcdf853384d04491583a8f169ea7a32233d6e146a9cb"
     },
     ".claude/rules/github-actions.md": {
       "module": "ci-security",
@@ -146,7 +146,7 @@
     },
     "docs/conventions/dependabot.md": {
       "module": "ci-security",
-      "sha256": "94ca345ee5093ed70d703b7777885b91c618d5bb97b4a42094d0cba21b483134"
+      "sha256": "a6e50ab61a20d7172e3d81f1c12d2d23ab0a1e587fcd984f4f55d1158f0a966e"
     },
     "docs/conventions/github-actions-rules.md": {
       "module": "ci-security",
@@ -156,9 +156,25 @@
       "module": "ci-security",
       "sha256": "ca97e8549d3d3253ab95e844ef7a06d0901ea3f658a490266a70dca8a51b190b"
     },
+    "scripts/dependency-freezes.json": {
+      "module": "ci-security",
+      "seed": true
+    },
+    "scripts/dependency-freezes.mjs": {
+      "module": "ci-security",
+      "sha256": "057f6ea4d6b350704d362458e180e5da68bea11971942d661e6ec2db27d710e9"
+    },
+    "scripts/dependency-freezes.test.mjs": {
+      "module": "ci-security",
+      "sha256": "7ab45590a192863a7fe2f71443ace6ee25d4266b67c44aba21100fafb772a297"
+    },
     "scripts/fetch-pinned-release.sh": {
       "module": "ci-security",
       "sha256": "728b5710ad42f6e406907a446ec40f369c380d5fa9bd30968edf39763310ba01"
+    },
+    "scripts/guards.d/30-dependency-freezes.sh": {
+      "module": "ci-security",
+      "sha256": "cd8b6304c3996801354f0d665ab8f6165ba7deb81b9a2dc72c56ae1594f94b40"
     },
     "scripts/guards.d/30-github-actions.sh": {
       "module": "ci-security",
@@ -182,7 +198,7 @@
     },
     "docs/conventions/weekly-digest.md": {
       "module": "weekly-digest",
-      "sha256": "a55b93bce51d30d5bfceb174ad2fe46ad32813e2bf554f9261b0d1c3b1c20af7"
+      "sha256": "4aa36946831b742be760ee4afa91a8aac5f9c7321dd0d73febe07dea434acc20"
     },
     "scripts/guards.d/42-weekly-digest.sh": {
       "module": "weekly-digest",
@@ -194,11 +210,11 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "592b5f2610b69bb33c5a6723ed3c8acdb80bd52ebbb91561e4bb5601a676fb1c"
+      "sha256": "3559b4d2855f7ea42712453e3d1542183449aca7de98afaea4035581848b9251"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "b227af48283b531ada90b7924fe9c74754a0999abf6a3b63ac9902edc7491317"
+      "sha256": "d1e2d929d95bb639dc5a4f74745e70a03cd1b3bb3f1835d3104d57cd2c44a3cc"
     },
     ".github/workflows/eco-design.yml": {
       "module": "eco-design",
