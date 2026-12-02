@@ -11,7 +11,10 @@
 # older one runs them and prints their results serialized): a gate started
 # from a project's own tests would pass every failing self-test. The gate
 # clears it for every guard; cleared here too for a guard started on its own.
+# Same for git's local variables (GIT_DIR, from a hook in a linked worktree):
+# inherited, a scratch repository's `git init` would write to the real one.
 unset NODE_TEST_CONTEXT
+unset $(git rev-parse --local-env-vars)
 failures=0
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   _g=$'\033[32m'; _r=$'\033[31m'; _y=$'\033[33m'; _n=$'\033[0m'

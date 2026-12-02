@@ -58,7 +58,7 @@
     },
     "docs/conventions/local-gate.md": {
       "module": "core",
-      "sha256": "3db01b060d4e13c0f87af742733eb9a5f36fb605828f844dd79cdb74063e4844"
+      "sha256": "64c6692b1539367d9c9d23b5413136711926c915735d35e0e705859dab8de964"
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",
@@ -98,11 +98,11 @@
     },
     "scripts/guards.d/_lib.sh": {
       "module": "core",
-      "sha256": "3eb37464021abd39ff1fd64bb3380513e99c5e3bf821366a67b07978e0fa01f7"
+      "sha256": "5e323994876a26cb9f44d259d4b1118dafd3f81608d7411418713fd4ec16f013"
     },
     "scripts/security-checks.sh": {
       "module": "core",
-      "sha256": "2a4319080cb862d3b86f326873d72d3f1c0e808ae295a7445349dbaed21fde7f"
+      "sha256": "09cb4d9f870d26f60d2f2c98592931168f1c07c1faf1c25c5d1caf6211e6a229"
     },
     ".claude/skills/parallel-sessions/SKILL.md": {
       "module": "parallel-sessions",

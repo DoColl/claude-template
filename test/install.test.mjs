@@ -1056,6 +1056,39 @@ test("git-hooks: pre-push blocks on a red gate and lets a deletion through", () 
   assert.equal(push("").status, 0);
 });
 
+// Git exports GIT_DIR to a hook run from a linked worktree, and a `!` alias or `rebase -x` does the same. Inherited by
+// the gate, it pointed a guard's `git init` in a scratch directory at the real repository: `core.bare = true`, and a tag.
+test("git-hooks, core: the gate never writes to the repository through an inherited GIT_DIR", () => {
+  if (!kit.modules.has("git-hooks")) return;
+  const dir = tmp();
+  install(dir, ["git-hooks"]);
+  // A project guard that builds a scratch repository and, when asked, sources _lib.sh first.
+  write(dir, "scripts/guards.d/97-scratch.sh", '#!/usr/bin/env bash\n[ -n "${WITH_LIB:-}" ] && . "$(dirname "$0")/_lib.sh"\nd=$(mktemp -d) && cd "$d" && git init -q && git tag scratch-probe 2>/dev/null\nexit 0\n', 0o755);
+  const env = { ...ENV, CI: "", GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
+  const git = (cwd, ...args) => { const r = run(cwd, "git", ["-c", "commit.gpgsign=false", ...args], { env }); assert.equal(r.status, 0, `git ${args.join(" ")}\n${output(r)}`); return r.stdout.trim(); };
+  git(dir, "init", "-q", "-b", "main"); git(dir, "add", "-A"); git(dir, "commit", "-qm", "base");
+  git(dir, "config", "core.hooksPath", ".githooks");
+  const remote = tmp(); git(remote, "init", "-q", "--bare");
+  git(dir, "remote", "add", "origin", remote);
+  const wt = path.join(tmp(), "wt");
+  git(dir, "worktree", "add", "-q", "-b", "topic", wt);
+  const intact = (how) => {
+    assert.notEqual(run(dir, "git", ["config", "--get", "core.bare"], { env }).stdout.trim(), "true", `${how}: the repository was re-initialised as bare`);
+    assert.equal(run(dir, "git", ["tag", "-l", "scratch-probe"], { env }).stdout.trim(), "", `${how}: a scratch command tagged the repository`);
+  };
+  // The hook, as git runs it for a push from a linked worktree.
+  const pushed = run(wt, "git", ["push", "-q", "origin", "topic"], { env });
+  assert.equal(pushed.status, 0, output(pushed));
+  intact("a push from a linked worktree");
+  // The gate, under a GIT_DIR as a `!` alias passes it.
+  const gitDir = git(wt, "rev-parse", "--absolute-git-dir");
+  run(wt, "bash", ["scripts/security-checks.sh", "--offline"], { env: { ...env, GIT_DIR: gitDir } });
+  intact("the gate under GIT_DIR");
+  // A guard started on its own, through _lib.sh.
+  run(wt, "bash", ["scripts/guards.d/97-scratch.sh"], { env: { ...env, GIT_DIR: gitDir, WITH_LIB: "1" } });
+  intact("a guard alone under GIT_DIR");
+});
+
 // The kit installs part of itself at its root, so that its guards and workflows run somewhere. Those copies are
 // installed files: a module changed without `node bin/harness.mjs update .` leaves the root running the old one.
 test("the kit's own installation is what the modules ship today", () => {

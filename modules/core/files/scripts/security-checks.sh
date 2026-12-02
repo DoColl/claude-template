@@ -22,6 +22,14 @@ for arg in "$@"; do
 done
 export HARNESS_OFFLINE="$offline"
 
+# Git hands a hook the repository it runs for in GIT_DIR (from a linked
+# worktree at least), and a `!` alias or `rebase -x` does the same. Inherited,
+# it points every git command of the guards at that repository, whatever
+# directory they run in: a self-test's `git init` in a scratch directory would
+# re-initialise the real repository as bare. The gate finds its repository from
+# its own directory; drop what would override it, as git lists it.
+unset $(git rev-parse --local-env-vars)
+
 # Started from a Node test run, every guard would inherit NODE_TEST_CONTEXT,
 # and a `node --test` that inherits it passes whatever its tests do (Node 20.12
 # and later). Cleared for every guard, the ones that do not source _lib.sh too.
