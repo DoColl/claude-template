@@ -2341,6 +2341,29 @@ test("RR-1..2: a pull request description without a current review record, or wi
   assert.equal(rr({ PR_HEAD_SHA: "zz", PR_BODY: good }).status, 1, "a head that is not a hash is an error");
 });
 
+// RR-3: outside CI, a clone with an origin remote and no origin/HEAD gets a note: /security-review diffs against
+// it. Never a failure, enforced or not: it is the state of the clone. Nothing is said without a remote, or on CI.
+test("RR-3: a clone without origin/HEAD is noted outside CI, never failed", () => {
+  const dir = tmp();
+  install(dir, []);
+  const git = (...a) => { const r = run(dir, "git", a); assert.equal(r.status, 0, output(r)); return r.stdout.trim(); };
+  git("init", "-q", "-b", "main"); git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "init");
+  const rr = (env = {}) => run(dir, "bash", ["scripts/guards.d/12-review-record.sh"], { env: { ...ENV, CI: "", GITHUB_ACTIONS: "", PR_BODY_FILE: "", PR_BODY: "", PR_HEAD_SHA: "", REVIEW_RECORD: "", ...env } });
+  assert.doesNotMatch(rr().stdout, /RR-3/, "no origin remote: nothing to say");
+  const remote = tmp();
+  assert.equal(run(remote, "git", ["clone", "-q", "--bare", dir, "r.git"]).status, 0);
+  git("remote", "add", "origin", path.join(remote, "r.git")); git("fetch", "-q", "origin");
+  git("remote", "set-head", "origin", "-d"); // a recent git fetch sets it; a clone of a local path or a mirror may not
+  let r = rr({ REVIEW_RECORD: "enforce" });
+  assert.equal(r.status, 77, `still skipped on a laptop, enforced or not\n${output(r)}`);
+  assert.match(r.stdout, /note +RR-3: origin\/HEAD is unset.*set-head origin --auto/);
+  assert.doesNotMatch(rr({ CI: "true" }).stdout, /RR-3/, "CI checks out without origin/HEAD: not checked there");
+  assert.doesNotMatch(rr({ GITHUB_ACTIONS: "true" }).stdout, /RR-3/);
+  git("remote", "set-head", "origin", "main");
+  assert.match(rr().stdout, /ok +RR-3: origin\/HEAD is set/);
+});
+
 // NA-3: the Node major running against the project's pin. A mismatch is a note, never a failure: the tests that
 // fail under another major are not results, and the line says so. Each row writes the pin files, then reads NA-3.
 test("NA-3: a Node runtime other than the pinned major is noted, never a failure", () => {

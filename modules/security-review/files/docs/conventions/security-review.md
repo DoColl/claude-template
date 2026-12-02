@@ -19,14 +19,9 @@
 
 ## Running `/security-review` in a fresh container
 
-The built-in `/security-review` reads the diff of the branch against `origin/HEAD`. A fresh clone in an ephemeral container (a cloud session, a CI-like sandbox) often has no `origin/HEAD`, and the diff command then fails with a usage error; the diff must also be committed, since a working tree alone gives it nothing to compare. Before running it:
+The built-in `/security-review` reads the diff of the committed branch against `origin/HEAD`, which a fresh clone in an ephemeral container (a cloud session, a CI-like sandbox) often lacks; the diff command then fails with a usage error. The step that sets it, and the rule for a pass that cannot start (fix the prerequisite, or ask the owner; never stand another pass in for it), are in `docs/conventions/review-tiers.md` § Details, installed with every project; the gate notes a clone without `origin/HEAD` (RR-3). The kit ships no hook that sets it; a project whose sessions start in fresh containers may add one to its own session-start hook.
 
-- Set the remote's default branch: `git remote set-head origin <default-branch>` (after a `git fetch origin <default-branch>`), or `git remote set-head origin --auto` where the remote answers. Check with `git symbolic-ref refs/remotes/origin/HEAD`.
-- Commit the change first. The pass reads commits; the commit is local, so this does not push anything.
-
-When the pass cannot run, say so in the pull request and do not stand another pass in for it silently: the chain names each pass on purpose (§ The pieces), and the agent's reading never replaces the built-in one. The kit ships no hook that sets `origin/HEAD`; a project whose sessions start in fresh containers may add one to its own session-start hook.
-
-Seen once, reported from a project that installed the kit, and reproduced in a fresh container (`origin/HEAD` unset, `git diff origin/HEAD...` failing); the fix above has not been run through `/security-review` itself.
+Seen once, reported from a project that installed the kit, and reproduced in a fresh container (`origin/HEAD` unset, `git diff origin/HEAD...` failing); that step has not been run through `/security-review` itself.
 
 ## Scope: what was already reviewed in the kit
 
