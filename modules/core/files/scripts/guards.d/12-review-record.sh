@@ -87,7 +87,7 @@ fi
 if [ "$found" -gt 0 ]; then
   lc=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z')
   dero='^[[:space:]]*([-*+][[:space:]]+)?(\*\*)?derogation(\*\*)?:(\*\*)?[[:space:]]*[^[:space:]]'
-  skipped=$(printf '%s\n' "$lc" | grep -v -E "$dero" | grep -E '(^|[^a-z])not[ -]run([^a-z]|$)' | grep -v -c -E 'not required' || true)
+  skipped=$(printf '%s\n' "$lc" | grep -v -E "$dero" | grep -E '(^|[^a-z])not[ -]run([^a-z]|$)' | grep -v -c -E 'not[ -]run([^a-z].*)?not required' || true)
   derogations=$(printf '%s\n' "$lc" | grep -c -E "$dero" || true)
   if [ "$skipped" -eq 0 ]; then
     ok "RR-2: no pass marked not run without a reason the tier gives"

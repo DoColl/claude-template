@@ -45,7 +45,7 @@ fi
 running=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)
 pins="" # lines "<major> <source>"; a floor is "<major>+ <source>"
 pin_of() { # pin_of <text>: the major of a version pin, or nothing
-  printf '%s' "$1" | tr -d ' \t\r' | sed -n -E 's/^[v=]?([0-9]+)(\.([0-9]+|x|\*))*$/\1/p'
+  printf '%s' "$1" | tr -d ' \t\r' | sed -n -E 's/^[v=]?([0-9]{1,4})(\.([0-9]+|x|\*))*$/\1/p'
 }
 for dir in $(printf '%s\n' . $workspaces | awk '!seen[$0]++'); do
   [ -d "$dir" ] || continue
@@ -67,7 +67,7 @@ for dir in $(printf '%s\n' . $workspaces | awk '!seen[$0]++'); do
     eng=$(node -e 'try{const e=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).engines;if(e&&typeof e.node==="string")process.stdout.write(e.node)}catch{}' "$dir/package.json" 2>/dev/null)
     if [ -n "$eng" ]; then
       v=$(pin_of "$(printf '%s' "$eng" | sed -E 's/^[[:space:]]*[~^]//')")
-      floor=$(printf '%s' "$eng" | tr -d ' ' | sed -n -E 's/^>=v?([0-9]+)(\.[0-9]+)*$/\1/p')
+      floor=$(printf '%s' "$eng" | tr -d ' ' | sed -n -E 's/^>=v?([0-9]{1,4})(\.[0-9]+)*$/\1/p')
       if [ -n "$v" ]; then pins="$pins$v $(p package.json) engines
 "
       elif [ -n "$floor" ]; then pins="$pins$floor+ $(p package.json) engines

@@ -2320,6 +2320,7 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- general review: not run", "- **Derogation:** general review — the owner's reason"), true, "a derogation, in bold"],
     [rec("- general review: not run", "* derogation: general review not run — the owner's reason"), true, "a derogation line that repeats \"not run\" counts once"],
     [rec("- the security pass is not running twice: done once"), true, "not running is not \"not run\""],
+    [rec("- general review (not required by tier 1 only): not run"), false, "\"not required\" before the \"not run\""],
   ];
   for (const [body, pass, why] of skips) {
     let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });
