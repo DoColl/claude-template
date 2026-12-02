@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# RR-1 — the pull request description carries a current review record
+# RR-1..2 — the pull request description carries a current review record,
+# and a required pass skipped there carries a derogation
 # (docs/conventions/review-tiers.md § Leave a record in the pull request).
 #   RR-1  the description has a `## Review record` section, and that section
 #         names the head the pull request has now: a hexadecimal token of seven
@@ -7,6 +8,13 @@
 #         that is missing, or that names an earlier head, is a record to
 #         write or to renew. It shows that a statement was made; it does not
 #         prove the passes were good.
+#   RR-2  in that section, a pass written as not run is either one the tier
+#         does not ask for, said on its line ("not required"), or covered by
+#         a `Derogation:` line with its reason: one such line per pass. Which
+#         passes a tier asks for is the project's chain, not something a
+#         guard can read; what it can see is a skipped pass that names
+#         neither. Skipping a required pass is a derogation, and only the
+#         owner grants one: the guard cannot tell who wrote the line.
 # The description is untrusted input: it is read from a file or an
 # environment variable, never put on a command line or in a workflow `run:`,
 # and the guard never prints any of it.
@@ -48,6 +56,15 @@ section=$(printf '%s\n' "$body" | tr -d '\r' | awk '
   on { print }')
 found=$(printf '%s\n' "$body" | tr -d '\r' | grep -c -E '^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$' || true)
 
+report() { # report <id> <problem>: a note, or a failure under enforce
+  if [ "${REVIEW_RECORD:-}" = enforce ]; then
+    fail "$1: $2"
+  else
+    note "$1: $2 (advisory)"
+    [ "${GITHUB_ACTIONS:-}" = true ] && printf '::warning::%s: %s\n' "$1" "$2"
+  fi
+}
+
 problem=""
 if [ "$found" -eq 0 ]; then
   problem="the description has no \`## Review record\` section"
@@ -61,11 +78,24 @@ fi
 
 if [ -z "$problem" ]; then
   ok "RR-1: the review record names the head ${head:0:12}"
-elif [ "${REVIEW_RECORD:-}" = enforce ]; then
-  fail "RR-1: $problem"
 else
-  note "RR-1: $problem (advisory)"
-  [ "${GITHUB_ACTIONS:-}" = true ] && printf '::warning::RR-1: %s\n' "$problem"
+  report RR-1 "$problem"
+fi
+
+# RR-2: only counts are printed, never the lines themselves (the description
+# is untrusted). "not run" and "not-run", any case; "not running" is not one.
+if [ "$found" -gt 0 ]; then
+  lc=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z')
+  dero='^[[:space:]]*([-*+][[:space:]]+)?(\*\*)?derogation(\*\*)?:(\*\*)?[[:space:]]*[^[:space:]]'
+  skipped=$(printf '%s\n' "$lc" | grep -v -E "$dero" | grep -E '(^|[^a-z])not[ -]run([^a-z]|$)' | grep -v -c -E 'not required' || true)
+  derogations=$(printf '%s\n' "$lc" | grep -c -E "$dero" || true)
+  if [ "$skipped" -eq 0 ]; then
+    ok "RR-2: no pass marked not run without a reason the tier gives"
+  elif [ "$derogations" -ge "$skipped" ]; then
+    ok "RR-2: $skipped pass(es) not run, each with a Derogation: line"
+  else
+    report RR-2 "$skipped pass(es) marked not run, $derogations \`Derogation:\` line(s): a pass the tier asks for is skipped only with the owner's derogation; one the tier does not ask for says \"not required\" on its line"
+  fi
 fi
 
 finish

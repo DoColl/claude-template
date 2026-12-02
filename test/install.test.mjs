@@ -2275,7 +2275,7 @@ test("ci-security: GA-2 runs zizmor only from an archive that matches its pinned
 
 // The review record of a pull request description (RR-1): advisory, skipped when no description is given, and
 // red only when REVIEW_RECORD=enforce is set. The description is read from a file or from PR_BODY, never printed.
-test("RR-1: a pull request description without a current review record is noted, and refused when enforced", () => {
+test("RR-1..2: a pull request description without a current review record, or with a required pass skipped, is noted, and refused when enforced", () => {
   const dir = tmp();
   install(dir, []);
   const head = "0123456789abcdef0123456789abcdef01234567";
@@ -2307,6 +2307,27 @@ test("RR-1: a pull request description without a current review record is noted,
     assert.doesNotMatch(output(r), /Tier 2|abc123/, "the description is never printed");
     r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
     assert.equal(r.status, 1, `${why}: the same from PR_BODY`);
+  }
+  // RR-2: a pass written as not run says "not required" on its line, or a Derogation: line covers it. Counts only are printed.
+  const rec = (...lines) => `## Review record\n\nTier 2 on ${head.slice(0, 9)}.\n${lines.join("\n")}\n`;
+  const skips = [
+    [rec("- security review: done", "- general review: not run (small change)"), false, "a required pass skipped for proportion"],
+    [rec("- general review: Not-Run"), false, "not-run, any case"],
+    [rec("- general review: not run", "- simplify: not run", "- Derogation: general review — the owner's reason"), false, "two skipped, one derogation"],
+    [rec("- general review: not run", "Derogation:"), false, "a derogation with no reason"],
+    [rec("- general review: not run", "## Notes", "Derogation: general review — the owner's reason"), false, "a derogation after the section ended"],
+    [rec("- /code-review: not run, not required by tier 2", "- /simplify: not run — not required: no new code"), true, "passes the tier does not ask for"],
+    [rec("- general review: not run", "- **Derogation:** general review — the owner's reason"), true, "a derogation, in bold"],
+    [rec("- general review: not run", "* derogation: general review not run — the owner's reason"), true, "a derogation line that repeats \"not run\" counts once"],
+    [rec("- the security pass is not running twice: done once"), true, "not running is not \"not run\""],
+  ];
+  for (const [body, pass, why] of skips) {
+    let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });
+    assert.equal(r.status, 0, `${why}: advisory by default\n${output(r)}`);
+    assert.match(r.stdout, pass ? /ok +RR-2/ : /RR-2: .*advisory/, why);
+    r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
+    assert.equal(r.status, pass ? 0 : 1, `${why}, enforced\n${output(r)}`);
+    assert.doesNotMatch(output(r), /small change|the owner.s reason|general review|Not-Run/, `${why}: the description is never printed`);
   }
   assert.equal(rr({ PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" }).status, 1, "a pull request with an empty description has no record");
   assert.equal(rr({ PR_BODY_FILE: path.join(dir, "missing.md") }).status, 1, "a named file that does not exist is an error");
