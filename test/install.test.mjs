@@ -1090,9 +1090,11 @@ test("git-hooks, core: the gate never writes to the repository through an inheri
   // The hook on its own: in front of a gate that clears nothing, it hands over no GIT_DIR.
   const probe = path.join(tmp(), "seen");
   write(wt, "scripts/security-checks.sh", `#!/usr/bin/env bash\nprintf '%s' "\${GIT_DIR-}" > ${JSON.stringify(probe)}\n`, 0o755);
-  git(wt, "commit", "-qam", "stub gate"); git(wt, "push", "-q", "origin", "topic");
+  // Only the push goes through the hooks: pre-commit needs gitleaks, which a runner may not have.
+  const commit = (msg) => git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-qam", msg);
+  commit("stub gate"); git(wt, "push", "-q", "origin", "topic");
   assert.equal(fs.readFileSync(probe, "utf8"), "", "the hook handed GIT_DIR to the gate");
-  git(wt, "checkout", "-q", "HEAD~1", "--", "scripts/security-checks.sh"); git(wt, "commit", "-qam", "real gate");
+  git(wt, "checkout", "-q", "HEAD~1", "--", "scripts/security-checks.sh"); commit("real gate");
   // A gate pointed at another work tree refuses rather than pass without a repository.
   const other = tmp(); git(other, "init", "-q", "-b", "main"); git(other, "commit", "-q", "--allow-empty", "-m", "o");
   const elsewhere = run(wt, "bash", ["scripts/security-checks.sh", "--offline"], { env: { ...env, GIT_DIR: path.join(other, ".git"), GIT_WORK_TREE: other } });
