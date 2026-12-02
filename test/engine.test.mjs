@@ -594,3 +594,28 @@ test("steps that print outside text turn workflow commands off, and back on befo
   assert.match(digest, /console\.log\(`::stop-commands::\$\{stop\}\\n\$\{digest\.markdown\}\\n::\$\{stop\}::`\)/, "the digest prints its titles with workflow commands off");
   assert.match(digest, /const stop = randomUUID\(\)/, "under a random token");
 });
+
+// A reader of a config file written by hand skips what it does not understand unless it is made to refuse it, and the
+// guard built on it then passes on an entry it never saw (docs/module-authoring.md § Guards, "A reader fails closed").
+test("every exported read* of a module script fails closed in its self-test, or says why it reads leniently", () => {
+  let readers = 0;
+  for (const mod of kit.modules.values()) {
+    const files = walk(path.join(mod.dir, "files")).filter((rel) => rel.endsWith(".mjs") && !rel.endsWith(".test.mjs"));
+    // Commented-out lines prove nothing.
+    const liveTests = walk(path.join(mod.dir, "files")).filter((rel) => rel.endsWith(".test.mjs")).map((rel) => read(mod.dir, "files", rel)).join("\n").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+    for (const rel of files) {
+      const src = read(mod.dir, "files", rel);
+      // Readers exported as a function, a const, or in an export list (the latter without a doc comment).
+      const found = [
+        ...[...src.matchAll(/((?:\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*)?)export (?:async )?(?:function (read[A-Z]\w*)\(|const (read[A-Z]\w*) *=)/g)].map((m) => [m[1], m[2] ?? m[3]]),
+        ...[...src.matchAll(/^export \{([^}]*)\}/gm)].flatMap((m) => m[1].split(",").map((n) => n.trim().split(/\s+as\s+/).pop()).filter((n) => /^read[A-Z]\w*$/.test(n)).map((n) => ["", n])),
+      ];
+      for (const [doc, name] of found) {
+        readers++;
+        const refused = new RegExp(`assert\\.throws\\(\\s*(?:\\([^)]*\\)\\s*=>|function\\s*\\([^)]*\\))[^;]*?\\b${name}\\(`).test(liveTests);
+        assert.ok(refused || /Reads leniently: \S/.test(doc), `${mod.id}: ${rel} exports ${name}, and no self-test refuses a shape with it (assert.throws(() => ${name}(…))) nor does its comment say "Reads leniently:" and why`);
+      }
+    }
+  }
+  assert.ok(readers >= 5, "the scan found the kit's readers");
+});

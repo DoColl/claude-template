@@ -101,6 +101,12 @@ test('rules: built-in without auto-merge.yml, read from it when installed, loud 
 
   writeFileSync(join(dir, 'auto-merge.yml'), AUTO_MERGE.replace('CLAUDE_GATE_RE', 'GATE'));
   assert.throws(() => loadRules(dir), /CLAUDE_GATE_RE not found/);
+  assert.throws(() => readGateRe('env:\n  CLAUDE_GATE_RE: "x"\n'), /line 2: CLAUDE_GATE_RE declared another way/, 'a declaration written another way is unread, not empty');
+  assert.throws(() => readGateRe('env:\n  CLAUDE_GATE_RE: \'a\'\n  PROJECT_GATE_RE: "^tools/"\n'), /line 3: PROJECT_GATE_RE/, "the project's pattern written another way");
+  assert.throws(() => readGateRe('env:\n  CLAUDE_GATE_RE: \'a\'\njobs:\n  x:\n    env:\n      CLAUDE_GATE_RE: \'^$\'\n'), /CLAUDE_GATE_RE declared another way/, 'declared twice');
+  assert.throws(() => readTestRe('env:\n  TEST_HOLD_RE: "(^|/)tests?/"\n'), /line 2: TEST_HOLD_RE/, 'TEST_HOLD_RE written another way is unread, not absent');
+  assert.equal(readTestRe('env:\n  CLAUDE_GATE_RE: \'a\'\n'), null, 'an older auto-merge.yml has none');
+  assert.equal(String(readGateRe("env:\n  CLAUDE_GATE_RE: 'a'\n  PROJECT_GATE_RE: 'b'\n  # PROJECT_GATE_RE: 'c'\n")), '/(?:a)|(?:b)/i', 'a comment is not a declaration');
 }));
 
 test('the rules of this repository load, from auto-merge.yml if it is installed', () => {

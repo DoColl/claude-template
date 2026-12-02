@@ -58,7 +58,7 @@
     },
     "docs/conventions/local-gate.md": {
       "module": "core",
-      "sha256": "c5b1c3491f6bd04850959d9cf6b1a97639fc016f9e94b90339cce4523b8632af"
+      "sha256": "3db01b060d4e13c0f87af742733eb9a5f36fb605828f844dd79cdb74063e4844"
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",
@@ -210,11 +210,11 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "3559b4d2855f7ea42712453e3d1542183449aca7de98afaea4035581848b9251"
+      "sha256": "42098e5691da6acf3fa2cbc55bd9cdb9baa51ba751e089381e8bd5dec66020a6"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "d1e2d929d95bb639dc5a4f74745e70a03cd1b3bb3f1835d3104d57cd2c44a3cc"
+      "sha256": "a448fda09d035bf46639092ee89f0c0922c6e96e325aadee1b263a6dab4a3a8c"
     },
     ".github/workflows/eco-design.yml": {
       "module": "eco-design",
