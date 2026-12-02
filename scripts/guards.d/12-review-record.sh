@@ -16,11 +16,14 @@
 #         guard can read; what it can see is a skipped pass that names
 #         neither. Skipping a required pass is a derogation, and only the
 #         owner grants one: the guard cannot tell who wrote the line.
-#   RR-3  outside CI, a clone with an `origin` remote has `origin/HEAD`:
-#         `/security-review` diffs against it and does not start without it.
+#   RR-3  outside GitHub Actions, a clone with an `origin` remote has an
+#         `origin/HEAD` that resolves to a commit: `/security-review` diffs
+#         against it and does not start without it. A symref left pointing
+#         at a pruned branch (a renamed default branch) counts as missing.
 #         A note only, even under enforce: it is the state of this clone, not
 #         of the change. A clone of a local path, a mirror or a container
-#         often lacks it; `git remote set-head origin --auto` sets it.
+#         often lacks it; `git remote set-head origin --auto` sets it. Only
+#         GITHUB_ACTIONS turns it off: a session's container may set CI.
 # The description is untrusted input: it is read from a file or an
 # environment variable, never put on a command line or in a workflow `run:`,
 # and the guard never prints any of it.
@@ -37,11 +40,11 @@
 . "$(dirname "$0")/_lib.sh"
 
 # RR-3 runs first: on a laptop the rest is skipped.
-if [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ] && in_git && git remote get-url origin >/dev/null 2>&1; then
-  if git symbolic-ref -q refs/remotes/origin/HEAD >/dev/null 2>&1; then
+if [ -z "${GITHUB_ACTIONS:-}" ] && in_git && git remote get-url origin >/dev/null 2>&1; then
+  if git rev-parse -q --verify refs/remotes/origin/HEAD >/dev/null 2>&1; then
     ok "RR-3: origin/HEAD is set"
   else
-    note "RR-3: origin/HEAD is unset, and /security-review diffs against it: run \`git remote set-head origin --auto\` (or name the default branch) before the review passes"
+    note "RR-3: origin/HEAD is unset or dangling, and /security-review diffs against it: run \`git remote set-head origin --auto\` (or name the default branch) before the review passes"
   fi
 fi
 
