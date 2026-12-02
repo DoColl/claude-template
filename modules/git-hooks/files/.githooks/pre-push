@@ -21,6 +21,12 @@ done
 [ "$pushes" = true ] || exit 0
 
 root=$(git rev-parse --show-toplevel)
+# From a linked worktree git exports GIT_DIR to this hook. Inherited, it points
+# every git command the gate starts at the real repository, whatever directory
+# it runs in: a check's `git init` in a scratch directory would re-initialise
+# the repository itself. Drop it, with git's other local variables, for
+# everything the gate starts; the gate drops them again for other callers.
+unset $(git rev-parse --local-env-vars)
 if ! "$root/scripts/security-checks.sh" --offline; then
   echo "pre-push: the gate failed — fix what it names, or see docs/conventions/local-gate.md" >&2
   exit 1

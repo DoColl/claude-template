@@ -22,6 +22,23 @@ for arg in "$@"; do
 done
 export HARNESS_OFFLINE="$offline"
 
+# Git hands a hook the repository it runs for in GIT_DIR (from a linked
+# worktree at least), and a `!` alias or `rebase -x` does the same. Inherited,
+# it points every git command of the guards at that repository, whatever
+# directory they run in: a self-test's `git init` in a scratch directory would
+# re-initialise the real repository as bare. The gate finds its repository from
+# its own directory; drop what would override it, as git lists it. A caller
+# whose variables named another work tree (`--git-dir`/`--work-tree` on a
+# repository without a `.git` in it) is refused: without them the guards would
+# find no repository, skip, and the gate would pass having checked nothing.
+given=$(git rev-parse --show-toplevel 2>/dev/null) && given=$(cd "$given" && pwd -P) || given=""
+unset $(git rev-parse --local-env-vars)
+found=$(git rev-parse --show-toplevel 2>/dev/null) && found=$(cd "$found" && pwd -P) || found=""
+if [ -n "$given" ] && [ "$given" != "$found" ]; then
+  echo "the gate checks the repository git finds from its own directory ($(pwd -P)), and git was pointed at $given: run it from a checkout of that repository" >&2
+  exit 1
+fi
+
 # Started from a Node test run, every guard would inherit NODE_TEST_CONTEXT,
 # and a `node --test` that inherits it passes whatever its tests do (Node 20.12
 # and later). Cleared for every guard, the ones that do not source _lib.sh too.
