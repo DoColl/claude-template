@@ -106,6 +106,8 @@ export function readGateRe(autoMergeYml) {
  * The tests auto-merge.yml will not let a pull request weaken (TEST_HOLD_RE,
  * AM-8), or null: an auto-merge.yml installed before that pattern existed has
  * none, and `^$`, the shipped value, matches no path.
+ * Reads leniently: a missing declaration is an older auto-merge.yml, not an
+ * unread shape, and the digest then lists nothing as held for its tests.
  */
 export function readTestRe(autoMergeYml) {
   const m = autoMergeYml.match(/^ {2}TEST_HOLD_RE: '(.*)'$/m);
@@ -187,6 +189,8 @@ export function readCiAlso(ciYml) {
  * anywhere under `on:`). Without a filter a docs-only pull request gets a run
  * like any other, so a missing one is reported. Anything unread counts as a
  * filter: the digest then keeps its older, quieter reading.
+ * Reads leniently: what it cannot read gives the quieter answer, never a
+ * missing line in the digest.
  */
 export function readCiFilters(ciYml) {
   const lines = ciYml.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ''));

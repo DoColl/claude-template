@@ -101,6 +101,7 @@ test('rules: built-in without auto-merge.yml, read from it when installed, loud 
 
   writeFileSync(join(dir, 'auto-merge.yml'), AUTO_MERGE.replace('CLAUDE_GATE_RE', 'GATE'));
   assert.throws(() => loadRules(dir), /CLAUDE_GATE_RE not found/);
+  assert.throws(() => readGateRe('env:\n  CLAUDE_GATE_RE: "x"\n'), /CLAUDE_GATE_RE not found/, 'a declaration written another way is unread, not empty');
 }));
 
 test('the rules of this repository load, from auto-merge.yml if it is installed', () => {

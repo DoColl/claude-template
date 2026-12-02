@@ -594,3 +594,23 @@ test("steps that print outside text turn workflow commands off, and back on befo
   assert.match(digest, /console\.log\(`::stop-commands::\$\{stop\}\\n\$\{digest\.markdown\}\\n::\$\{stop\}::`\)/, "the digest prints its titles with workflow commands off");
   assert.match(digest, /const stop = randomUUID\(\)/, "under a random token");
 });
+
+// A reader of a config file written by hand skips what it does not understand unless it is made to refuse it, and the
+// guard built on it then passes on an entry it never saw (docs/module-authoring.md § Guards, "A reader fails closed").
+test("every exported read* of a module script fails closed in its self-test, or says why it reads leniently", () => {
+  let readers = 0;
+  for (const mod of kit.modules.values()) {
+    const files = walk(path.join(mod.dir, "files")).filter((rel) => rel.endsWith(".mjs") && !rel.endsWith(".test.mjs"));
+    const tests = walk(path.join(mod.dir, "files")).filter((rel) => rel.endsWith(".test.mjs")).map((rel) => read(mod.dir, "files", rel)).join("\n");
+    for (const rel of files) {
+      const src = read(mod.dir, "files", rel);
+      for (const m of src.matchAll(/((?:\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*)?)export (?:async )?function (read[A-Z]\w*)\(/g)) {
+        readers++;
+        const [, doc, name] = m;
+        const refused = new RegExp(`assert\\.throws\\(\\(\\) => ${name}\\(`).test(tests);
+        assert.ok(refused || /Reads leniently: \S/.test(doc), `${mod.id}: ${rel} exports ${name}, and no self-test refuses a shape with it (assert.throws(() => ${name}(…))) nor does its comment say "Reads leniently:" and why`);
+      }
+    }
+  }
+  assert.ok(readers >= 5, "the scan found the kit's readers");
+});
