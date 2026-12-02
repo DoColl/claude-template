@@ -65,7 +65,7 @@ Passes, in this order, each **once**, on the complete diff; after fixing a findi
 
    <!-- harness:rows before-pushing -->
 1. **`/security-review`** (tiers 2, 3) — security review of the pending changes.
-1. **`/code-review`** (tier 3) — correctness and maintainability.
+1. **`/code-review`** (tier 3; tier 2 when the diff adds or changes a script's logic) — correctness and maintainability.
 1. **`/simplify`** (tier 3, only when the fixes of the earlier passes added code) — duplication or premature abstraction they introduced.
 
 Instruction files are executed by every session: in doubt between tiers 1 and 2, it is tier 2.

@@ -42,9 +42,11 @@ An incident is a point where the session went wrong or spent effort for nothing:
 - something the session could not see: a log, a service, a decision taken elsewhere;
 - something that worked but cost more than it should: files read whole for one line, a sub-agent briefed twice, a check run by hand that a script already runs, agents started against `docs/conventions/session-cost.md` (the session's model for bulk work, a large run without an estimate, a loop past its first round).
 
+- a pass of the review chain that the session itself wrote "not run" or "not required" in its review record: check against the tier rules that the tier really did not ask for it. A pass skipped on the session's own call counts as an incident even when nothing caught it.
+
 One line per incident, with its evidence: the command, the file, the message or the correction.
 
-Done when every correction the user made and every red gate, review or CI result in the session is on the list.
+Done when every correction the user made, every red gate, review or CI result, and every pass the session's review record marks as not run is on the list.
 
 ### 3. Give each incident one destination
 
