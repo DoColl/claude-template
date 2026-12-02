@@ -210,11 +210,11 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "2707f350965cd87304340db59870474a21a2b3aa02a816ee29c4266f0bb52615"
+      "sha256": "42098e5691da6acf3fa2cbc55bd9cdb9baa51ba751e089381e8bd5dec66020a6"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "c5b417db82f5514cc78a6846911ee5233eab8c99201b064963f4a8dd672739b7"
+      "sha256": "a448fda09d035bf46639092ee89f0c0922c6e96e325aadee1b263a6dab4a3a8c"
     },
     ".github/workflows/eco-design.yml": {
       "module": "eco-design",

@@ -601,13 +601,18 @@ test("every exported read* of a module script fails closed in its self-test, or 
   let readers = 0;
   for (const mod of kit.modules.values()) {
     const files = walk(path.join(mod.dir, "files")).filter((rel) => rel.endsWith(".mjs") && !rel.endsWith(".test.mjs"));
-    const tests = walk(path.join(mod.dir, "files")).filter((rel) => rel.endsWith(".test.mjs")).map((rel) => read(mod.dir, "files", rel)).join("\n");
+    // Commented-out lines prove nothing.
+    const liveTests = walk(path.join(mod.dir, "files")).filter((rel) => rel.endsWith(".test.mjs")).map((rel) => read(mod.dir, "files", rel)).join("\n").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
     for (const rel of files) {
       const src = read(mod.dir, "files", rel);
-      for (const m of src.matchAll(/((?:\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*)?)export (?:async )?function (read[A-Z]\w*)\(/g)) {
+      // Readers exported as a function, a const, or in an export list (the latter without a doc comment).
+      const found = [
+        ...[...src.matchAll(/((?:\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*)?)export (?:async )?(?:function (read[A-Z]\w*)\(|const (read[A-Z]\w*) *=)/g)].map((m) => [m[1], m[2] ?? m[3]]),
+        ...[...src.matchAll(/^export \{([^}]*)\}/gm)].flatMap((m) => m[1].split(",").map((n) => n.trim().split(/\s+as\s+/).pop()).filter((n) => /^read[A-Z]\w*$/.test(n)).map((n) => ["", n])),
+      ];
+      for (const [doc, name] of found) {
         readers++;
-        const [, doc, name] = m;
-        const refused = new RegExp(`assert\\.throws\\(\\(\\) => ${name}\\(`).test(tests);
+        const refused = new RegExp(`assert\\.throws\\(\\s*(?:\\([^)]*\\)\\s*=>|function\\s*\\([^)]*\\))[^;]*?\\b${name}\\(`).test(liveTests);
         assert.ok(refused || /Reads leniently: \S/.test(doc), `${mod.id}: ${rel} exports ${name}, and no self-test refuses a shape with it (assert.throws(() => ${name}(…))) nor does its comment say "Reads leniently:" and why`);
       }
     }

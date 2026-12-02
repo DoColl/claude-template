@@ -96,22 +96,38 @@ export const DEFAULT_DOCS_RE = '(\\.md$|^docs/|^LICENSE$|^\\.gitignore$)';
  * additions, when the workflow declares one.
  */
 export function readGateRe(autoMergeYml) {
-  const m = autoMergeYml.match(/^ {2}CLAUDE_GATE_RE: '(.*)'$/m);
-  if (!m) throw new Error('CLAUDE_GATE_RE not found in auto-merge.yml');
-  const own = autoMergeYml.match(/^ {2}PROJECT_GATE_RE: '(.*)'$/m);
-  return new RegExp(own ? `(?:${m[1]})|(?:${own[1]})` : m[1], 'i');
+  const m = declaration(autoMergeYml, 'CLAUDE_GATE_RE');
+  if (m === null) throw new Error('CLAUDE_GATE_RE not found in auto-merge.yml');
+  const own = declaration(autoMergeYml, 'PROJECT_GATE_RE');
+  return new RegExp(own !== null ? `(?:${m})|(?:${own})` : m, 'i');
+}
+
+/**
+ * The value of a workflow-level `env:` entry of auto-merge.yml, written
+ * `  NAME: '<pattern>'`, or null when no line declares NAME. A line that
+ * declares it any other way (other quotes, another indentation, twice) throws
+ * with its line number: a pattern the digest skipped would drop paths from it.
+ */
+export function declaration(yml, name) {
+  const lines = yml.split(/\r?\n/);
+  const keys = lines.flatMap((l, i) => (new RegExp(`^\\s*["']?${name}["']?\\s*:`).test(l) ? [i] : []));
+  if (!keys.length) return null;
+  const at = keys.find((i) => !new RegExp(`^ {2}${name}: '(.*)'$`).test(lines[i]));
+  if (keys.length > 1 || at !== undefined) {
+    throw new Error(`auto-merge.yml line ${(at ?? keys[1]) + 1}: ${name} declared another way than \`  ${name}: '<pattern>'\` once, which the digest does not read`);
+  }
+  return lines[keys[0]].match(new RegExp(`^ {2}${name}: '(.*)'$`))[1];
 }
 
 /**
  * The tests auto-merge.yml will not let a pull request weaken (TEST_HOLD_RE,
  * AM-8), or null: an auto-merge.yml installed before that pattern existed has
- * none, and `^$`, the shipped value, matches no path.
- * Reads leniently: a missing declaration is an older auto-merge.yml, not an
- * unread shape, and the digest then lists nothing as held for its tests.
+ * none, and `^$`, the shipped value, matches no path. A declaration written
+ * another way throws (declaration).
  */
 export function readTestRe(autoMergeYml) {
-  const m = autoMergeYml.match(/^ {2}TEST_HOLD_RE: '(.*)'$/m);
-  return m && m[1] !== '^$' ? new RegExp(m[1], 'i') : null;
+  const m = declaration(autoMergeYml, 'TEST_HOLD_RE');
+  return m !== null && m !== '^$' ? new RegExp(m, 'i') : null;
 }
 
 /**
@@ -190,7 +206,8 @@ export function readCiAlso(ciYml) {
  * like any other, so a missing one is reported. Anything unread counts as a
  * filter: the digest then keeps its older, quieter reading.
  * Reads leniently: what it cannot read gives the quieter answer, never a
- * missing line in the digest.
+ * wrong one: a missing CI run on a documentation-only pull request is then
+ * listed once the pull request is stale, not after one hour.
  */
 export function readCiFilters(ciYml) {
   const lines = ciYml.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ''));
