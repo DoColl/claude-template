@@ -4,4 +4,4 @@ bump: patch
 - core: RR-3 in `12-review-record.sh`, a note outside GitHub Actions when a clone with an `origin` remote has no `origin/HEAD`, or one left on a pruned branch. Never a failure, even under `REVIEW_RECORD=enforce`.
 - security-review: its page points to the step in `review-tiers.md`.
 
-By hand: nothing. A clone the gate notes under RR-3 runs `git remote set-head origin --auto` once.
+By hand: in a clone the gate notes under RR-3, run `git remote set-head origin --auto` once.
