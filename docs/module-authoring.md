@@ -26,13 +26,15 @@ modules/<id>/
   },
   "seed": ["docs/runbook/release.md"],
   "append": [{ "file": ".gitignore", "from": "append/gitignore", "marker": "claude-template:weekly-digest" }],
-  "postInstall": ["What the project owner must do or fill after installing, one line each."]
+  "postInstall": ["What the project owner must do or fill after installing, one line each."],
+  "incompatible": [{ "module": "other-module", "guard": "AB-1", "reason": "Why AB-1 refuses what the other module's tool writes." }]
 }
 ```
 
 - `id` is the directory name. `phase` is one of `day-1`, `first-ci`, `pr-flow`, `on-demand` (when a project typically adopts the module). `order` sorts installation and fragment insertion.
 - `requires` lists modules installed along with this one. `core` is flagged `required` and always installed; list it anyway.
 - `recommended` puts the module in the default day-1 selection.
+- `incompatible` lists the modules this one cannot be installed with, and the check that goes red when both are (§ A pinned tool's output). Rare, and the last resort.
 - Unknown keys are rejected.
 
 ## Files: kit-owned or seed
@@ -121,6 +123,24 @@ A module that enforces something ships a guard: `files/scripts/guards.d/NN-<name
 
 Tests a guard runs ship with the module, next to the code they test. Always name the test file (`node --test scripts/x.test.mjs`), never a directory: an older Node takes a directory argument for a module to run and fails. The gate and `_lib.sh` clear `NODE_TEST_CONTEXT`: a Node test run sets it for what it starts, and a `node --test` that inherits it exits 0 whatever its tests do (Node 20.12 and later), so a gate started from a project's own tests would otherwise pass a red self-test.
 
+## A pinned tool's output
+
+The installer copies files; it never runs the tools a module's post-install steps ask a person to run. What such a tool writes into the project (`openspec init`: generated commands, skills, links) can trip another module's guard, and no install in the tests would show it. So a module that pins a tool which writes into the project records that output at the pin, in `modules/<id>/tool-output.json`, next to `module.json` (not under `files/`: it is never installed):
+
+```json
+{
+  "pin": { "file": "scripts/guards.d/46-openspec/package.json", "package": "@fission-ai/openspec", "version": "1.10.0" },
+  "run": ["openspec", "init", "--tools", "claude"],
+  "env": { "OPENSPEC_TELEMETRY": "0", "DO_NOT_TRACK": "1" },
+  "entries": { "openspec/config.yaml": { "file": "…" }, ".claude/skills/x": { "link": "../../.agents/skills/x" } }
+}
+```
+
+- Write `pin`, `run` (the command as the post-install step gives it, its first word a command the pinned package installs) and `env` (the switches that keep the tool quiet) by hand, then run `node bin/record-tool-output.mjs <id>`: it installs the pin from the module's lockfile with `npm ci --ignore-scripts`, runs the command in an empty git repository and writes every file (with its executable bit) and link it left there into `entries`, and the version into `pin.version`. `--check` writes nothing and says whether the recording is current. It needs npm and the registry; the tests do not.
+- A change of pin, a Dependabot one included, re-runs it in the same pull request: a test fails while `pin.version` differs from the version the module pins.
+- `test/install.test.mjs` installs every module, replays the recording and runs the gate: it must stay green. A guard that refuses those files is fixed first, in either module, so that both can be installed together.
+- Only where neither side can give way, the two modules declare each other in `incompatible`, with the ID of the check that fails. The tests then install the pair, replay the recording and expect that check to go red, so a declaration that stops being true is caught too; and each module's convention page names the other module, in backticks, and the check.
+
 ## Workflows
 
 - `permissions: {}` at workflow level, the minimum per job.
@@ -143,7 +163,8 @@ Names of people, organisations, products or infrastructure from the project a pi
 ## Checking a module
 
 ```bash
-node --test test/*.test.mjs                                   # manifests, placeholders, slots, end-to-end installs
+node --test test/*.test.mjs                                   # manifests, placeholders, slots, end-to-end installs, recorded tool output
+node bin/record-tool-output.mjs <id> --check                  # a recorded tool output is still what the pinned tool writes
 node bin/harness.mjs init /tmp/try --modules <id>   # then, in /tmp/try:
 git init -q && git add -A && ./scripts/security-checks.sh --offline
 ```

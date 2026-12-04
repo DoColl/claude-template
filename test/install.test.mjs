@@ -10,6 +10,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { entries as changelogEntries, byHandBetween } from "../lib/changelog.mjs";
 import { nextVersion } from "../lib/release.mjs";
 import { loadKit, listModules, KIT_ROOT } from "../lib/kit.mjs";
+import { loadToolOutputs, replayToolOutput } from "../lib/tool-output.mjs";
 import { buildPlan, applyPlan, buildRemoval, applyRemoval, summarize, readManifest, drift, walk, MANIFEST } from "../lib/install.mjs";
 
 const kit = loadKit();
@@ -124,6 +125,44 @@ test("all modules together: one gate, every fragment placed, CLAUDE.md well unde
   const hashed = Object.values(readManifest(dir).files).filter((f) => f.sha256).length;
   assert.match(r.stdout, new RegExp(`HD-1: ${hashed} kit file\\(s\\) identical`), "the guard hashes every kit-owned file the way the installer does");
   assert.doesNotMatch(r.stdout, /HD-1: \d+ kit file\(s\) differ/);
+});
+
+// A module's pinned tool writes files the installer never does (docs/module-authoring.md § A pinned tool's output):
+// replayed next to every module it is not declared incompatible with, they leave the gate green. Next to a module
+// it is declared incompatible with, the declared guard goes red: a declaration that no longer holds is caught too.
+const recordings = loadToolOutputs(kit);
+for (const [id, rec] of recordings) {
+  const incompatible = (kit.modules.get(id).incompatible ?? []).map((c) => c.module);
+  test(`${id}: what ${rec.run.join(" ")} writes at the pin keeps the gate green next to every other module`, () => {
+    const dir = tmp();
+    install(dir, ALL.filter((m) => !incompatible.includes(m)));
+    replayToolOutput(rec, dir);
+    const r = gate(dir);
+    assert.equal(r.status, 0, `the gate fails once ${rec.pin.package}@${rec.pin.version} has run (${rec.run.join(" ")}):\n${output(r)}`);
+  });
+  for (const c of kit.modules.get(id).incompatible ?? []) test(`${id} and ${c.module}: declared incompatible, ${c.guard} goes red once ${rec.run.join(" ")} has run`, () => {
+    const dir = tmp();
+    install(dir, [id, c.module]);
+    const before = gate(dir);
+    assert.equal(before.status, 0, `installed together, before the tool runs, the two modules pass:\n${output(before)}`);
+    replayToolOutput(rec, dir);
+    const r = gate(dir);
+    assert.equal(r.status, 1, `declared incompatible, yet the gate passes: drop the declaration from both module.json files and both pages\n${output(r)}`);
+    assert.match(output(r), new RegExp(`\\b${c.guard}: `), `the declared guard ${c.guard} is the one that fails:\n${output(r)}`);
+  });
+}
+
+// The replay writes what a tool writes, links included, and the gate reads it as committed.
+test("replayToolOutput: a recorded link reaches the gate as a link", () => {
+  if (!kit.modules.has("headroom")) return;
+  const dir = tmp();
+  install(dir, ["headroom"]);
+  replayToolOutput({ entries: { ".agents/skills/x/SKILL.md": { file: "---\nname: x\n---\n" }, ".claude/skills/x": { link: "../../.agents/skills/x" }, "tools/x.sh": { file: "#!/bin/sh\n", executable: true } } }, dir);
+  assert.ok(fs.lstatSync(path.join(dir, ".claude/skills/x")).isSymbolicLink());
+  assert.equal(fs.statSync(path.join(dir, "tools/x.sh")).mode & 0o111, 0o111);
+  const r = gate(dir);
+  assert.equal(r.status, 1, output(r));
+  assert.match(output(r), /HR-1: committed as a symlink or a submodule[^\n]*\.claude\/skills\/x/);
 });
 
 // HD-1 lists, without the kit, what `status` lists with it. A note, never a failure: a project may edit a kit file.
