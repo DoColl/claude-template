@@ -13,5 +13,12 @@
     "A change with no delta (tooling, documentation) declares `skip_specs: true` in its .openspec.yaml: without it, `openspec validate` and so OS-1 reject the change.",
     "Close a change in two steps, sync then archive: archiving alone can leave its deltas out of the specs (docs/conventions/openspec-workflow.md).",
     "With the agents module, the verifier validates the OpenSpec files by running the gate, where OS-1 turns the CLI's telemetry off. Do not list the bare `openspec validate` in .claude/hooks/agent-bash-guard.config.json: it reports to the CLI's telemetry, and the guard's environment prefixes include neither switch that turns it off."
+  ],
+  "incompatible": [
+    {
+      "module": "headroom",
+      "guard": "HR-1",
+      "reason": "OpenSpec 2.x commits each skill under .claude/skills/ as a link into .agents/skills/, and HR-1 refuses a committed link under .claude/."
+    }
   ]
 }
