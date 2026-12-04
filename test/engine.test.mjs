@@ -9,6 +9,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { loadKit, resolveSelection, listModules, PHASES, KIT_ROOT } from "../lib/kit.mjs";
 import { walk } from "../lib/install.mjs";
+import { TOOL_OUTPUT, readToolOutput, loadToolOutputs, pinnedVersion } from "../lib/tool-output.mjs";
 import { render, tokensIn, insertAtSlot, removeFromSlot, slotsIn, appendBlock, removeBlock } from "../lib/render.mjs";
 import { parseEntries } from "../lib/changelog.mjs";
 import { LEVELS, parseFragment, readFragments, highestLevel, nextVersion, composeEntry, insertEntry, setVersion } from "../lib/release.mjs";
@@ -110,6 +111,25 @@ test("loadKit rejects malformed kits", () => {
   assert.equal(loadKit(fixtureKit({ a: base("a"), b: base("b", { requires: ["a"] }) })).modules.size, 2);
 });
 
+test("loadKit: an incompatibility is declared on both sides, with one guard, between two modules that do not require each other", () => {
+  const inc = (module, guard = "AB-1", reason = "r") => ({ module, guard, reason });
+  const bad = {
+    "one side only": [{ a: base("a", { incompatible: [inc("b")] }), b: base("b") }, /modules\/b\/module\.json: "incompatible" must name "a" with guard AB-1/],
+    "two guards": [{ a: base("a", { incompatible: [inc("b")] }), b: base("b", { incompatible: [inc("a", "AB-2")] }) }, /must name "a" with guard AB-1/],
+    "unknown module": [{ a: base("a", { incompatible: [inc("ghost")] }) }, /names unknown module "ghost"/],
+    "itself": [{ a: base("a", { incompatible: [inc("a")] }) }, /must be the id of another module/],
+    "a requirement": [{ a: base("a", { requires: ["b"], incompatible: [inc("b")] }), b: base("b", { incompatible: [inc("a")] }) }, /names "b", which it requires/],
+    "no guard": [{ a: base("a", { incompatible: [{ module: "b", reason: "r" }] }) }, /"guard" must be the ID/],
+    "a guard that is not an ID": [{ a: base("a", { incompatible: [inc("b", "HR-1 and more")] }) }, /"guard" must be the ID/],
+    "no reason": [{ a: base("a", { incompatible: [inc("b", "AB-1", " ")] }) }, /"reason" must be a non-empty string/],
+    "an unknown key": [{ a: base("a", { incompatible: [{ ...inc("b"), since: "2.0" }] }) }, /unknown key "since"/],
+    "twice": [{ a: base("a", { incompatible: [inc("b"), inc("b")] }) }, /names a module twice/],
+    "not an array": [{ a: base("a", { incompatible: inc("b") }) }, /must be an array/],
+  };
+  for (const [why, [modules, re]] of Object.entries(bad)) assert.throws(() => loadKit(fixtureKit(modules)), re, why);
+  assert.equal(loadKit(fixtureKit({ a: base("a", { incompatible: [inc("b")] }), b: base("b", { incompatible: [inc("a")] }) })).modules.size, 2);
+});
+
 test("resolveSelection adds requirements and required modules, in install order", () => {
   const k = loadKit(fixtureKit({ core: base("core", { required: true, order: 10 }), a: base("a", { order: 30, requires: ["core"] }), b: base("b", { order: 20, requires: ["a"] }), c: base("c", { order: 5 }) }));
   assert.deepEqual(resolveSelection(k, []), ["core"]);
@@ -189,6 +209,50 @@ test("every fragment targets a seed file and a slot that will be there", () => {
 
 // "At most five lines" limits nothing when a bullet is one long line: the cap is in bytes.
 const BULLET_MAX = 400;
+
+test("a recorded tool output is that of the version the module pins", () => {
+  for (const [id, rec] of loadToolOutputs(kit)) {
+    const version = pinnedVersion(kit.modules.get(id).dir, rec);
+    assert.ok(version, `modules/${id}/${TOOL_OUTPUT}: ${rec.pin.file} does not depend on ${rec.pin.package}`);
+    assert.equal(rec.pin.version, version, `modules/${id}/${TOOL_OUTPUT} was recorded with ${rec.pin.package}@${rec.pin.version}, and the module now pins ${version}: run node bin/record-tool-output.mjs ${id}`);
+  }
+});
+
+test("an incompatibility is tested through a recording and stated on both convention pages", () => {
+  const recorded = loadToolOutputs(kit);
+  const pages = (id) => walk(path.join(kit.modules.get(id).dir, "files")).filter((r) => /^docs\/conventions\/[^/]+\.md$/.test(r)).map((r) => read(kit.modules.get(id).dir, "files", r)).join("\n");
+  for (const [id, m] of kit.modules) for (const c of m.incompatible ?? []) {
+    assert.ok(recorded.has(id) || recorded.has(c.module), `modules/${id}: the incompatibility with ${c.module} is untested: neither module records the output of a tool (docs/module-authoring.md § A pinned tool's output)`);
+    for (const [a, b] of [[id, c.module], [c.module, id]]) {
+      assert.ok(new RegExp(`\`${b}\``).test(pages(a)), `a convention page of ${a} names \`${b}\`, with which it is incompatible`);
+      assert.ok(new RegExp(`\\b${c.guard}\\b`).test(pages(a)), `a convention page of ${a} names ${c.guard}, the check that fails when ${a} and ${b} are installed together`);
+    }
+  }
+});
+
+test("readToolOutput refuses what the replay would skip or could not write", () => {
+  const ok = { pin: { file: "scripts/guards.d/46-x/package.json", package: "x", version: "1.0.0" }, run: ["x", "init"], env: { X_TELEMETRY: "0" }, entries: { ".claude/skills/x/SKILL.md": { file: "---\n" }, "bin/x": { file: "", executable: true }, ".claude/skills/y": { link: "../../.agents/skills/y" } } };
+  assert.deepEqual(readToolOutput(JSON.stringify(ok)).entries, ok.entries);
+  const bad = {
+    "not JSON": ["{", /invalid JSON/],
+    "an unknown key": [{ ...ok, extra: 1 }, /unknown key "extra"/],
+    "no pin": [{ ...ok, pin: undefined }, /missing "pin"/],
+    "a pin file outside the module": [{ ...ok, pin: { ...ok.pin, file: "../package.json" } }, /"pin\.file" must be a path inside/],
+    "an empty command": [{ ...ok, run: [] }, /"run" must be a non-empty array/],
+    "a path as command": [{ ...ok, run: ["/bin/sh", "-c", "x"] }, /"run\[0\]" must be the name of a command/],
+    "an env value that is not a string": [{ ...ok, env: { X: 1 } }, /"env\.X" must be/],
+    "no entries": [{ ...ok, entries: {} }, /"entries" is empty/],
+    "an absolute path": [{ ...ok, entries: { "/etc/x": { file: "" } } }, /not a path inside the project/],
+    "a path that climbs": [{ ...ok, entries: { "a/../../x": { file: "" } } }, /not a path inside the project/],
+    "a path under .git": [{ ...ok, entries: { ".Git/hooks/pre-commit": { file: "" } } }, /not a path inside the project/],
+    "a backslash": [{ ...ok, entries: { "a\\b": { file: "" } } }, /not a path inside the project/],
+    "an entry neither file nor link": [{ ...ok, entries: { a: { dir: true } } }, /unknown key "dir"|missing "file"/],
+    "a file and a link at once": [{ ...ok, entries: { a: { link: "b", file: "" } } }, /unknown key "file"/],
+    "a mode spelled otherwise": [{ ...ok, entries: { a: { file: "", executable: "yes" } } }, /"executable" is true or absent/],
+    "an entry that is the directory of another": [{ ...ok, entries: { a: { link: "b" }, "a/c": { file: "" } } }, /entry "a" is also the directory of "a\/c"/],
+  };
+  for (const [why, [rec, re]] of Object.entries(bad)) assert.throws(() => readToolOutput(typeof rec === "string" ? rec : JSON.stringify(rec)), re, why);
+});
 
 test("CLAUDE.md bullets stay short and point to a page the module installs", () => {
   for (const line of read(kit.modules.get("core").dir, "files/CLAUDE.md").split("\n").filter((l) => /^- \*\*[^*]+\*\*: /.test(l)))
