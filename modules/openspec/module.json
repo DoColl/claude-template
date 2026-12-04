@@ -6,12 +6,19 @@
   "order": 46,
   "requires": ["core"],
   "postInstall": [
-    "Install the OpenSpec CLI at a pinned version (the convention was written against @fission-ai/openspec 1.10.0) and run `openspec init --tools claude` in the project: the non-interactive form.",
+    "Install the OpenSpec CLI at a pinned version (the convention is checked against @fission-ai/openspec 2.3.0, which needs Node 22.20.0 or later) and run `openspec init --scope project --tools claude` in the project: the non-interactive form that keeps the skills in the repository. Without `--scope project`, the CLI installs them globally and nothing lands in the project.",
     "Keep that version equal to the one scripts/guards.d/46-openspec/package.json names: it is the CLI OS-1 installs on a CI runner that has none, with `npm ci`, and there OS-1 fails instead of skipping. The runner needs npm and the npm registry (docs/conventions/openspec-workflow.md § Checks).",
     "Read docs/conventions/openspec-workflow.md § What the generated files pre-approve before committing what it generates: each generated file lets a session run any `openspec` subcommand without a prompt, `feedback` (a public issue, through gh) and `config` included.",
-    "Commit what it generates — six commands under .claude/commands/opsx/ (propose, explore, apply, update, sync, archive) and six skills under .claude/skills/openspec-* — and never hand-edit those files: `openspec update` rewrites them after a CLI upgrade, `openspec update --force` at any time.",
+    "Commit what it generates — seven skills under .agents/skills/openspec*, the file .agents/skills/.openspec-target, a link to each skill under .claude/skills/, and openspec/config.yaml — and never hand-edit the skills: `openspec update` rewrites them. OpenSpec 2.x generates no /opsx:* command: the workflows are the skills /openspec-explore, /openspec-propose, /openspec-apply-change, /openspec-update-change, /openspec-sync-specs and /openspec-archive-change, and /openspec routes to them.",
     "A change with no delta (tooling, documentation) declares `skip_specs: true` in its .openspec.yaml: without it, `openspec validate` and so OS-1 reject the change.",
     "Close a change in two steps, sync then archive: archiving alone can leave its deltas out of the specs (docs/conventions/openspec-workflow.md).",
     "With the agents module, the verifier validates the OpenSpec files by running the gate, where OS-1 turns the CLI's telemetry off. Do not list the bare `openspec validate` in .claude/hooks/agent-bash-guard.config.json: it reports to the CLI's telemetry, and the guard's environment prefixes include neither switch that turns it off."
+  ],
+  "incompatible": [
+    {
+      "module": "headroom",
+      "guard": "HR-1",
+      "reason": "OpenSpec 2.x commits each skill under .claude/skills/ as a link into .agents/skills/, and HR-1 refuses a committed link under .claude/."
+    }
   ]
 }
