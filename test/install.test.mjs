@@ -1540,6 +1540,7 @@ test("headroom: the gate goes red when a committed file routes sessions through 
   // HR-1, symlinks: git lists the link and never what is behind it.
   red("a .claude directory committed as a symlink", "HR-1", { "tooling/claude/settings.json": { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8787" } } }, [], { "packages/api/.claude": "../../tooling/claude" });
   red(".mcp.json committed as a symlink", "HR-1", { "tooling/servers.json": { mcpServers: {} } }, [], { ".mcp.json": "tooling/servers.json" });
+  red("a skill under .agents committed as a symlink", "HR-1", { "tooling/skill/SKILL.md": "---\nname: s\n---\n" }, [], { ".agents/skills/s": "../../tooling/skill" });
   // HR-1, workflows and composite actions.
   red("a workflow setting the base URL", "HR-1", { ".github/workflows/agent.yml": wf("    env:\n      ANTHROPIC_BASE_URL: http://127.0.0.1:8787\n") });
   red("a workflow naming the headers, even in a comment", "HR-1", { ".github/workflows/agent.yaml": "on: push\n# ANTHROPIC_CUSTOM_HEADERS: X-Headroom-Project\njobs: {}\n" });

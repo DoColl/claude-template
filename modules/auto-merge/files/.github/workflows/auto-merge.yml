@@ -78,7 +78,9 @@ env:
   GH_REPO: ${{ github.repository }}
   # Paths that are EXECUTED by Claude Code or git rather than read (ERE, matched
   # case-insensitively per path segment): any `.claude/` directory at any depth
-  # (and a `.claude` symlink entry), CLAUDE.md / CLAUDE.local.md / AGENTS.md
+  # (and a `.claude` symlink entry), any `.agents/` directory, where tools that
+  # share agent skills keep them (and a `.agents` entry), CLAUDE.md /
+  # CLAUDE.local.md / AGENTS.md
   # anywhere (Claude Code reads an AGENTS.md as instructions wherever no
   # CLAUDE.md stands in for it), the git hooks directory, a project MCP config at any depth, the other paths a
   # Claude CI action treats as configuration read from the working directory
@@ -432,7 +434,7 @@ jobs:
           PATHS=$(tr '\t' '\n' <<< "$ROWS" | grep . || true)
           # Per path segment and case-folded: on a case-insensitive file system
           # `.Claude/agents/x.md` lands in `.claude/agents/`; `(/|$)` also
-          # catches a `.claude` symlink entry. Patterns: CLAUDE_GATE_RE and
+          # catches a `.claude` or `.agents` symlink entry. Patterns: CLAUDE_GATE_RE and
           # PROJECT_GATE_RE (workflow env).
           CLAUDE_FILES=$(grep -i -E -c -e "$CLAUDE_GATE_RE" -e "$PROJECT_GATE_RE" <<< "$PATHS" || true)
           if [ "$CLAUDE_FILES" != "0" ]; then

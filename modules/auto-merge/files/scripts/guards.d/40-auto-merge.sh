@@ -137,7 +137,7 @@ else
   for p in CLAUDE.md claude.md sub/CLAUDE.md CLAUDE.local.md \
            AGENTS.md agents.md sub/AGENTS.md docs/Agents.md \
            .claude/agents/x.md sub/.Claude/agents/x.md sub/.claude \
-           .agents/skills/x/SKILL.md sub/.Agents/skills/x/SKILL.md .agents \
+           .agents/skills/x/SKILL.md sub/.Agents/skills/x/SKILL.md .agents .agents/rules/x.md \
            .CLAUDE/settings.local.json .claude/harness.json .githooks/pre-commit \
            .mcp.json sub/.mcp.json .claude.json .ripgreprc .gitmodules \
            .husky/pre-commit sub/.ripgreprc \
@@ -169,7 +169,7 @@ else
   # Must not be gated: ordinary docs, code and scripts.
   for p in README.md docs/foo.md docs/conventionsx/a.md src/docs/conventions/a.md x/claudette.md \
            docs/my-agents.md docs/agents.mdx AGENTS.md.txt docs/adr/ADR-001.md \
-           docs/agents/x.md .agentsx/skills/x.md src/.agents.md .agentsrc \
+           docs/agents/x.md .agentsx/skills/x.md src/.agents.md .agentsrc x.agents/y \
            src/claude.service.ts .gitignore LICENSE src/claude/x.ts \
            .github/workflows/ci.yml .github/dependabot.yml scripts/build.sh \
            scripts/security-checks.sh.md scripts/guards.dx/a.sh src/scripts/guards.d/a.sh \
