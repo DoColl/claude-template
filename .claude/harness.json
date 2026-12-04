@@ -210,7 +210,7 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "42098e5691da6acf3fa2cbc55bd9cdb9baa51ba751e089381e8bd5dec66020a6"
+      "sha256": "8ad7cc68bcfcbd90caeaa3bcf31e9611e989c5b966b3dd2b12c2cb3a7c64df4a"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
