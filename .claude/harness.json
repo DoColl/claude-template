@@ -82,7 +82,7 @@
     },
     "scripts/guards.d/12-review-record.sh": {
       "module": "core",
-      "sha256": "d2acf95bbd35a677c501dc6e71901d5e57e1f02f5b3b962dc49986af17d341f2"
+      "sha256": "5f68180343d391133ebb4e0acfc3ab118a04720219da98e3437dc9ceaf9ef92a"
     },
     "scripts/guards.d/50-project.sh": {
       "module": "core",

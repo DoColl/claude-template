@@ -77,12 +77,14 @@ case "$head" in *[!0-9a-f]* | "") fail "RR-1: PR_HEAD_SHA is not a commit hash";
 section=$(printf '%s\n' "$body" | tr '\r' '\n' | awk '
   /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { on = 1; next }
   # A heading as GitHub reads one (a space, a tab or nothing after the #)
-  # ends the section only when it shows a title: an empty one is a rule.
+  # ends the section only when it shows a plain title: an empty one is a rule.
   on && /^ ? ? ?##?([ \t]|$)/ {
     h = $0; sub(/^ *##?/, "", h)
     while (match(h, /<!--/)) { r = substr(h, RSTART + 4); q = index(r, "-->"); if (!q) break; h = substr(h, 1, RSTART - 1) substr(r, q + 3) }
     sub(/[ \t]+#*[ \t]*$/, "", h); sub(/^#+$/, "", h)
-    if (h ~ /[A-Za-z0-9]/) exit
+    # Plain text only, with a letter or digit: an entity, a tag or a link
+    # may show nothing, and then the lines below still read as the record.
+    if (h ~ /[A-Za-z0-9]/ && h !~ /[^A-Za-z0-9 \t.,:;!?()\/*_+=%@-]/) exit
   }
   on { print }')
 found=$(printf '%s\n' "$body" | tr '\r' '\n' | awk '/^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { n++ } END { print n + 0 }')
