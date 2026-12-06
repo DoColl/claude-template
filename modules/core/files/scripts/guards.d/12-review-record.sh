@@ -125,14 +125,26 @@ fi
 # plain text: above the first line of the section that holds a character
 # outside letters, digits, spaces and plain punctuation (`<` HTML, `[` a
 # link, `|` a table whose extra cells are dropped, `$` math, `~`, `\`...),
-# an odd number of backticks, a fence marker or an indented code line, that
-# line included. It does not follow where any of
+# an odd number of backticks or a run of two, a fence marker or an indented
+# code line, that line included; or when the text above the heading leaves a
+# comment, a fence, math, a backtick or a <details> open. It does not follow where any of
 # them ends: past the first one, every derogation is held to be hidden or an
 # example, so derogations go above anything but plain lines. A skipped line
 # counts wherever it is. POSIX awk only, no character class: mawk 1.3.3 has none.
 if [ "$found" -gt 0 ]; then
   today=$(date -u +%Y-%m-%d)
-  counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" '
+  # Something opened above the heading and not closed there (a comment, a
+  # fence, math, a folded block) may hide the whole section: then no
+  # derogation counts. Counts of openers against closers, nothing finer.
+  before=$(printf '%s\n' "$body" | tr '\r' '\n' | tr 'A-Z' 'a-z' | awk '
+    /^##[[:space:]]+review record[[:space:]]*$/ { exit }
+    { o += gsub(/<!--/, "&"); c += gsub(/-->/, "&")
+      f = $0; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
+      if (f ~ /^(```|~~~)/) fm++
+      m += gsub(/\$\$/, "&"); dt += gsub(/<details/, "&"); dc += gsub(/<\/details/, "&")
+      t = $0; b += gsub(/`/, "", t) }
+    END { print ((o > c || fm % 2 || m % 2 || dt > dc || b % 2) ? 1 : 0) }')
+  counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" -v before="$before" '
     function norm(s) {
       gsub(/\*\*|`/, "", s)
       gsub(/[ \t]+/, " ", s)
@@ -189,7 +201,7 @@ if [ "$found" -gt 0 ]; then
       day = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
       # One year ahead of today, as a string that compares with a date.
       ahead = (substr(today, 1, 4) + 1) substr(today, 5)
-      s = 0; d = 0; seen = 0
+      s = 0; d = 0; seen = (before == 1)
     }
     {
       line = $0
@@ -197,7 +209,7 @@ if [ "$found" -gt 0 ]; then
       # counts; that line included.
       fl = line
       while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t]|\[[ x]\][ \t])+/, "", fl)) ;
-      bt = line; odd = gsub(/`/, "", bt) % 2
+      bt = line; odd = gsub(/`/, "", bt) % 2 || index(line, "``")
       code = (line ~ /^ ? ? ?\t/ || line ~ /^    / || line ~ /^[ >]*>(     | *\t)/ || line ~ /^[ \t>]*([-*+]|[0-9]+[.)])(     | *\t)/)
       # Plain: letters, digits, spaces and punctuation that hides nothing.
       pl = line; gsub("\302\240", " ", pl); gsub(/—|–|‘|’|“|”/, "", pl)
