@@ -2456,6 +2456,85 @@ test("RR-3: a clone without origin/HEAD is noted outside GitHub Actions, never f
   assert.match(rr().stdout, /ok +RR-3: origin\/HEAD is set/);
 });
 
+// AV-1..2: a pull request that changes the client app (APP_PATHS_RE) has a `Device run:` line in its review record,
+// naming a commit of the head's history after which the app did not change, or covered by the owner's derogation.
+// Enforcing as soon as a client app is declared: an open point that passed would be the way round it. Never prints
+// the description.
+test("AV-1..2: a change to the client app needs a current device run or a derogation in its review record", () => {
+  const dir = tmp();
+  install(dir, ["app-verification"], { given: { PROJECT_NAME: "demo-app", APP_PATHS_RE: "^app/" } });
+  const git = (...a) => { const r = run(dir, "git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]); assert.equal(r.status, 0, output(r)); return r.stdout.trim(); };
+  const commit = (rel, text) => { write(dir, rel, text); git("add", "-A"); git("commit", "-q", "-m", rel); return git("rev-parse", "HEAD"); };
+  git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-q", "-m", "init");
+  const base = git("rev-parse", "HEAD");
+  git("checkout", "-q", "-b", "feat");
+  const app1 = commit("app/screen.js", "1\n");
+  const doc = commit("README.md", "doc\n");
+  const av = (env) => run(dir, "bash", ["scripts/guards.d/43-app-verification.sh"], { env: { ...ENV, CI: "", GITHUB_ACTIONS: "", PR_BODY_FILE: "", PR_BODY: "", PR_HEAD_SHA: "", PR_BASE_SHA: "", REVIEW_RECORD: "", ...env } });
+  const rec = (...lines) => `## Summary\n\nx\n\n## Review record\r\n\r\nTier 1 on ${doc.slice(0, 9)}.\r\n${lines.join("\r\n")}\r\n\r\n## Notes\nDevice run: on ${doc} pass\n`;
+  assert.equal(av({}).status, 77, "no pull request: skipped");
+  const cases = [
+    [rec(), false, /AV-1: .*no `Device run:` line/, "no line (one after the section does not count)"],
+    [rec(`- Device run: web, Android — npm run e2e — on ${app1.slice(0, 9)} — pass`), true, /AV-2: 1 current run/, "a run on the last commit that changed the app"],
+    [rec(`| **Device run:** | on ${doc.toUpperCase().slice(0, 12)} | pass |`), true, /AV-2: 1 current run/, "a table cell, bold, upper-case hash"],
+    [rec("- Device run: open point — no emulator in this session"), false, /AV-2: 1 line/, "an open point alone"],
+    [rec("- Device run: open point — no emulator", "- Derogation: device run — the owner's reason"), true, /covered by a derogation/, "an open point with a derogation"],
+    [rec("- Device run: not run", "- Derogation: device run: none"), false, /AV-2/, "a placeholder derogation"],
+    [rec("- Device run: not run", "- Derogation: general review — the owner's reason"), false, /AV-2/, "a derogation for something else"],
+    [rec("- Device run: android not run", "- Device run: ios open point", "- Derogation: device run — the owner's reason"), false, /AV-2: 2 line/, "two lines, one derogation"],
+    [rec("- Device run: pass on deadbeef12"), false, /AV-2: 1 line/, "a commit this clone does not know"],
+    [rec(`- Device run: pass on ${base.slice(0, 9)}`), false, /client app changed again/, "a run before the app changed"],
+    [rec(`- Device run: didn’t run on ${doc.slice(0, 9)} — no emulator`), false, /AV-2: 1 line/, "didn't run, curly apostrophe, with a commit"],
+    [rec(`- Device run: pending on ${doc.slice(0, 9)}`), false, /AV-2: 1 line/, "pending, with a commit"],
+    [rec(`- Device run: web on ${doc.slice(0, 9)} — FAIL`), false, /AV-2: 1 line/, "a failed run"],
+    [rec(`- Device run: web on ${doc.slice(0, 9)} — FAIL`, "- Derogation: device run — the owner's reason"), true, /covered by a derogation/, "a failed run the owner accepts"],
+    [rec("```", `Device run: web on ${doc.slice(0, 9)} — pass`, "```"), false, /AV-1: .*no `Device run:` line/, "a line inside a fence is an example"],
+    [rec("- Device run: open point", "- Derogation: none — device run pending"), false, /AV-2/, "a derogation that does not start with the device run"],
+    [rec("- Device run: open point", "- Derogation: device run — TODO(harness)"), false, /AV-2/, "a TODO for a reason"],
+    [rec("- /security-review: not run", "- Device run: open point", "- Derogation: device run — the owner's reason"), false, /does not cover a skipped pass/, "one derogation, a skipped review pass and an open point"],
+    [rec("- /security-review: not run", "- Device run: open point", "- Derogation: device run — the owner's reason", "- Derogation: /security-review — the owner's reason"), true, /covered by a derogation/, "a derogation each"],
+    [rec("- /security-review: not run", `- Device run: on ${doc.slice(0, 9)} pass`), true, /1 current run/, "a skipped pass with no derogation is RR-2's to report"],
+  ];
+  for (const [body, pass, re, why] of cases) {
+    const r = av({ PR_BODY: body, PR_HEAD_SHA: doc, PR_BASE_SHA: base });
+    assert.equal(r.status, pass ? 0 : 1, `${why}\n${output(r)}`);
+    assert.match(output(r), re, why);
+    assert.doesNotMatch(output(r), /emulator|owner.s reason|npm run|deadbeef/, `${why}: the description is never printed`);
+  }
+  // A file holds the description just as well; REVIEW_RECORD does not turn it off.
+  const file = path.join(dir, "..", `body-${path.basename(dir)}.md`);
+  fs.writeFileSync(file, rec());
+  assert.equal(av({ PR_BODY_FILE: file, PR_BASE_SHA: base, REVIEW_RECORD: "advisory" }).status, 1, "from a file, whatever REVIEW_RECORD says");
+  // A later change to the app makes an earlier run stale.
+  const app2 = commit("app/écran.js", "2\n"); // a non-ASCII name, which git quotes unless told not to
+  let r = av({ PR_BODY: rec(`- Device run: on ${app1} pass`), PR_HEAD_SHA: app2, PR_BASE_SHA: base });
+  assert.equal(r.status, 1, output(r)); assert.match(r.stderr, /client app changed again/);
+  // GitHub's merge commit: its first parent is the base, its second the head; the base moved meanwhile.
+  git("checkout", "-q", "main"); commit("app/other.js", "on main\n");
+  git("checkout", "-q", "--detach"); git("merge", "-q", "--no-ff", "feat", "-m", "merge");
+  r = av({ PR_BODY: rec(`- Device run: on ${app2.slice(0, 9)} pass`), PR_HEAD_SHA: app2 });
+  assert.equal(r.status, 0, output(r)); assert.match(r.stdout, /2 changed path/, "the base branch's own change is not the pull request's");
+  // A pull request that leaves the app alone asks nothing.
+  git("checkout", "-q", "main"); git("checkout", "-q", "-b", "docs");
+  const d = commit("docs/x.md", "x\n");
+  r = av({ PR_BODY: "nothing", PR_HEAD_SHA: d, PR_BASE_SHA: git("rev-parse", "main") });
+  assert.equal(r.status, 0, output(r)); assert.match(r.stdout, /changes no path of the client app/);
+  // Errors fail: a head or a base that is not a hash, or not in the clone.
+  assert.equal(av({ PR_BODY: "x", PR_HEAD_SHA: "zz" }).status, 1, "a head that is not a hash");
+  assert.equal(av({ PR_BODY: "x", PR_HEAD_SHA: d, PR_BASE_SHA: "1234567890" }).status, 1, "a base not in the clone");
+  assert.equal(av({ PR_BODY: "x", PR_HEAD_SHA: "1234567890abcdef" }).status, 1, "a head not in the clone");
+});
+
+// AV-1 with no client app declared (the default ^$): a note, and the gate stays green whatever the description.
+test("AV-1: with no client app declared, the guard notes it and asks nothing", () => {
+  const dir = tmp();
+  install(dir, ["app-verification"]);
+  const r = gate(dir);
+  assert.equal(r.status, 0, output(r));
+  const g = run(dir, "bash", ["scripts/guards.d/43-app-verification.sh"], { env: { ...ENV, PR_BODY: "nothing", PR_HEAD_SHA: "0123456789abcdef" } });
+  assert.equal(g.status, 0, output(g)); assert.match(g.stdout, /no client app is declared/);
+});
+
 // NA-3: the Node major running against the project's pin. A mismatch is a note, never a failure: the tests that
 // fail under another major are not results, and the line says so. Each row writes the pin files, then reads NA-3.
 test("NA-3: a Node runtime other than the pinned major is noted, never a failure", () => {
