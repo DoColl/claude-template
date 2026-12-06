@@ -1534,6 +1534,8 @@ test("ready-on-green: the draft waits for every check on the head, and keeps its
     w = wait([[cr("Tests"), cr("Eco-design audit", "completed", c)]]);
     assert.ok(!w.done, `a check ended ${c}: the draft stays`); assert.match(w.log, /not every check is green[^\n]*Eco-design audit/);
   }
+  w = wait([[cr("Tests"), cr("evil\n::set-output name=done::true", "completed", "failure")]]);
+  assert.ok(!w.done); assert.doesNotMatch(w.log, /^::set-output/m, "a check's name cannot start a workflow command");
   w = wait([[cr("Tests", "in_progress"), cr("Eco-design audit", "completed", "failure")]]);
   assert.ok(!w.done, "a red check ends the wait at once"); assert.equal(w.calls, 1);
   write(dir, "lists.json", JSON.stringify([{ total_count: 101, check_runs: [cr("Tests")] }]));
@@ -1553,21 +1555,22 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
     "#!/usr/bin/env bash",
     "case \"$*\" in",
     "  *rules/branches/main*) cat \"$D/rules.json\" ;;",
-    "  *contents/.github/CODEOWNERS*) [ -f \"$D/gh-CODEOWNERS\" ] && cat \"$D/gh-CODEOWNERS\" || exit 1 ;;",
-    "  *contents/CODEOWNERS*) [ -f \"$D/CODEOWNERS\" ] && cat \"$D/CODEOWNERS\" || exit 1 ;;",
-    "  *contents/docs/CODEOWNERS*) exit 1 ;;",
+    "  *rulesets/*) cat \"$D/bypass\" ;;",
+    "  *contents/.github/CODEOWNERS*) [ -f \"$D/gh-CODEOWNERS\" ] && cat \"$D/gh-CODEOWNERS\" || { echo \"gh: ${GH_ERROR:-Not Found (HTTP 404)}\" >&2; exit 1; } ;;",
+    "  *contents/CODEOWNERS*) [ -f \"$D/CODEOWNERS\" ] && cat \"$D/CODEOWNERS\" || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;",
+    "  *contents/docs/CODEOWNERS*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;",
     "  \"pr view\"*) echo PR_node_7 ;;",
     "  \"api graphql\"*) printf '%s\\n' \"$@\" > \"$D/mutation\"; exit \"${GRAPHQL_STATUS:-0}\" ;;",
     "  *) echo \"unexpected: $*\" >&2; exit 9 ;;",
     "esac", ""].join("\n"), 0o755);
-  const pr = (p) => ({ type: "pull_request", parameters: { required_approving_review_count: 0, require_code_owner_review: false, dismiss_stale_reviews_on_push: true, require_last_push_approval: false, ...p } });
+  const pr = (p) => ({ type: "pull_request", ruleset_id: 42, parameters: { required_approving_review_count: 0, require_code_owner_review: false, dismiss_stale_reviews_on_push: true, require_last_push_approval: false, ...p } });
   const checks = { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Tests" }] } };
-  const merge = (rules, { owners, ghOwners, method = "merge", status } = {}) => {
+  const merge = (rules, { owners, ghOwners, method = "merge", status, bypass = "never", ghError } = {}) => {
     for (const f of ["mutation", "CODEOWNERS", "gh-CODEOWNERS"]) fs.rmSync(path.join(dir, f), { force: true });
-    write(dir, "rules.json", JSON.stringify(rules));
+    write(dir, "rules.json", JSON.stringify(rules)); write(dir, "bypass", `${bypass}\n`);
     if (owners !== undefined) write(dir, "CODEOWNERS", owners);
     if (ghOwners !== undefined) write(dir, "gh-CODEOWNERS", ghOwners);
-    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", DEFAULT_BRANCH: "main", MERGE_METHOD: method, GH_TOKEN: "unused", ...(status ? { GRAPHQL_STATUS: status } : {}) };
+    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", DEFAULT_BRANCH: "main", MERGE_METHOD: method, GH_TOKEN: "unused", ...(status ? { GRAPHQL_STATUS: status } : {}), ...(ghError ? { GH_ERROR: ghError } : {}) };
     const r = run(dir, "bash", ["-c", script], { env });
     assert.equal(r.status, 0, output(r));
     const m = fs.existsSync(path.join(dir, "mutation")) ? read(dir, "mutation") : null;
@@ -1582,6 +1585,7 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
   const owned = [pr({ require_code_owner_review: true }), checks];
   assert.ok(merge(owned, { ghOwners: "# owners\n* @someone\n" }).on, "a code owner for every path: on");
   assert.ok(merge(owned, { owners: "*\t@a @b # all\ndocs/ @c\n" }).on, "at the root, a later line with its own owner: on");
+  assert.ok(merge(owned, { owners: "vendor/\n* @a\n" }).on, "an owner-less line before `*`, which `*` overrides: on");
   for (const [what, rules, opts] of [
     ["no review required", [pr({}), checks], {}],
     ["no pull_request rule", [checks], {}],
@@ -1594,6 +1598,10 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
     ["a `*` line with no owner", owned, { ghOwners: "*\n" }],
     ["the first file GitHub reads holds no `*`", owned, { ghOwners: "src/ @a\n", owners: "* @a\n" }],
     ["a commented-out `*` line", owned, { ghOwners: "# * @a\n" }],
+    ["a ruleset this token may always bypass", [pr({ required_approving_review_count: 1 }), checks], { bypass: "always" }],
+    ["a ruleset this token may bypass for pull requests", [pr({ required_approving_review_count: 1 }), checks], { bypass: "pull_requests_only" }],
+    ["a ruleset whose bypass cannot be read", [pr({ required_approving_review_count: 1 }), checks], { bypass: "" }],
+    ["the first CODEOWNERS unreadable for another reason than its absence", owned, { ghError: "Server Error (HTTP 502)", owners: "* @a\n" }],
   ]) {
     r = merge(rules, opts);
     assert.ok(!r.on, `${what}: auto-merge stays off`); assert.match(r.log, /auto-merge left off/, what);
@@ -1631,7 +1639,13 @@ test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-
     ["the lift on the pull request found, not on the checks", "RG-6", once(shipped, "        if: steps.checks.outputs.done == 'true'", "        if: steps.find-pr.outputs.pr != ''")],
     ["done written before the failed checks are read", "RG-6", once(shipped, "            FAILED=$(jq", "            echo \"done=true\" >> \"$GITHUB_OUTPUT\"\n            FAILED=$(jq")],
     ["auto-merge on a draft never lifted", "RG-7", once(shipped, "        if: steps.ready.outputs.lifted == 'true' && ", "        if: steps.checks.outputs.done == 'true' && ")],
-    ["auto-merge without the rules check", "RG-7", once(shipped, "if [ \"$REVIEWED\" != \"true\" ] || [ \"$STALE\" != \"true\" ] || [ \"$CHECKS\" -lt 1 ]; then", "if false; then")],
+    ["auto-merge without the rules check", "RG-7", once(shipped, "if [ \"$REVIEWED\" != \"true\" ] || [ \"$STALE\" != \"true\" ] || [ \"$CHECKS\" -lt 1 ] || [ \"$BYPASS\" != \"false\" ]; then", "if false; then")],
+    ["auto-merge whatever the lift", "RG-7", once(shipped, "!= 'off'\n", "!= 'off' || always()\n")],
+    ["a write after a read on one line", "RG-2", once(shipped, "--jq '.current_user_can_bypass", "-X POST --jq '.current_user_can_bypass")],
+    ["two calls on one line", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method GET x; gh api graphql \\\n          ID=$(gh pr view")],
+    ["curl with the token", "RG-2", once(shipped, "          ID=$(gh pr view", "          curl -H \"Authorization: Bearer $GH_TOKEN\" https://api.github.com/x\n          ID=$(gh pr view")],
+    ["a draft put back", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh pr ready --undo \"$PR\"\n          ID=$(gh pr view")],
+    ["a write permission more", "RG-2", once(shipped, "      checks: read", "      checks: write")],
     ["auto-merge at whatever head", "RG-7", once(shipped, "-f oid=\"$HEAD_SHA\"", "-f oid=\"$(gh pr view \"$PR\" --json headRefOid --jq .headRefOid)\"")],
   ]) {
     const r = guard(text);

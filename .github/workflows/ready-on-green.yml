@@ -20,8 +20,9 @@ on:
   # A workflow_run workflow is always read from the default branch: a pull
   # request cannot change what runs here. The trigger has elevated
   # permissions for that same reason, which is why the job below refuses
-  # forks, takes no input from the pull request but its head commit, and
-  # holds the two permissions the one call needs.
+  # forks, takes no input from the pull request but its head commit and the names
+  # of the checks on it (printed, never run), and holds the permissions its
+  # calls need.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["CI"]
     types: [completed]
@@ -57,6 +58,7 @@ jobs:
       # accessible by integration"), as the first live run showed.
       pull-requests: write # mark ready
       contents: write # required by the same call; nothing is pushed
+      checks: read # the check runs on the head, read before the draft is lifted
     steps:
       - name: Find PR for head_sha
         id: find-pr
@@ -130,12 +132,14 @@ jobs:
               echo "::notice::PR #${PR}: more than 100 checks on ${HEAD_SHA:0:7} — its draft stays; lift it by hand."
               exit 0
             fi
-            FAILED=$(jq -r '[.check_runs[] | select(.status == "completed" and ((.conclusion // "") | IN("success", "skipped", "neutral") | not)) | .name] | join(", ")' <<< "$RUNS")
+            # Names are written by whoever made the check: one line each, so
+            # that none can carry a workflow command into the log.
+            FAILED=$(jq -r '[.check_runs[] | select(.status == "completed" and ((.conclusion // "") | IN("success", "skipped", "neutral") | not)) | .name | gsub("[\\r\\n:]"; " ")] | join(", ")' <<< "$RUNS")
             if [ -n "$FAILED" ]; then
               echo "::notice::PR #${PR}: not every check is green on ${HEAD_SHA:0:7} (${FAILED}) — its draft stays."
               exit 0
             fi
-            PENDING=$(jq -r '[.check_runs[] | select(.status != "completed") | .name] | join(", ")' <<< "$RUNS")
+            PENDING=$(jq -r '[.check_runs[] | select(.status != "completed") | .name | gsub("[\\r\\n:]"; " ")] | join(", ")' <<< "$RUNS")
             if [ -z "$PENDING" ]; then
               echo "done=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -194,22 +198,35 @@ jobs:
           OWNERS=$(jq '[.[] | select(.type == "pull_request") | .parameters.require_code_owner_review == true] | any' <<< "$RULES")
           STALE=$(jq '[.[] | select(.type == "pull_request") | (.parameters.dismiss_stale_reviews_on_push == true or .parameters.require_last_push_approval == true)] | any' <<< "$RULES")
           CHECKS=$(jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks // [] | length] | max // 0' <<< "$RULES")
+          # Whoever may bypass a ruleset may merge without its approval: every
+          # ruleset that holds a pull_request rule must be one this token can
+          # never bypass.
+          BYPASS=false
+          for RID in $(jq -r '.[] | select(.type == "pull_request") | .ruleset_id' <<< "$RULES"); do
+            [[ "$RID" =~ ^[0-9]+$ ]] || { BYPASS=true; break; }
+            CAN=$(gh api --method GET "repos/${GH_REPO}/rulesets/${RID}" --jq '.current_user_can_bypass // "unknown"' || echo unknown)
+            [ "$CAN" = "never" ] || BYPASS=true
+          done
           REVIEWED=false
           if [ "$COUNT" -ge 1 ]; then
             REVIEWED=true
           elif [ "$OWNERS" = "true" ]; then
+            # GitHub reads the first of these that exists. A read that fails
+            # otherwise than "not found" ends the search unreviewed: the next
+            # file is not the one GitHub reads.
             for f in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
-              if CO=$(gh api --method GET -H "Accept: application/vnd.github.raw+json" "repos/${GH_REPO}/contents/${f}?ref=${DEFAULT_BRANCH}" 2>/dev/null); then
+              if CO=$(gh api --method GET -H "Accept: application/vnd.github.raw+json" "repos/${GH_REPO}/contents/${f}?ref=${DEFAULT_BRANCH}" 2>err.txt); then
                 LINES=$(printf '%s\n' "$CO" | sed -E 's/[[:space:]]+#.*$//; /^[[:space:]]*(#|$)/d')
-                STAR=$(printf '%s\n' "$LINES" | grep -nE '^\*[[:space:]]+[^[:space:]]' | tail -n 1 | cut -d: -f1 || true)
-                BARE=$(printf '%s\n' "$LINES" | awk -v from="${STAR:-0}" 'NR > from && NF == 1' | head -n 1)
-                if [ -n "$STAR" ] && [ -z "$BARE" ]; then REVIEWED=true; fi
+                STAR=$(printf '%s\n' "$LINES" | awk '/^\*[[:space:]]+[^[:space:]]/ { n = NR } END { print n + 0 }')
+                BARE=$(printf '%s\n' "$LINES" | awk -v from="$STAR" 'NR > from && NF == 1 { print; exit }')
+                if [ "$STAR" -gt 0 ] && [ -z "$BARE" ]; then REVIEWED=true; fi
                 break
               fi
+              grep -q 'HTTP 404' err.txt || break
             done
           fi
-          if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ]; then
-            echo "::notice::PR #${PR}: the rules of ${DEFAULT_BRANCH} do not require an approval of every pull request, dismissed by a push, and status checks — auto-merge left off; merge it by hand."
+          if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ] || [ "$BYPASS" != "false" ]; then
+            echo "::notice::PR #${PR}: the rules of ${DEFAULT_BRANCH} do not require an approval of every pull request, dismissed by a push, status checks, and no bypass for this token — auto-merge left off; merge it by hand."
             exit 0
           fi
           ID=$(gh pr view "$PR" --json id --jq .id)

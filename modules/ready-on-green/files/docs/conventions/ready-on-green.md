@@ -28,7 +28,7 @@ A session opens its pull requests as drafts, so that nothing takes one for merge
 
 The draft coming off is what asks the code owners for a review: GitHub requests it from them when a pull request leaves its draft. CI is one workflow among those a pull request runs — an audit, a scan of another app — and its end does not mean theirs. So the job reads every check run on the head commit, whatever workflow or app made it, and lifts the draft only when all of them have ended `success`, `skipped` or `neutral`. A check that ended otherwise keeps the draft, with a notice naming it. One still running is waited for, read again every 20 seconds for at most ten minutes; past that, the draft stays and the notice says so — lift it by hand once the checks are green. More than 100 checks on one commit cannot all be listed in one read: the draft stays.
 
-Only check runs are read. A commit status (the older API some external services still use) is not, nor a workflow started by another workflow's end (`workflow_run`): its runs belong to the default branch's commit, not to the pull request's head.
+The job reads them with `checks: read`, a third permission. Check names are written by whoever made the check: the notice prints each on one line, without colons, so that none carries a workflow command into the log. A check whose run does not exist yet when the job reads — a workflow still being queued — is not seen. Only check runs are read. A commit status (the older API some external services still use) is not, nor a workflow started by another workflow's end (`workflow_run`): its runs belong to the default branch's commit, not to the pull request's head.
 
 ### Merge on approval
 
@@ -39,6 +39,9 @@ That is only safe where those rules require a person to approve. Without them, G
 - **An approval of every pull request**: a required approving review count of one or more, or a code owner's review required where the default branch's `CODEOWNERS` (the first of `.github/`, the root and `docs/`, as GitHub reads them) has a `*` line with an owner and no later line that leaves a path without one. A code owner's review with owners for some paths only would let the others merge unread.
 - **An approval that a push dismisses** (`dismiss_stale_reviews_on_push`, or `require_last_push_approval`): otherwise a commit pushed after the approval would merge unread.
 - **Required status checks**, one at least: otherwise a red CI on a later commit would not hold the merge.
+- **No bypass for the job token**: each ruleset that holds the review rule is read, and its `current_user_can_bypass` must be `never`. Whoever may bypass a ruleset may merge without its approval.
+
+A `CODEOWNERS` read that fails otherwise than "not found" stops the search there, unreviewed: the next file is not the one GitHub reads. The check reads the file's lines, not the owners' rights: an owner on the `*` line who cannot write to the repository leaves the paths without a review GitHub requires. Name owners who can.
 
 Anywhere else the step leaves a notice and does nothing; so it does where the rules come from classic branch protection, which this read does not return. The repository's setting **Allow auto-merge** must be checked (Settings › General › Pull Requests): until it is, GitHub refuses the call and the run leaves a warning.
 
@@ -48,6 +51,7 @@ What follows:
 - **A merge GitHub makes this way starts no push workflow.** Auto-merge was turned on by the job token, and GitHub runs no workflow for events that token causes: whatever runs on a push to the default branch (a deploy, the CI of `main`) does not run after it. Where that matters, keep this off, or dispatch what must run.
 - **A later push keeps auto-merge on**, and dismisses the approval: the pull request merges once it is approved again and its checks are green.
 - **Turn it off for one pull request** with its "Disable auto-merge" button.
+- **The base branch is not watched after.** A pull request retargeted, once auto-merge is on, onto a branch without these rules is merged by that branch's rules. Whoever can retarget it can already push there.
 
 ### A session still at work
 
@@ -84,7 +88,7 @@ jobs:
 
 ### Why `workflow_run`
 
-GitHub reads a `workflow_run` workflow from the default branch, whatever the pull request contains: a pull request cannot change what runs here. The price is a token with write permissions on an event anyone who can open a pull request causes. The workflow therefore checks nothing out, runs no action, takes one value from the event — the head commit, checked to be 40 hexadecimal characters — and holds the two permissions the call needs, `pull-requests: write` and `contents: write`. zizmor reports the trigger (`dangerous-triggers`); the finding is silenced on that line, for these reasons.
+GitHub reads a `workflow_run` workflow from the default branch, whatever the pull request contains: a pull request cannot change what runs here. The price is a token with write permissions on an event anyone who can open a pull request causes. The workflow therefore checks nothing out, runs no action, takes one value from the event — the head commit, checked to be 40 hexadecimal characters — and holds the permissions its calls need, `pull-requests: write`, `contents: write` and `checks: read`. zizmor reports the trigger (`dangerous-triggers`); the finding is silenced on that line, for these reasons.
 
 ## Limits
 
@@ -97,11 +101,11 @@ GitHub reads a `workflow_run` workflow from the default branch, whatever the pul
 `scripts/guards.d/41-ready-on-green.sh`:
 
 - **RG-1** — the only trigger is `workflow_run`.
-- **RG-2** — no checkout, no action, no merge, review, comment or push: calls are `gh pr list`, `gh pr view`, `gh pr ready`, reads (`gh api --method GET`) and one GraphQL call, `enablePullRequestAutoMerge`; `permissions: {}` at the top and two permissions in the job, `pull-requests: write` and `contents: write`.
+- **RG-2** — no checkout, no action, no merge, review, comment or push: calls are `gh pr list`, `gh pr view`, `gh pr ready`, reads (`gh api --method GET`, one per line, with no other method and no body) and one GraphQL call, `enablePullRequestAutoMerge`; no `curl`, `wget` or other `gh` command; `permissions: {}` at the top and three permissions in the job, `pull-requests: write`, `contents: write` and `checks: read`.
 - **RG-3** — every job takes green `pull_request` runs of this repository only and refuses the branches a CI Claude session wrote; each `gh pr ready` follows a comparison of the head with the validated commit.
 - **RG-4** — the `session-active` label is read with the pull request and checked before the pull request is named to the step that lifts the draft.
 - **RG-6** — the draft is lifted only on the wait step's `done`, written after the failed and the pending checks on the head are read (`check-runs?filter=latest`).
-- **RG-7** — auto-merge, when the file turns it on, is turned on in a step that runs once the draft is lifted, after the rules check, with `expectedHeadOid` set to the validated head.
+- **RG-7** — auto-merge, when the file turns it on, is turned on in a step whose `if:` is exactly the lift and the installation value, after the rules check (bypass included), with `expectedHeadOid` set to the validated head.
 - **RG-5** — the CI workflow named at install (`name:` as the weekly digest reads it), when one of its jobs carries the `session-active` hold: every job carries it, in exactly one `if:` at four spaces, either alone or followed by `&&` and with no `||` on the line. Its `pull_request` types, on one line, list `unlabeled` and `ready_for_review`. A CI workflow without the hold, or no workflow by that name, passes. It reads jobs at two spaces of indentation: a workflow indented otherwise fails until it is.
 
 ## History
