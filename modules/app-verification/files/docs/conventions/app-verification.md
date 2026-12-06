@@ -4,7 +4,7 @@
 
 ## Status
 
-**Never run live.** The guard is tested in the kit's suite (`test/install.test.mjs`): no app declared, no app path changed, a missing line, a current run, a run on an earlier commit with and without later app changes, an open point with and without a derogation, a commit outside the head's history, GitHub's merge commit as the base, the description never printed. No project has used the rule on a real pull request yet.
+**Never run live.** The guard is tested in the kit's suite (`test/install.test.mjs`): no app declared, no app path changed, a missing line, a current run, a run on an earlier commit with and without later app changes, an open point with and without a derogation, pending and failed runs, a fenced example, a derogation that would also cover a skipped review pass, a commit outside the head's history, a non-ASCII path, GitHub's merge commit as the base, the description never printed. No project has used the rule on a real pull request yet.
 
 ## Why
 
@@ -24,12 +24,12 @@ Static checks and code review say little about a change to a client app: an SDK 
 
 ## Checks
 
-`scripts/guards.d/43-app-verification.sh`, run by the gate. It reads the description and the range like RR-1 (`docs/conventions/review-tiers.md` § Checks): `PR_BODY` or `PR_BODY_FILE`, and `PR_HEAD_SHA`, set on the gate step from the pull request's event (`ci-security`'s `security.yml` does). With neither `PR_BODY_FILE` nor `PR_HEAD_SHA` — a laptop run, a push, a schedule — it skips.
+`scripts/guards.d/43-app-verification.sh`, run by the gate. It reads the description and the range like RR-1 (`docs/conventions/review-tiers.md` § Checks): `PR_BODY` or `PR_BODY_FILE`, and `PR_HEAD_SHA`, set on the gate step from the pull request's event, the same two lines of `env:` RR-1 needs. With neither `PR_BODY_FILE` nor `PR_HEAD_SHA` — a laptop run, a push, a schedule — it skips.
 
 - **AV-1** — when the range changes a path of the client app, the review record has a `Device run:` line (a plain line, a bullet, a numbered item or a table cell, bold allowed). With `APP_PATHS_RE` at `^$`, a note and nothing more.
-- **AV-2** — each `Device run:` line is a run of a commit that this clone knows, that is the head or one of its ancestors, and after which no path of the client app changed; or it is covered by a `Derogation:` line that names the device run, with a reason that is not a placeholder, one derogation per line that is not such a run (an open point, not run, no commit named).
+- **AV-2** — each `Device run:` line is a run of a commit that this clone knows, that is the head or one of its ancestors, and after which no path of the client app changed; or it is covered by a `Derogation: device run — <reason>` line, with a reason that is not a placeholder, one derogation per line that is not such a run. A line is not a run when it names no such commit, or says the run is an open point, not run, skipped, pending, or that it failed (fail, failed, red, KO), whatever commit it names: write a passing run as `pass`, and keep words like `--fail-fast` off the line. Lines inside a code fence are examples and are not read. A derogation for the device run is not one for a review pass: when it is what balances RR-2's count of skipped passes, AV-2 fails.
 - **Enforcing**, not advisory, as soon as `APP_PATHS_RE` declares a client app, and not switched by `REVIEW_RECORD`: an advisory rule does not hold a session that skips the run, and an open point that passed would be the way round it for every session without a device.
-- **The base.** `PR_BASE_SHA` when set; otherwise, on GitHub's merge commit of a pull request (first parent the base branch, second the head), its first parent; otherwise `origin/HEAD`. The range starts at the merge base of that commit and the head, so it needs the history (`fetch-depth: 0`, as `security.yml` checks out). A base, a head or a merge base missing from the clone fails rather than passes.
+- **The base.** `PR_BASE_SHA` when set; otherwise, on GitHub's merge commit of a pull request (first parent the base branch, second the head), its first parent; otherwise `origin/HEAD`. The range starts at the merge base of that commit and the head, so it needs the history (`fetch-depth: 0` on the checkout). A base, a head, a merge base or a diff missing from the clone fails rather than passes.
 - **The description is untrusted.** It reaches the guard through `env:` or a file, never a `run:` script; the guard prints counts only, never a line or a token of it, and passes a token to git only once it is a run of hexadecimal characters.
 - **Not checked.** That the run happened, that every platform listed was run, that the result is true, or who wrote a derogation. A record can name a real commit and be false. What the guard sees is a pull request that changes the app with no line, a line that names nothing it can hold, and a run older than the app it claims.
 

@@ -20,7 +20,7 @@
   "postInstall": [
     "Name the paths of the client app with `update <dir> --set APP_PATHS_RE=<pattern>` (an extended regular expression, for example ^(app|web)/): until then AV-1 notes that none is declared and checks nothing.",
     "Fill docs/runbook/device-run.md: the target platforms, the commands that build and start the app on each one, the end-to-end suite and the known pitfalls, or a pointer to the runbook the project already has. Add its row to the index of docs/runbook/README.md.",
-    "AV-1..2 read the pull request description and its range: they need PR_BODY (or PR_BODY_FILE) and PR_HEAD_SHA on the gate step, as RR-1 does, which ci-security's security.yml sets, and the history (fetch-depth: 0, as there). A gate step of your own sets them too, and PR_BASE_SHA where the job does not check out GitHub's merge commit.",
+    "AV-1..2 read the pull request description and its range: the gate step needs PR_BODY (or PR_BODY_FILE) and PR_HEAD_SHA, the two lines of `env:` RR-1 needs, and a checkout with the history (fetch-depth: 0). Where the job does not check out GitHub's merge commit, set PR_BASE_SHA too.",
     "The check fails the gate as soon as APP_PATHS_RE declares a client app: an open point, written by a session with no device, keeps the pull request red until the owner runs the app or writes a `Derogation:` line. Say so to whoever opens pull requests here."
   ]
 }

@@ -8,13 +8,17 @@
 #         said. APP_PATHS_RE left at ^$ declares no client app: a note, and
 #         nothing else is checked.
 #   AV-2  each `Device run:` line is a run: it names a commit (seven
-#         hexadecimal characters or more) that this clone knows, that is the
+#         hexadecimal characters or more, SHA-1 or SHA-256) that this clone knows, that is the
 #         head or one of its ancestors, and after which no path of the client
 #         app changed up to the head. A run on an earlier commit stays good
 #         while what came later leaves the app alone. A line that is not a
 #         run — an open point (the session had no device), not run, skipped —
-#         is covered by a `Derogation:` line of the section that names the
-#         device run, one per line, with a reason that is not a placeholder.
+#         is covered by a `Derogation: device run …` line of the section,
+#         one per line, with a reason that is not a placeholder. A line that
+#         says the run is pending, or that it failed (fail, red, KO), is not
+#         a run either, whatever commit it names. Lines inside a code fence
+#         are examples, not records. A derogation for the device run may not
+#         be the one that balances RR-2's count of skipped review passes.
 #         Only the owner grants one: until the owner runs the app or writes
 #         it, the pull request stays red. An open point that passed would be
 #         the way round the rule for every session without a device.
@@ -64,7 +68,8 @@ fi
 in_git || skip "AV-1: not a git work tree"
 
 report() { fail "$1: $2"; } # report <id> <problem>
-is_hash() { case "$1" in *[!0-9a-f]* | "") return 1 ;; esac; [ ${#1} -ge 7 ] && [ ${#1} -le 40 ]; }
+# SHA-1 (40) or SHA-256 (64) object names, or a prefix of seven or more.
+is_hash() { case "$1" in *[!0-9a-f]* | "") return 1 ;; esac; [ ${#1} -ge 7 ] && [ ${#1} -le 64 ]; }
 commit_of() { git rev-parse -q --verify "$1^{commit}" 2>/dev/null; }
 
 head=${PR_HEAD_SHA:-}
@@ -88,20 +93,29 @@ fi
 [ -n "$base" ] || { report AV-1 "no base to compare the head with: set PR_BASE_SHA, or origin/HEAD"; finish; }
 mb=$(git merge-base "$base" "$head_c" 2>/dev/null) || { report AV-1 "the base and the head share no history in this clone: fetch it (a shallow checkout lacks it)"; finish; }
 
-app_changes() { # app_changes <from> <to>: how many paths of the app changed, unquoted (a non-ASCII name is matched as written)
-  git -c core.quotePath=false diff --no-renames --name-only "$1" "$2" -- 2>/dev/null | grep -c -E -- "$APP_PATHS_RE" || true
+# app_changes <from> <to>: how many paths of the app changed, unquoted (a
+# non-ASCII name is matched as written). A diff git cannot produce (objects
+# missing from a partial clone) fails the guard: it never reads as "nothing
+# changed".
+app_changes() {
+  local names
+  names=$(git -c core.quotePath=false diff --no-renames --name-only "$1" "$2" -- 2>/dev/null) || {
+    fail "AV-1: git cannot list what changed between ${1:0:12} and ${2:0:12} in this clone: fetch the history"; finish; }
+  printf '%s\n' "$names" | grep -c -E -- "$APP_PATHS_RE" || true
 }
-touched=$(app_changes "$mb" "$head_c")
+touched=$(app_changes "$mb" "$head_c") || exit 1
 if [ "$touched" -eq 0 ]; then
   ok "AV-1: the pull request changes no path of the client app"
   finish
 fi
 
-# The section, as RR-1 reads it.
+# The section, as RR-1 reads it, less what sits inside a ``` or ~~~ fence: an
+# example line shown there is not a record.
 section=$(printf '%s\n' "$body" | tr -d '\r' | awk '
   /^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$/ { on = 1; next }
   on && /^##?[[:space:]]/ { exit }
-  on { print }' | tr 'A-Z' 'a-z')
+  on && /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+  on && !fence { print }' | tr 'A-Z' 'a-z')
 # A line, a bullet, a numbered item or a table cell; bold allowed.
 lead='^[[:space:]]*([-*+][[:space:]]+|[0-9]+\.[[:space:]]+|\|[[:space:]]*)?(\*\*)?'
 runs=$(printf '%s\n' "$section" | grep -E "${lead}device run(\*\*)?:" || true)
@@ -112,26 +126,33 @@ fi
 n=$(printf '%s\n' "$runs" | grep -c . || true)
 ok "AV-1: the review record has $n \`Device run:\` line(s) for $touched changed path(s) of the client app"
 
-placeholder='^[^a-z0-9]*(none|n/?a|no|nil|tbd|todo)?[^a-z0-9]*$'
-derogations=$(printf '%s\n' "$section" | grep -E "${lead}derogation(\*\*)?:" | grep -E 'device run' \
+# A derogation for the device run: `Derogation:` then `device run`, then a
+# reason that is not a placeholder (RR-2's, and a TODO left in).
+placeholder='^[^a-z0-9]*(none|n/?a|no|nil|tbd|todo(\(harness\))?)?[^a-z0-9]*$'
+dero_re="${lead}derogation(\\*\\*)?:(\\*\\*)?[[:space:]]*device run"
+derogations=$(printf '%s\n' "$section" | grep -E "$dero_re" \
   | sed -E 's/.*device run//' | grep -v -c -E "$placeholder" || true)
+# A line that says the run did not happen, or did not pass: never a run,
+# whatever commit it names. RR-2's words (a curly apostrophe too), and those
+# of a run left for later or a result that failed.
+notrun_re='(^|[^a-z])(open point|not[ -]run|skipped|not performed|not executed|omitted|did ?n[^ ]{1,3}t run|didnt run|pending|to do|todo|later|fail|failed|failing|failure|red|ko)([^a-z]|$)'
 
 notrun=0 stale=0 current=0
 while IFS= read -r line; do
   rest=$(printf '%s\n' "$line" | sed -E 's/.*device run(\*\*)?:(\*\*)?//')
   found=""
-  case "$rest" in
-    *"open point"* | *"not run"* | *"not-run"* | *skipped* | *"not performed"* | *omitted* | *"did not run"* | *"didn't run"* | *"didnt run"*) ;;
-    *)
-      for tok in $(printf '%s\n' "$rest" | grep -o -E '[0-9a-f]{7,40}' || true); do
-        c=$(commit_of "$tok") || continue
-        git merge-base --is-ancestor "$c" "$head_c" 2>/dev/null || continue
-        found=$c; break
-      done ;;
-  esac
+  if ! printf '%s\n' "$rest" | grep -q -E "$notrun_re"; then
+    for tok in $(printf '%s\n' "$rest" | grep -o -E '[0-9a-f]{7,64}' || true); do
+      c=$(commit_of "$tok") || continue
+      git merge-base --is-ancestor "$c" "$head_c" 2>/dev/null || continue
+      found=$c; break
+    done
+  fi
   if [ -z "$found" ]; then
     notrun=$((notrun + 1))
-  elif [ "$(app_changes "$found" "$head_c")" -gt 0 ]; then
+  elif ! later=$(app_changes "$found" "$head_c"); then
+    exit 1
+  elif [ "$later" -gt 0 ]; then
     stale=$((stale + 1))
   else
     current=$((current + 1))
@@ -140,8 +161,23 @@ done <<EOF
 $runs
 EOF
 
+# RR-2 counts every `Derogation:` line of the section against the passes
+# marked not run. One written for the device run must not also balance a
+# review pass skipped without its own (RR-2 would pass): count the other passes RR-2 sees
+# skipped (not the device run lines, not "not required") against the other
+# derogations.
+rr2_skip='(^|[^a-z])(not[ -]run|skipped|not performed|omitted|did ?n.t run)([^a-z]|$)'
+rr2_dero="${lead}derogation(\\*\\*)?:(\\*\\*)?[[:space:]]*[^[:space:]]"
+others=$(printf '%s\n' "$section" | grep -v -E "$rr2_dero" | grep -v -E "${lead}device run(\\*\\*)?:" \
+  | grep -E "$rr2_skip" | grep -v -c -E '(not[ -]run|skipped|not performed|omitted|did ?n.t run)([^a-z].*)?not required' || true)
+all_dero=$(printf '%s\n' "$section" | grep -E "$rr2_dero" | grep -c -E "$dero_re" -v || true)
+total_dero=$(printf '%s\n' "$section" | grep -c -E "$rr2_dero" || true)
+
 problems=""
-[ "$notrun" -le "$derogations" ] || problems="$problems; $notrun line(s) that are no run of a commit of the head's history (an open point, not run, no commit named), $derogations \`Derogation:\` line(s) naming the device run: the owner runs the app and the line names the commit, or the owner grants a derogation"
+# Only the case where the device run's derogations make up RR-2's count: a
+# skipped pass with no derogation at all is RR-2's to report, at its level.
+[ "$others" -le "$all_dero" ] || [ "$others" -gt "$total_dero" ] || problems="$problems; $others review pass(es) marked not run and $all_dero \`Derogation:\` line(s) for anything but the device run: a derogation for the device run does not cover a skipped pass"
+[ "$notrun" -le "$derogations" ] || problems="$problems; $notrun line(s) that are no run of a commit of the head's history (an open point, not run, pending, failed, no commit named), $derogations \`Derogation:\` line(s) naming the device run: the owner runs the app and the line names the commit, or the owner grants a derogation"
 [ "$stale" -eq 0 ] || problems="$problems; $stale run(s) on a commit after which the client app changed again: run it again on the head"
 if [ -z "$problems" ]; then
   ok "AV-2: $current current run(s), $notrun line(s) covered by a derogation"
