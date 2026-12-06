@@ -6,9 +6,12 @@
 #         the file as the pull request writes it, with the same token.
 #   RG-2  it never checks the repository out, never merges, approves,
 #         comments or pushes, and holds the two permissions lifting a draft
-#         needs with the job token: pull-requests: write and contents: write.
+#         needs with the job token: pull-requests: write and contents: write,
+#         and checks: read to read the checks on the head.
 #         contents: write would let a step push: the same check refuses any
-#         call but `gh pr list`, `gh pr view` and `gh pr ready`.
+#         call but `gh pr list`, `gh pr view`, `gh pr ready`, reads
+#         (`gh api --method GET`) and one GraphQL mutation,
+#         enablePullRequestAutoMerge, which leaves the merge to GitHub's rules.
 #   RG-3  every job refuses a run that is not a green pull_request run of
 #         this repository, and a branch a CI Claude session wrote; the draft
 #         is lifted only after the head is read again and compared.
@@ -24,6 +27,17 @@
 #         `success`: if the label comes off before this workflow reads the
 #         pull request, the draft is lifted on checks that never ran. A CI
 #         workflow without the condition is not concerned.
+#   RG-6  the draft is lifted only once every check on the head commit has
+#         ended green: the step that lifts it runs on the wait step's
+#         `done`, which is written after the failed and the pending checks
+#         are read. Code owners are asked for a review when the draft comes
+#         off; a check still running then is a review asked too early.
+#   RG-7  auto-merge is turned on only after the draft was lifted, at the
+#         validated head (expectedHeadOid), and only after the default
+#         branch's rules were read to require an approval of every pull
+#         request, dismissed on push, status checks, and no bypass, and
+#         no path of MANUAL_MERGE_RE is touched. Without those rules
+#         GitHub's auto-merge merges on green alone, unread.
 . "$(dirname "$0")/_lib.sh"
 
 W=.github/workflows/ready-on-green.yml
@@ -39,13 +53,25 @@ fi
 
 # ─── RG-2 ───────────────────────────────────────────────────────────────
 bad=""
+code=$(grep -vE '^\s*#' "$W")
 grep -nE '^\s*-?\s*uses:' "$W" >/dev/null && bad="$bad an action (uses:);"
-grep -nE 'gh pr (merge|review|comment|close|edit)|/merge|git push|gh api' "$W" | grep -vE '^\s*[0-9]+:\s*#' >/dev/null && bad="$bad a call other than \`gh pr list\`, \`gh pr view\` and \`gh pr ready\`;"
+grep -nE 'gh pr (merge|review|comment|close|edit)|gh (issue|label|workflow|release|repo|secret|variable|run|gist) |--undo|curl |wget |/merge|git push|mergePullRequest|PullRequestReview|createCommit|Ref\(' <<< "$code" >/dev/null && bad="$bad a call other than \`gh pr list\`, \`gh pr view\`, \`gh pr ready\`, a read and the auto-merge mutation;"
+# One `gh api` per line, each a read or the GraphQL call; a read names no
+# other method and sends no body.
+grep -E 'gh api' <<< "$code" | grep -vE 'gh api (--method GET |graphql \\$)' >/dev/null && bad="$bad a \`gh api\` call that is neither \`--method GET\` nor \`graphql\`;"
+grep -E 'gh api.*gh api' <<< "$code" >/dev/null && bad="$bad two \`gh api\` calls on one line;"
+grep -oE '(^|[^A-Za-z0-9_-])gh [a-z-]+( [a-z-]+)?' <<< "$code" | sed -E 's/^[^g]*//' | grep -vE '^gh (pr (list|view|ready)|api( |$))' >/dev/null && bad="$bad a \`gh\` command outside \`gh pr list\`, \`gh pr view\`, \`gh pr ready\` and \`gh api\`;"
+grep -E 'gh api --method GET ' <<< "$code" | grep -E -- '--method [^G]|--method GET .*--method| -X|--input| -[fF]|--(raw-)?field|\\$' >/dev/null && bad="$bad a \`gh api\` read that names another method or sends a body;"
+[ "$(grep -o 'mutation' <<< "$code" | wc -l)" -le 1 ] || bad="$bad more than one GraphQL mutation;"
+muts=$(grep -oE 'mutation[^{]*\{ *[A-Za-z]+' <<< "$code" | sed -E 's/.*\{ *//' | sort | tr '\n' ' ')
+[ "$(grep -cE 'gh api graphql' <<< "$code" || true)" -le 1 ] || bad="$bad more than one GraphQL call;"
+case "$muts" in ""|"enablePullRequestAutoMerge ") ;; *) bad="$bad a GraphQL mutation other than enablePullRequestAutoMerge ($muts);" ;; esac
+grep -E 'gh api graphql' <<< "$code" >/dev/null && [ -z "$muts" ] && bad="$bad a GraphQL call that is not the auto-merge mutation;"
 perms=$(grep -E '^\s+(actions|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|repository-projects|security-events|statuses): ' "$W" | sed -E 's/ *#.*//; s/^ +//' | sort | tr '\n' ' ')
-[ "$perms" = "contents: write pull-requests: write " ] || bad="$bad permissions other than pull-requests: write and contents: write (${perms:-none});"
+[ "$perms" = "checks: read contents: write pull-requests: write " ] || bad="$bad permissions other than pull-requests: write, contents: write and checks: read (${perms:-none});"
 grep -qxF 'permissions: {}' "$W" || bad="$bad no \`permissions: {}\` at workflow level;"
 if [ -z "$bad" ]; then
-  ok "RG-2: no checkout, no action, no merge; two permissions, pull-requests: write and contents: write"
+  ok "RG-2: no checkout, no action, no merge; reads, gh pr ready and the auto-merge mutation only; three permissions, pull-requests: write, contents: write and checks: read"
 else
   fail "RG-2: $W holds$bad"
 fi
@@ -62,7 +88,7 @@ for cond in \
   n=$(grep -cF "$cond" "$W" || true)
   [ "$n" = "$jobs" ] || missing="$missing [$cond]"
 done
-ready=$(grep -cE '^\s+gh pr ready ' "$W" || true)
+ready=$(grep -cE '^\s+(if )?gh pr ready ' "$W" || true)
 compared=$(grep -cF 'if [ "$HEAD" != "$HEAD_SHA" ]; then' "$W" || true)
 if [ "$jobs" -ge 1 ] && [ -z "$missing" ] && [ "$ready" -ge 1 ] && [ "$ready" = "$compared" ]; then
   ok "RG-3: the $jobs job(s) take green pull_request runs of this repository only, and lift a draft only on the validated head"
@@ -130,6 +156,36 @@ else
     [ -n "$missing" ] && fail "RG-5: $ci holds jobs for session-active, and its pull_request types (one line, [ … ]) lack:$missing"
   else
     ok "RG-5: $ci holds all its $total job(s) for session-active, and runs them once the label comes off"
+  fi
+fi
+
+# ─── RG-6 ───────────────────────────────────────────────────────────────
+lift_if=$(awk '/^      - name: /{n=$0} /^        if: /&&n~/Mark ready/{print; exit}' "$W" | sed -E 's/^ +//')
+done_at=$(grep -nF 'echo "done=true" >> "$GITHUB_OUTPUT"' "$W" | head -n 1 | cut -d: -f1)
+failed_at=$(grep -nF 'if [ -n "$FAILED" ]; then' "$W" | head -n 1 | cut -d: -f1)
+pending_at=$(grep -nF 'if [ -z "$PENDING" ]; then' "$W" | head -n 1 | cut -d: -f1)
+if [ "$lift_if" = "if: steps.checks.outputs.done == 'true'" ] && [ -n "$done_at" ] && [ -n "$failed_at" ] && [ -n "$pending_at" ] \
+   && [ "$failed_at" -lt "$done_at" ] && [ "$pending_at" -lt "$done_at" ] \
+   && [ "$(grep -cF 'echo "done=true"' "$W")" = 1 ] && grep -qF '/check-runs?filter=latest&per_page=100' "$W"; then
+  ok "RG-6: the draft is lifted only once every check on the head has ended green"
+else
+  fail "RG-6: $W must lift the draft on the wait step's done alone (if: steps.checks.outputs.done == 'true'), written after the failed and the pending checks are read"
+fi
+
+# ─── RG-7 ───────────────────────────────────────────────────────────────
+mut_at=$(grep -nF 'enablePullRequestAutoMerge(' "$W" | head -n 1 | cut -d: -f1)
+if [ -z "$mut_at" ]; then
+  ok "RG-7: auto-merge is never turned on"
+else
+  held_path_at=$(grep -nF 'if [ "$rc" -gt 1 ] || [ -n "$HELD" ]; then' "$W" | head -n 1 | cut -d: -f1)
+  merge_if=$(awk '/^      - name: /{n=$0} /^        if: /&&n~/Merge on approval/{print; exit}' "$W" | sed -E 's/^ +//')
+  rules_at=$(grep -nF 'if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ] || [ "$BYPASS" != "false" ]; then' "$W" | head -n 1 | cut -d: -f1)
+  if [[ "$merge_if" =~ ^if:\ steps\.ready\.outputs\.lifted\ ==\ \'true\'\ \&\&\ \'(off|merge|squash|rebase)\'\ !=\ \'off\'$ ]] && [ -n "$rules_at" ] && [ "$rules_at" -lt "$mut_at" ] \
+     && grep -qF 'expectedHeadOid: $oid' "$W" && grep -qF -- '-f oid="$HEAD_SHA"' "$W" \
+     && [ -n "$held_path_at" ] && [ "$held_path_at" -lt "$mut_at" ]; then
+    ok "RG-7: auto-merge is turned on after the draft is lifted, at the validated head, where the rules require an approval"
+  else
+    fail "RG-7: $W must turn auto-merge on only in a step run once the draft is lifted, after the rules check and the MANUAL_MERGE_RE hold, with expectedHeadOid set to the validated head"
   fi
 fi
 

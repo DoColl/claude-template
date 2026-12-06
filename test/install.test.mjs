@@ -1497,6 +1497,176 @@ test("ready-on-green: which draft green CI lifts, and which keep theirs — sess
   assert.match(lift([pr(7, { labels: [{ name: "session-active" }] })]).log, /^::notice::PR #7 carries the session-active label: a session is still at work on it — its draft stays\.$/m);
 });
 
+// ready-on-green: a step of the workflow, as the runner runs it, its expressions given as environment values.
+const readyStep = (name) => {
+  const yml = read(kit.modules.get("ready-on-green").dir, "files/.github/workflows/ready-on-green.yml");
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const step = new RegExp(`\\n      - name: ${esc}\\n(?: {8}(?!run: \\|)[^\\n]*\\n)* {8}run: \\|\\n((?: {10}[^\\n]*\\n|\\n)+)`).exec(yml);
+  assert.ok(step, `the step "${name}" is in the workflow`);
+  const script = step[1].replace(/^ {10}/gm, "");
+  assert.doesNotMatch(script, /\$\{\{/, "no expression in the script");
+  return script;
+};
+
+// RG-6: the draft comes off, and code owners are asked for a review, only once every check on the head has ended
+// green. `gh` answers from a list of check-run listings, one per call, the last one repeated.
+test("ready-on-green: the draft waits for every check on the head, and keeps its draft on a red or a late one", () => {
+  if (!kit.modules.has("ready-on-green") || run(KIT_ROOT, "jq", ["--version"]).status !== 0) return;
+  const script = readyStep("Wait for every check on the head");
+  const dir = tmp("harness-ready-checks-");
+  write(dir, "bin/gh", "#!/usr/bin/env bash\nn=$(cat \"$CALLS\"); echo $((n + 1)) > \"$CALLS\"\nlast=$(jq 'length - 1' \"$LISTS\"); [ \"$n\" -gt \"$last\" ] && n=$last\nexec jq -c \".[$n]\" \"$LISTS\"\n", 0o755);
+  const cr = (name, status = "completed", conclusion = status === "completed" ? "success" : null) => ({ name, status, conclusion });
+  const wait = (lists, wait = "60") => {
+    write(dir, "lists.json", JSON.stringify(lists.map((runs) => ({ total_count: runs.length, check_runs: runs }))));
+    write(dir, "calls", "0"); write(dir, "output", "");
+    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, LISTS: path.join(dir, "lists.json"), CALLS: path.join(dir, "calls"), PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", WAIT_SECONDS: wait, POLL_SECONDS: "0", GITHUB_OUTPUT: path.join(dir, "output"), GH_TOKEN: "unused" };
+    const r = run(dir, "bash", ["-c", script], { env });
+    assert.equal(r.status, 0, output(r));
+    return { done: /^done=true$/m.test(read(dir, "output")), calls: Number(read(dir, "calls")), log: r.stdout };
+  };
+  let w = wait([[cr("Tests"), cr("Eco-design audit"), cr("lint", "completed", "skipped"), cr("x", "completed", "neutral")]]);
+  assert.ok(w.done, "every check green: the draft comes off");
+  w = wait([[cr("Tests"), cr("Eco-design audit", "in_progress")], [cr("Tests"), cr("Eco-design audit", "queued")], [cr("Tests"), cr("Eco-design audit")]]);
+  assert.ok(w.done, "a check still running is waited for"); assert.equal(w.calls, 3);
+  w = wait([[cr("Tests"), cr("Eco-design audit", "in_progress")]], "0");
+  assert.ok(!w.done, "past the wait, the draft stays"); assert.match(w.log, /checks still running[^\n]*Eco-design audit/);
+  for (const c of ["failure", "cancelled", "timed_out", "action_required", "stale", null]) {
+    w = wait([[cr("Tests"), cr("Eco-design audit", "completed", c)]]);
+    assert.ok(!w.done, `a check ended ${c}: the draft stays`); assert.match(w.log, /not every check is green[^\n]*Eco-design audit/);
+  }
+  w = wait([[cr("Tests"), cr("evil\n::set-output name=done::true", "completed", "failure")]]);
+  assert.ok(!w.done); assert.doesNotMatch(w.log, /^::set-output/m, "a check's name cannot start a workflow command");
+  w = wait([[cr("Tests", "in_progress"), cr("Eco-design audit", "completed", "failure")]]);
+  assert.ok(!w.done, "a red check ends the wait at once"); assert.equal(w.calls, 1);
+  write(dir, "lists.json", JSON.stringify([{ total_count: 101, check_runs: [cr("Tests")] }]));
+  write(dir, "calls", "0"); write(dir, "output", "");
+  const r = run(dir, "bash", ["-c", script], { env: { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, LISTS: path.join(dir, "lists.json"), CALLS: path.join(dir, "calls"), PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", WAIT_SECONDS: "0", POLL_SECONDS: "0", GITHUB_OUTPUT: path.join(dir, "output") } });
+  assert.equal(r.status, 0); assert.equal(read(dir, "output"), "", "more than 100 checks: nothing to judge them all by, the draft stays");
+});
+
+// RG-7: auto-merge is turned on only where the default branch's rules require an approval of every pull request,
+// dismissed on push, and status checks; `gh` answers the rules, CODEOWNERS and the pull request's id from files, and
+// records the mutation it is asked for.
+test("ready-on-green: auto-merge is turned on at the validated head only where the rules require an approval", () => {
+  if (!kit.modules.has("ready-on-green") || run(KIT_ROOT, "jq", ["--version"]).status !== 0) return;
+  const script = readyStep("Merge on approval (GitHub's auto-merge, never a merge here)");
+  const dir = tmp("harness-ready-merge-");
+  write(dir, "bin/gh", [
+    "#!/usr/bin/env bash",
+    "case \"$*\" in",
+    "  *rules/branches/main*) cat \"$D/rules.json\" ;;",
+    "  *rulesets/*) cat \"$D/bypass\" ;;",
+    "  *pulls/7/files*) printf '%s\\n' $PATHS ;;",
+    "  *pulls/7*) echo \"${CHANGED:-2}\" ;;",
+    "  *contents/.github/CODEOWNERS*) [ -f \"$D/gh-CODEOWNERS\" ] && cat \"$D/gh-CODEOWNERS\" || { echo \"gh: ${GH_ERROR:-Not Found (HTTP 404)}\" >&2; exit 1; } ;;",
+    "  *contents/CODEOWNERS*) [ -f \"$D/CODEOWNERS\" ] && cat \"$D/CODEOWNERS\" || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;",
+    "  *contents/docs/CODEOWNERS*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;",
+    "  \"pr view\"*) echo PR_node_7 ;;",
+    "  \"api graphql\"*) printf '%s\\n' \"$@\" > \"$D/mutation\"; exit \"${GRAPHQL_STATUS:-0}\" ;;",
+    "  *) echo \"unexpected: $*\" >&2; exit 9 ;;",
+    "esac", ""].join("\n"), 0o755);
+  const pr = (p) => ({ type: "pull_request", ruleset_id: 42, parameters: { required_approving_review_count: 0, require_code_owner_review: false, dismiss_stale_reviews_on_push: true, require_last_push_approval: false, ...p } });
+  const checks = { type: "required_status_checks", ruleset_id: 42, parameters: { required_status_checks: [{ context: "Tests" }] } };
+  const merge = (rules, { owners, ghOwners, method = "merge", status, bypass = "never", ghError, paths = "src/a.js docs/b.md", manual = "^$", changed } = {}) => {
+    for (const f of ["mutation", "CODEOWNERS", "gh-CODEOWNERS"]) fs.rmSync(path.join(dir, f), { force: true });
+    write(dir, "rules.json", JSON.stringify(rules)); write(dir, "bypass", `${bypass}\n`);
+    if (owners !== undefined) write(dir, "CODEOWNERS", owners);
+    if (ghOwners !== undefined) write(dir, "gh-CODEOWNERS", ghOwners);
+    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", DEFAULT_BRANCH: "main", MERGE_METHOD: method, GH_TOKEN: "unused", ...(status ? { GRAPHQL_STATUS: status } : {}), ...(ghError ? { GH_ERROR: ghError } : {}), PATHS: paths, MANUAL_MERGE_RE: manual, ...(changed ? { CHANGED: changed } : {}) };
+    const r = run(dir, "bash", ["-c", script], { env });
+    assert.equal(r.status, 0, output(r));
+    const m = fs.existsSync(path.join(dir, "mutation")) ? read(dir, "mutation") : null;
+    return { on: m !== null, m, log: r.stdout };
+  };
+  let r = merge([pr({ required_approving_review_count: 1 }), checks]);
+  assert.ok(r.on, "one approval required: auto-merge on");
+  assert.match(r.m, /enablePullRequestAutoMerge\(input: \{pullRequestId: \$id, expectedHeadOid: \$oid, mergeMethod: \$method\}\)/);
+  assert.match(r.m, /^id=PR_node_7$/m); assert.match(r.m, new RegExp(`^oid=${"a".repeat(40)}$`, "m")); assert.match(r.m, /^method=MERGE$/m);
+  assert.match(merge([pr({ required_approving_review_count: 2 }), checks], { method: "squash" }).m, /^method=SQUASH$/m);
+  assert.ok(merge([pr({ required_approving_review_count: 1, dismiss_stale_reviews_on_push: false, require_last_push_approval: true }), checks]).on, "the last push approved: on");
+  const owned = [pr({ require_code_owner_review: true }), checks];
+  assert.ok(merge(owned, { ghOwners: "# owners\n* @someone\n" }).on, "a code owner for every path: on");
+  assert.ok(merge(owned, { owners: "*\t@a @b # all\ndocs/ @c\n" }).on, "at the root, a later line with its own owner: on");
+  assert.ok(merge(owned, { owners: "vendor/\n* @a\n" }).on, "an owner-less line before `*`, which `*` overrides: on");
+  assert.ok(merge([pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "src/kit.json docs/kit.json.md" }).on, "a neighbour of the held path: on");
+  for (const [what, rules, opts] of [
+    ["no review required", [pr({}), checks], {}],
+    ["no pull_request rule", [checks], {}],
+    ["an approval not dismissed on push", [pr({ required_approving_review_count: 1, dismiss_stale_reviews_on_push: false }), checks], {}],
+    ["no required status checks", [pr({ required_approving_review_count: 1 })], {}],
+    ["an empty list of required checks", [pr({ required_approving_review_count: 1 }), { type: "required_status_checks", ruleset_id: 42, parameters: { required_status_checks: [] } }], {}],
+    ["code owners without a CODEOWNERS file", owned, {}],
+    ["code owners for some paths only", owned, { ghOwners: "src/ @a\n" }],
+    ["a later line that takes the owners away", owned, { ghOwners: "* @a\nvendor/\n" }],
+    ["a `*` line with no owner", owned, { ghOwners: "*\n" }],
+    ["the first file GitHub reads holds no `*`", owned, { ghOwners: "src/ @a\n", owners: "* @a\n" }],
+    ["a commented-out `*` line", owned, { ghOwners: "# * @a\n" }],
+    ["a ruleset this token may always bypass", [pr({ required_approving_review_count: 1 }), checks], { bypass: "always" }],
+    ["a ruleset this token may bypass for pull requests", [pr({ required_approving_review_count: 1 }), checks], { bypass: "pull_requests_only" }],
+    ["a ruleset whose bypass cannot be read", [pr({ required_approving_review_count: 1 }), checks], { bypass: "" }],
+    ["a release, which a person merges", [pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "kit.json package.json CHANGELOG.md" }],
+    ["a held path, whatever its case", [pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "Kit.JSON" }],
+    ["a pattern grep cannot use", [pr({ required_approving_review_count: 1 }), checks], { manual: "(" }],
+    ["more files than one listing reads", [pr({ required_approving_review_count: 1 }), checks], { changed: "101" }],
+    ["a file count that is not a number", [pr({ required_approving_review_count: 1 }), checks], { changed: "null" }],
+    ["the first CODEOWNERS unreadable for another reason than its absence", owned, { ghError: "Server Error (HTTP 502)", owners: "* @a\n" }],
+  ]) {
+    r = merge(rules, opts);
+    assert.ok(!r.on, `${what}: auto-merge stays off`); assert.match(r.log, /auto-merge left off/, what);
+  }
+  assert.match(merge([pr({ required_approving_review_count: 1 }), checks], { status: "1" }).log, /^::warning::PR #7: auto-merge could not be turned on/m, "a refused mutation leaves a warning");
+});
+
+// The guard of ready-on-green (41-ready-on-green.sh): broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-7 red;
+// the shipped one, and one without the auto-merge step, stay green.
+test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-7 red; the shipped one stays green", () => {
+  if (!kit.modules.has("ready-on-green")) return;
+  const pristine = tmp();
+  install(pristine, ["ready-on-green"]);
+  const file = ".github/workflows/ready-on-green.yml";
+  const shipped = read(pristine, file);
+  const once = (text, from, to) => { assert.equal(text.split(from).length, 2, `${JSON.stringify(from.slice(0, 60))}: once expected`); return text.replace(from, () => to); };
+  const guard = (text) => {
+    const dir = tmp();
+    fs.cpSync(pristine, dir, { recursive: true });
+    write(dir, file, text);
+    return run(dir, "bash", ["scripts/guards.d/41-ready-on-green.sh"], { env: { ...ENV, CI: "" } });
+  };
+  const mergeStep = shipped.slice(shipped.indexOf("\n      # GitHub's own auto-merge"));
+  for (const [what, text] of [["as shipped", shipped], ["without the auto-merge step", shipped.replace(mergeStep, "\n")]]) {
+    const r = guard(text);
+    assert.equal(r.status, 0, `${what}\n${output(r)}`);
+  }
+  const mutation = "enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method})";
+  for (const [what, id, text] of [
+    ["a REST merge", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method PUT \"repos/${GH_REPO}/pulls/${PR}/merge\"\n          ID=$(gh pr view")],
+    ["a write through gh api", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api -X POST \"repos/${GH_REPO}/issues/${PR}/comments\" -f body=x\n          ID=$(gh pr view")],
+    ["another mutation", "RG-2", once(shipped, mutation, "mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method})")],
+    ["gh pr merge --auto", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh pr merge --auto \"$PR\"\n          ID=$(gh pr view")],
+    ["the lift after no head comparison", "RG-3", once(shipped, "          if [ \"$HEAD\" != \"$HEAD_SHA\" ]; then\n            echo \"::notice::PR #${PR}: head moved since the validated SHA — left as is, its own run decides.\"\n            exit 0\n          fi\n", "")],
+    ["the lift on the pull request found, not on the checks", "RG-6", once(shipped, "        if: steps.checks.outputs.done == 'true'", "        if: steps.find-pr.outputs.pr != ''")],
+    ["done written before the failed checks are read", "RG-6", once(shipped, "            FAILED=$(jq", "            echo \"done=true\" >> \"$GITHUB_OUTPUT\"\n            FAILED=$(jq")],
+    ["auto-merge on a draft never lifted", "RG-7", once(shipped, "        if: steps.ready.outputs.lifted == 'true' && ", "        if: steps.checks.outputs.done == 'true' && ")],
+    ["auto-merge without the rules check", "RG-7", once(shipped, "if [ \"$REVIEWED\" != \"true\" ] || [ \"$STALE\" != \"true\" ] || [ \"$CHECKS\" -lt 1 ] || [ \"$BYPASS\" != \"false\" ]; then", "if false; then")],
+    ["auto-merge whatever the paths", "RG-7", once(shipped, "if [ \"$rc\" -gt 1 ] || [ -n \"$HELD\" ]; then", "if false; then")],
+    ["auto-merge whatever the lift", "RG-7", once(shipped, "!= 'off'\n", "!= 'off' || always()\n")],
+    ["a write after a read on one line", "RG-2", once(shipped, "--jq '.current_user_can_bypass", "-X POST --jq '.current_user_can_bypass")],
+    ["two calls on one line", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method GET x; gh api graphql \\\n          ID=$(gh pr view")],
+    ["curl with the token", "RG-2", once(shipped, "          ID=$(gh pr view", "          curl -H \"Authorization: Bearer $GH_TOKEN\" https://api.github.com/x\n          ID=$(gh pr view")],
+    ["a draft put back", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh pr ready --undo \"$PR\"\n          ID=$(gh pr view")],
+    ["a write permission more", "RG-2", once(shipped, "      checks: read", "      checks: write")],
+    ["a body attached to its flag", "RG-2", once(shipped, "--jq '.current_user_can_bypass", "-fa=b --jq '.current_user_can_bypass")],
+    ["a read continued on the next line", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method GET x \\\n            -f a=b\n          ID=$(gh pr view")],
+    ["a push through gh pr update-branch", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh pr update-branch \"$PR\"\n          ID=$(gh pr view")],
+    ["the token printed", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh auth token\n          ID=$(gh pr view")],
+    ["auto-merge at whatever head", "RG-7", once(shipped, "-f oid=\"$HEAD_SHA\"", "-f oid=\"$(gh pr view \"$PR\" --json headRefOid --jq .headRefOid)\"")],
+  ]) {
+    const r = guard(text);
+    assert.equal(r.status, 1, `${what}: the guard must fail\n${output(r)}`);
+    assert.match(r.stderr + r.stdout, new RegExp(`FAIL\\s+${id}:`), `${what}\n${output(r)}`);
+  }
+});
+
 test("parallel-sessions: without a remote, a commit or a repository, the report says so and --check says nothing", () => {
   if (!kit.modules.has("parallel-sessions")) return;
   const dir = tmp(), nowhere = tmp();

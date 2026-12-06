@@ -1,9 +1,14 @@
 name: Ready on green
 
 # Lifts the draft of a pull request once the CI workflow is green on its head
-# commit, so that a pull request opened as a draft — by a session, or by a
-# person who waits for CI — shows as mergeable without a click. It never
-# merges, approves, comments or pushes: docs/conventions/ready-on-green.md.
+# commit and every other check on that commit has ended green, so that a pull
+# request opened as a draft — by a session, or by a person who waits for CI —
+# shows as mergeable without a click, and its code owners are asked for a
+# review only then. Where the installation asks for it, it then turns on
+# GitHub's own auto-merge, which merges once a person has approved and the
+# required checks pass — and only where the default branch's rules require
+# that approval. It never merges, approves, comments or pushes itself:
+# docs/conventions/ready-on-green.md.
 #
 # The steps are the ones auto-merge.yml uses to lift a draft, without its
 # gate and its merge. A repository that installs auto-merge needs none of
@@ -15,8 +20,9 @@ on:
   # A workflow_run workflow is always read from the default branch: a pull
   # request cannot change what runs here. The trigger has elevated
   # permissions for that same reason, which is why the job below refuses
-  # forks, takes no input from the pull request but its head commit, and
-  # holds the two permissions the one call needs.
+  # forks, takes no input from the pull request but its head commit and the names
+  # of the checks on it (printed, never run), and holds the permissions its
+  # calls need.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["CI"]
     types: [completed]
@@ -41,7 +47,8 @@ jobs:
       !startsWith(github.event.workflow_run.head_branch, 'claude/issue-') &&
       !startsWith(github.event.workflow_run.head_branch, 'claude/rework-')
     runs-on: ubuntu-slim
-    timeout-minutes: 5
+    # The wait for the other checks below is bounded at ten minutes.
+    timeout-minutes: 15
     concurrency:
       group: ready-on-green-${{ github.event.workflow_run.head_sha }}
       cancel-in-progress: false
@@ -51,6 +58,7 @@ jobs:
       # accessible by integration"), as the first live run showed.
       pull-requests: write # mark ready
       contents: write # required by the same call; nothing is pushed
+      checks: read # the check runs on the head, read before the draft is lifted
     steps:
       - name: Find PR for head_sha
         id: find-pr
@@ -99,10 +107,55 @@ jobs:
           fi
           echo "pr=$PR" >> "$GITHUB_OUTPUT"
 
+      # CI is one workflow among those a pull request runs; its code owners
+      # are asked for a review the moment the draft is lifted. Every check
+      # run on the head commit (any workflow, any app) must have ended, and
+      # ended green, first. CI is usually the longest; this waits, bounded,
+      # for what is still running, and otherwise keeps the draft.
+      - name: Wait for every check on the head
+        id: checks
+        if: steps.find-pr.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.find-pr.outputs.pr }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WAIT_SECONDS: "600"
+          POLL_SECONDS: "20"
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + WAIT_SECONDS))
+          while :; do
+            # The latest run of each check on the commit; past 100 of them,
+            # what is not listed cannot be judged.
+            RUNS=$(gh api --method GET "repos/${GH_REPO}/commits/${HEAD_SHA}/check-runs?filter=latest&per_page=100")
+            if [ "$(jq '.total_count' <<< "$RUNS")" -gt 100 ]; then
+              echo "::notice::PR #${PR}: more than 100 checks on ${HEAD_SHA:0:7} — its draft stays; lift it by hand."
+              exit 0
+            fi
+            # Names are written by whoever made the check: one line each, so
+            # that none can carry a workflow command into the log.
+            FAILED=$(jq -r '[.check_runs[] | select(.status == "completed" and ((.conclusion // "") | IN("success", "skipped", "neutral") | not)) | .name | gsub("[\\r\\n:]"; " ")] | join(", ")' <<< "$RUNS")
+            if [ -n "$FAILED" ]; then
+              echo "::notice::PR #${PR}: not every check is green on ${HEAD_SHA:0:7} (${FAILED}) — its draft stays."
+              exit 0
+            fi
+            PENDING=$(jq -r '[.check_runs[] | select(.status != "completed") | .name | gsub("[\\r\\n:]"; " ")] | join(", ")' <<< "$RUNS")
+            if [ -z "$PENDING" ]; then
+              echo "done=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::notice::PR #${PR}: checks still running on ${HEAD_SHA:0:7} after ${WAIT_SECONDS}s (${PENDING}) — its draft stays; lift it by hand once they are green."
+              exit 0
+            fi
+            sleep "$POLL_SECONDS"
+          done
+
       # Only while the head is still the one CI validated: a commit pushed
       # since has its own run, which decides for it.
       - name: Mark ready (validated head only, never merges)
-        if: steps.find-pr.outputs.pr != ''
+        id: ready
+        if: steps.checks.outputs.done == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.find-pr.outputs.pr }}
@@ -114,4 +167,88 @@ jobs:
             echo "::notice::PR #${PR}: head moved since the validated SHA — left as is, its own run decides."
             exit 0
           fi
-          gh pr ready "$PR" || echo "::warning::PR #${PR}: could not mark it ready — lift draft by hand."
+          if gh pr ready "$PR"; then
+            echo "lifted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::PR #${PR}: could not mark it ready — lift draft by hand."
+          fi
+
+      # GitHub's own auto-merge, turned on for the validated head: GitHub
+      # merges once the default branch's rules are met — a person's approval
+      # among them, never this job. Turned on only where those rules require
+      # an approval of every pull request, dismiss it when a commit is
+      # pushed, and require status checks; anywhere else it would merge
+      # unread, and it is left off.
+      - name: Merge on approval (GitHub's auto-merge, never a merge here)
+        if: steps.ready.outputs.lifted == 'true' && 'merge' != 'off'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.find-pr.outputs.pr }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MERGE_METHOD: merge
+          MANUAL_MERGE_RE: '^kit\.json$'
+        run: |
+          set -euo pipefail
+          # A pull request that touches a path of MANUAL_MERGE_RE is merged by
+          # a person: a merge GitHub makes here starts no push workflow, and
+          # what must follow one (a release tag) would not. Past 100 files,
+          # or with a pattern grep cannot use, it is held the same way.
+          FILES=$(gh api --method GET "repos/${GH_REPO}/pulls/${PR}" --jq .changed_files)
+          if ! [[ "$FILES" =~ ^[0-9]+$ ]] || [ "$FILES" -gt 100 ]; then
+            echo "::notice::PR #${PR}: ${FILES} changed files, more than one listing reads — auto-merge left off; merge it by hand."
+            exit 0
+          fi
+          PATHS=$(gh api --method GET "repos/${GH_REPO}/pulls/${PR}/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          rc=0; HELD=$(grep -iE -m 1 -- "$MANUAL_MERGE_RE" <<< "$PATHS") || rc=$?
+          if [ "$rc" -gt 1 ] || [ -n "$HELD" ]; then
+            echo "::notice::PR #${PR} touches ${HELD:-a path MANUAL_MERGE_RE could not judge}, merged by hand here — auto-merge left off."
+            exit 0
+          fi
+          RULES=$(gh api --method GET "repos/${GH_REPO}/rules/branches/${DEFAULT_BRANCH}")
+          # A review is required of every pull request: a count of one or
+          # more, or a code owner's review where the default branch's
+          # CODEOWNERS (the file GitHub reads first) gives every path an
+          # owner — a `*` line, and no later line that takes the owners away.
+          COUNT=$(jq '[.[] | select(.type == "pull_request") | .parameters.required_approving_review_count // 0] | max // 0' <<< "$RULES")
+          OWNERS=$(jq '[.[] | select(.type == "pull_request") | .parameters.require_code_owner_review == true] | any' <<< "$RULES")
+          STALE=$(jq '[.[] | select(.type == "pull_request") | (.parameters.dismiss_stale_reviews_on_push == true or .parameters.require_last_push_approval == true)] | any' <<< "$RULES")
+          CHECKS=$(jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks // [] | length] | max // 0' <<< "$RULES")
+          # Whoever may bypass a ruleset may merge without its approval or its
+          # checks: every ruleset that applies to the branch must be one this
+          # token can never bypass.
+          BYPASS=false
+          for RID in $(jq -r '[.[] | .ruleset_id] | unique | .[]' <<< "$RULES"); do
+            [[ "$RID" =~ ^[0-9]+$ ]] || { BYPASS=true; break; }
+            CAN=$(gh api --method GET "repos/${GH_REPO}/rulesets/${RID}" --jq '.current_user_can_bypass // "unknown"' || echo unknown)
+            [ "$CAN" = "never" ] || BYPASS=true
+          done
+          REVIEWED=false
+          if [ "$COUNT" -ge 1 ]; then
+            REVIEWED=true
+          elif [ "$OWNERS" = "true" ]; then
+            # GitHub reads the first of these that exists. A read that fails
+            # otherwise than "not found" ends the search unreviewed: the next
+            # file is not the one GitHub reads.
+            for f in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
+              if CO=$(gh api --method GET -H "Accept: application/vnd.github.raw+json" "repos/${GH_REPO}/contents/${f}?ref=${DEFAULT_BRANCH}" 2>err.txt); then
+                LINES=$(printf '%s\n' "$CO" | sed -E 's/[[:space:]]+#.*$//; /^[[:space:]]*(#|$)/d')
+                STAR=$(printf '%s\n' "$LINES" | awk '/^\*[[:space:]]+[^[:space:]]/ { n = NR } END { print n + 0 }')
+                BARE=$(printf '%s\n' "$LINES" | awk -v from="$STAR" 'NR > from && NF == 1 { print; exit }')
+                if [ "$STAR" -gt 0 ] && [ -z "$BARE" ]; then REVIEWED=true; fi
+                break
+              fi
+              grep -q 'HTTP 404' err.txt || break
+            done
+          fi
+          if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ] || [ "$BYPASS" != "false" ]; then
+            echo "::notice::PR #${PR}: the rules of ${DEFAULT_BRANCH} do not require an approval of every pull request, dismissed by a push, status checks, and no bypass for this token — auto-merge left off; merge it by hand."
+            exit 0
+          fi
+          ID=$(gh pr view "$PR" --json id --jq .id)
+          METHOD=$(tr '[:lower:]' '[:upper:]' <<< "$MERGE_METHOD")
+          # expectedHeadOid: refused if the head moved since CI validated it.
+          gh api graphql \
+            -f query='mutation($id: ID!, $oid: GitObjectID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method}) { clientMutationId } }' \
+            -f id="$ID" -f oid="$HEAD_SHA" -f method="$METHOD" >/dev/null \
+            || echo "::warning::PR #${PR}: auto-merge could not be turned on (is \"Allow auto-merge\" checked in the repository's settings?) — merge it by hand once approved."
