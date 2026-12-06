@@ -147,7 +147,7 @@ if [ "$found" -gt 0 ]; then
       }
       f = l; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
       t = l; n = gsub(/`/, "", t)
-      if (index(l, "-->") || f ~ /^(```|~~~)/ || index(l, "$$") || l ~ /<[Dd][Ee][Tt][Aa][Ii][Ll][Ss]/ || n % 2 || index(l, "``")) bad = 1 }
+      if (index(l, "<") || index(l, "-->") || f ~ /^(```|~~~)/ || index(l, "$$") || n % 2 || index(l, "``")) bad = 1 }
     END { print bad ? 1 : 0 }')
   counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" -v before="$before" '
     function norm(s) {
