@@ -203,6 +203,9 @@ if [ "$found" -gt 0 ]; then
         rest = substr(rest, e)
       }
       if (n == 0) return
+      # A line that goes on from the one above reads as one line with it: the
+      # pass may be named above, so no derogation can cover it.
+      if (CONT) { named = ""; name = "" }
       s++; sname[s] = named ? named : name
       while (--n > 0) { s++; sname[s] = "" }
     }
@@ -219,8 +222,14 @@ if [ "$found" -gt 0 ]; then
     }
     {
       line = $0
+      # A line that is no new block, right under a line of text, goes on
+      # with it in the same paragraph.
+      CONT = (prev && line !~ /^[ \t]*([-*+][ \t]|[0-9]+[.)][ \t]|>|#|\||```|~~~|$)/)
+      prev = (line !~ /^[ \t]*$/)
       # From the first line that could hide or quote a derogation on, none
-      # counts; that line included.
+      # counts; that line included. A heading that does not end the section
+      # still parts what is above it from what is below.
+      if (line ~ /^ ? ? ?#/) seen = 1
       fl = line
       while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t]|\[[ x]\][ \t])+/, "", fl)) ;
       bt = line; odd = gsub(/`/, "", bt) % 2 || index(line, "``")
@@ -229,7 +238,7 @@ if [ "$found" -gt 0 ]; then
       pl = line; gsub("\302\240", " ", pl); gsub(/—|–|‘|’|“|”/, "", pl)
       if (pl ~ /[^a-z0-9 \t.,:;!?\047"()\/*_#>+=%@`-]/ || odd || code || fl ~ /^(```|~~~)/) seen = 1
       hidden = seen
-      gsub("\302\240", " ", line) # a no-break space
+      gsub("\302\240|\342\200[\200-\212]|\342\200\257|\342\201\237|\343\200\200", " ", line) # Unicode spaces
       gsub(/[ \t]+/, " ", line)
     }
     line ~ dero {
