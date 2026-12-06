@@ -2468,6 +2468,14 @@ test("RR-1..2: a pull request description without a current review record, or wi
     ["<!-- a note -->\nSummary, see [a link](https://example.invalid) and `code`.\n\n" + rec("- /security-review: not run", dero("/security-review")), true, "a one-line comment, a link and a code span above the heading"],
     [rec("- /security-review: not run", dero("/security-review")).replace(/\n/g, "\r\n"), true, "CRLF"],
     [rec("- /code-review and", "/security-review: not run", dero("/security-review")).replace(/\n/g, "\r\n"), false, "CRLF keeps a bullet and its next line one block"],
+    // A derogation is one line; any list marker starts a block (a numbered line read into a pass name hid two skips).
+    [rec("Derogation: /simplify", "1. /security-review - not run", "2. /code-review - not run", `3. /simplify — no new code — ${due}`), false, "numbered skips inside a derogation paragraph"],
+    [rec("Derogation: /simplify", "1. /security-review - not run", `— no new code — ${due}`), false, "a numbered skip and a lazy line inside a derogation"],
+    [rec("- /security-review: not run", "Derogation: /security-review", `— the owner's reason — ${due}`), false, "a derogation over two lines"],
+    [rec("- /security-review: not run", `Derogation: /security-review not run — the owner's reason — ${due}`), false, "skip words in a derogation's pass name"],
+    [rec("1. /security-review: not run", dero("/security-review")), false, "a numbered skip is not the strict form"],
+    [rec("* /security-review: not run", dero("/security-review")), false, "a starred skip is not the strict form"],
+    [rec("- /security-review: not run", "", `Derogation: /security-review — the owner's reason — ${due}`), true, "a derogation on one line without a bullet"],
     // The section ends at a plain titled heading only.
     [rec("- /code-review: done", "#", "", "- /security-review: not run"), false, "an empty heading does not end the section"],
     [rec("## &nbsp;", "- /security-review: not run"), false, "a heading of an entity"],
@@ -2480,6 +2488,23 @@ test("RR-1..2: a pull request description without a current review record, or wi
     r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
     assert.equal(r.status, pass ? 0 : 1, `${why}, enforced\n${output(r)}`);
     assert.doesNotMatch(output(r), /small change|the owner.s reason|general review|Not-Run|security-review|device run|code-review/i, `${why}: the description is never printed`);
+  }
+  // RR-1: the heading the guard reads is the one the owner sees: a look-alike visible heading with an exact one hidden
+  // fails, and so does markup left open above the exact heading.
+  const heads = [
+    ...["## Review  record", "## Review\u00a0record", "## Review record ##", "### Review record", "**Review record**"].map((h) => [
+      `${h}\n\nTier 2 on ${head.slice(0, 9)}.\n\n- /security-review: not run\n\n<!--\n${rec()}-->\n`, `a visible ${JSON.stringify(h)} with the exact heading in a comment`]),
+    [`Summary.\n\n- /security-review: not run\n\n<!--\n${rec()}-->\n`, "an exact heading in a comment, skips shown above it"],
+    [rec("- /security-review: not run", dero("/security-review")) + "\n## Review record\n\nTier 2.\n", "two exact headings"],
+    [rec("- /security-review: done") + "\nReview record\n=============\n", "a setext look-alike below"],
+  ];
+  for (const [body, why] of heads) {
+    let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });
+    assert.equal(r.status, 0, `${why}: advisory by default\n${output(r)}`); assert.match(r.stdout, /RR-1: .*advisory/, why);
+    r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
+    assert.equal(r.status, 1, `${why}, enforced\n${output(r)}`);
+    assert.match(r.stderr, /RR-1: the (description has \d+ line\(s\) that read as a review record heading|text above)/, why);
+    assert.doesNotMatch(output(r), /Tier 2|security-review|Summary/, `${why}: the description is never printed`);
   }
   const lapsed = rr({ PR_BODY: rec("- general review: not run", `- Derogation: general review — the owner's reason — review by ${day(-3)}`), PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
   assert.match(lapsed.stdout, /note +RR-2: 1 derogation\(s\) with a review date already past/, "a lapsed review date is a note");

@@ -7,7 +7,10 @@
 #         characters or more that is a prefix of the head commit. A record
 #         that is missing, or that names an earlier head, is a record to
 #         write or to renew. It shows that a statement was made; it does not
-#         prove the passes were good.
+#         prove the passes were good. It fails too when another line reads
+#         as that heading (two spaces, another level, closing hashes...), or
+#         when markup above the heading is left open: the section read would
+#         not be the one the owner sees.
 #   RR-2  in that section, every pass written as not run is either one the
 #         tier does not ask for or covered by the owner's derogation, in a
 #         strict form that is refused rather than interpreted when it is
@@ -15,7 +18,9 @@
 #           - <pass>: not run                          a skipped pass
 #           - <pass>: not run — not required: <why>    one the tier does not ask for
 #           Derogation: <pass> — <reason> — review by YYYY-MM-DD
-#         each a block of its own (a bullet, or a line after a blank line).
+#         each a block of its own (a list item, or a line after a blank
+#         line); a derogation is one line, and its pass name holds no skip
+#         words.
 #         Any other text with the skip words (not run, skipped, omitted...)
 #         counts as a skipped pass no derogation can cover. A derogation or
 #         a "not required" counts only when the whole section is plain text
@@ -95,6 +100,27 @@ section=$(printf '%s\n' "$body" | unix_lines | awk '
   }
   on { print }')
 found=$(printf '%s\n' "$body" | unix_lines | awk '/^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { n++ } END { print n + 0 }')
+# Any line that reads "review record" once marks, spaces and case are dropped
+# (another heading level, two spaces, a no-break space, closing hashes, bold,
+# a setext title): one such line, the one matched above, or the record is
+# not the section the owner sees.
+loose=$(printf '%s\n' "$body" | unix_lines | tr 'A-Z' 'a-z' | awk '{ l = $0; gsub(/[^a-z0-9]/, "", l); if (l == "reviewrecord") n++ } END { print n + 0 }')
+# Markup above the heading may hide the whole section (a comment, a fence,
+# math, a folded block): one-way, as in the section. A comment opened and
+# closed on one line is the only markup allowed, since a pull request template
+# often starts with one.
+before=$(printf '%s\n' "$body" | unix_lines | awk '
+  /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { exit }
+  { l = $0
+    while (match(l, /<!--/)) {
+      r = substr(l, RSTART + 4); p = index(r, "-->")
+      if (!p || index(substr(r, 1, p - 1), "<!--")) { bad = 1; break }
+      l = substr(l, 1, RSTART - 1) substr(r, p + 3)
+    }
+    f = l; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
+    t = l; n = gsub(/`/, "", t)
+    if (index(l, "<") || index(l, "-->") || f ~ /^(```|~~~)/ || index(l, "$$") || n % 2 || index(l, "``")) bad = 1 }
+  END { print bad ? 1 : 0 }')
 
 report() { # report <id> <problem>: a note, or a failure under enforce
   if [ "${REVIEW_RECORD:-}" = enforce ]; then
@@ -108,6 +134,10 @@ report() { # report <id> <problem>: a note, or a failure under enforce
 problem=""
 if [ "$found" -eq 0 ]; then
   problem="the description has no \`## Review record\` section"
+elif [ "$found" -gt 1 ] || [ "$loose" -ne "$found" ]; then
+  problem="the description has $loose line(s) that read as a review record heading, $found of them exactly \`## Review record\`: keep one, written exactly so"
+elif [ "$before" -eq 1 ]; then
+  problem="the text above \`## Review record\` holds markup (an HTML tag or comment left open, a fence, math or a code span) that may hide the record: put the record first, or keep the text above it plain"
 else
   named=""
   for tok in $(printf '%s\n' "$section" | tr 'A-F' 'a-f' | grep -o -E '[0-9a-f]{7,40}' || true); do
@@ -128,22 +158,6 @@ fi
 # POSIX awk only, no character class: mawk 1.3.3 has none.
 if [ "$found" -gt 0 ]; then
   today=$(date -u +%Y-%m-%d)
-  # Markup above the heading may hide the whole section (a comment, a fence,
-  # math, a folded block): one-way, as in the section, any of it there voids
-  # every derogation. A comment opened and closed on one line is the only
-  # markup allowed, since a pull request template often starts with one.
-  before=$(printf '%s\n' "$body" | unix_lines | awk '
-    /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { exit }
-    { l = $0
-      while (match(l, /<!--/)) {
-        r = substr(l, RSTART + 4); p = index(r, "-->")
-        if (!p || index(substr(r, 1, p - 1), "<!--")) { bad = 1; break }
-        l = substr(l, 1, RSTART - 1) substr(r, p + 3)
-      }
-      f = l; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
-      t = l; n = gsub(/`/, "", t)
-      if (index(l, "<") || index(l, "-->") || f ~ /^(```|~~~)/ || index(l, "$$") || n % 2 || index(l, "``")) bad = 1 }
-    END { print bad ? 1 : 0 }')
   counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" -v before="$before" '
     function leap(y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
     function valid(d,   y, m, dd, last) { # a YYYY-MM-DD day that exists
@@ -169,9 +183,10 @@ if [ "$found" -gt 0 ]; then
       # digits, spaces and punctuation that hides nothing.
       t = l; gsub(/—|–|‘|’|“|”/, "", t)
       if (l ~ /^[ \t#>|]/ || t ~ /[^a-z0-9 .,:;!?\047"()\/*_+=%@`-]/ || index(l, "``")) plain = 0
-      # Blocks: a bullet starts one, a blank line ends one; any other line
-      # goes on with the block above, as it does for the reader.
-      if (l ~ /^- / || !cur) { nb++; blk[nb] = l; cur = 1 } else blk[nb] = blk[nb] " " l
+      # Blocks: a blank line ends one; any other line goes on with the block
+      # above, as it does for the reader.
+      # Any list marker starts a block, as it does for the reader.
+      if (l ~ /^([-*+]|[0-9]+[.)])([ \t]|$)/ || !cur) { nb++; blk[nb] = l; nl[nb] = 1; cur = 1 } else { blk[nb] = blk[nb] " " l; nl[nb]++ }
     }
     END {
       s = 0; d = 0; bad = 0
@@ -181,7 +196,9 @@ if [ "$found" -gt 0 ]; then
         if (x ~ /^(- )?derogation:/) {
           r = x; sub(/^(- )?derogation: ?/, "", r)
           q = index(r, " — "); P = substr(r, 1, q - 1); rest = substr(r, q + length(" — "))
-          if (q && P ~ ("^" pass "$") && match(rest, " — review by " day "$")) {
+          # One line, and no skip words in the pass name: a derogation never
+          # carries a skip with it.
+          if (nl[b] == 1 && q && P ~ ("^" pass "$") && !nskip(P) && match(rest, " — review by " day "$")) {
             R = substr(rest, 1, RSTART - 1); D = substr(rest, RSTART + RLENGTH - 10, 10)
             bare = R; gsub(/[^a-z0-9]+/, "", bare)
             if (bare !~ /^(none|na|no|nil|tbd|todo|todoharness)?$/ && !nskip(R)) {
