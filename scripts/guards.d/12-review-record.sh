@@ -122,10 +122,11 @@ fi
 # other line with the words is a skipped pass ("passes skipped: none" too:
 # write "every pass ran"; a count such as "2 skipped" is a skipped pass too).
 # A derogation counts only where the guard is sure the owner reads it as
-# plain text: above the first line of the section that holds a `<` (HTML, a
-# comment), a `[` (a link, its title, a checkbox), an odd number of
-# backticks, a fence marker (``` or ~~~, quoted or in a list item too) or an
-# indented code line, that line included. It does not follow where any of
+# plain text: above the first line of the section that holds a character
+# outside letters, digits, spaces and plain punctuation (`<` HTML, `[` a
+# link, `|` a table whose extra cells are dropped, `$` math, `~`, `\`...),
+# an odd number of backticks, a fence marker or an indented code line, that
+# line included. It does not follow where any of
 # them ends: past the first one, every derogation is held to be hidden or an
 # example, so derogations go above anything but plain lines. A skipped line
 # counts wherever it is. POSIX awk only, no character class: mawk 1.3.3 has none.
@@ -197,8 +198,10 @@ if [ "$found" -gt 0 ]; then
       fl = line
       while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t]|\[[ x]\][ \t])+/, "", fl)) ;
       bt = line; odd = gsub(/`/, "", bt) % 2
-      code = (line ~ /^ ? ? ?\t/ || line ~ /^    / || line ~ /^[ >]*>(     | *\t)/ || line ~ /^[ \t]*([-*+]|[0-9]+[.)])(     | *\t)/)
-      if (index(line, "<") || index(line, "[") || odd || code || fl ~ /^(```|~~~)/) seen = 1
+      code = (line ~ /^ ? ? ?\t/ || line ~ /^    / || line ~ /^[ >]*>(     | *\t)/ || line ~ /^[ \t>]*([-*+]|[0-9]+[.)])(     | *\t)/)
+      # Plain: letters, digits, spaces and punctuation that hides nothing.
+      pl = line; gsub("\302\240", " ", pl); gsub(/—|–|‘|’|“|”/, "", pl)
+      if (pl ~ /[^a-z0-9 \t.,:;!?\047"()\/*_#>+=%@`-]/ || odd || code || fl ~ /^(```|~~~)/) seen = 1
       hidden = seen
       gsub("\302\240", " ", line) # a no-break space
       gsub(/[ \t]+/, " ", line)
