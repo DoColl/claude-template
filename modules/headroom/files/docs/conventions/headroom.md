@@ -157,6 +157,7 @@ HR-1 has no exception, and it reads every committed file. A project cannot keep 
 - a proxy variable in any workflow or action, whatever the job does: `HTTPS_PROXY` for `npm ci` on a corporate runner fails as surely as one for a Claude session;
 - the word `headroom` in any file but Markdown prose, whatever it means there: a dependency on an unrelated library of that name, "memory headroom" in a code comment, a project whose own name holds the word (the kit writes the project's name into some files);
 - port 8787 written on its own, wherever it appears: it is also the default port of other development servers, such as `wrangler dev`.
+- a symlink at or under `.claude/` or `.agents/`, which is how OpenSpec 2.x commits its skills (`.claude/skills/<name>` links to `.agents/skills/<name>`): with the `openspec` module on that CLI, HR-1 stays red;
 - a binary file (an image, an archive) whose bytes happen to spell either one: rare, but binaries are read too, since a hook can run a compiled program.
 
 A guard of its own cannot turn HR-1 green: the gate fails on any failing guard. Such a project either does not install this module, or edits `scripts/guards.d/48-headroom.sh` deliberately, in a reviewed change, and accepts the drift note `update` and HD-1 then report on that file.
@@ -205,3 +206,4 @@ HR-1 needs Node. Without it, HR-2 and HR-3 still run, then the guard skips local
 ## History
 
 - Installed with the kit.
+- OpenSpec 2.x commits its skills as links from `.claude/skills/` into `.agents/skills/`: `.agents` joined the paths HR-1 never accepts as a link or a submodule, and § Not for every project names the conflict with the `openspec` module. Unit-tested only.
