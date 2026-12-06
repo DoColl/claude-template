@@ -35,7 +35,8 @@
 #   RG-7  auto-merge is turned on only after the draft was lifted, at the
 #         validated head (expectedHeadOid), and only after the default
 #         branch's rules were read to require an approval of every pull
-#         request, dismissed on push, status checks, and no bypass. Without those rules
+#         request, dismissed on push, status checks, and no bypass, and
+#         no path of MANUAL_MERGE_RE is touched. Without those rules
 #         GitHub's auto-merge merges on green alone, unread.
 . "$(dirname "$0")/_lib.sh"
 
@@ -176,13 +177,15 @@ mut_at=$(grep -nF 'enablePullRequestAutoMerge(' "$W" | head -n 1 | cut -d: -f1)
 if [ -z "$mut_at" ]; then
   ok "RG-7: auto-merge is never turned on"
 else
+  held_path_at=$(grep -nF 'if [ "$rc" -gt 1 ] || [ -n "$HELD" ]; then' "$W" | head -n 1 | cut -d: -f1)
   merge_if=$(awk '/^      - name: /{n=$0} /^        if: /&&n~/Merge on approval/{print; exit}' "$W" | sed -E 's/^ +//')
   rules_at=$(grep -nF 'if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ] || [ "$BYPASS" != "false" ]; then' "$W" | head -n 1 | cut -d: -f1)
   if [[ "$merge_if" =~ ^if:\ steps\.ready\.outputs\.lifted\ ==\ \'true\'\ \&\&\ \'(off|merge|squash|rebase)\'\ !=\ \'off\'$ ]] && [ -n "$rules_at" ] && [ "$rules_at" -lt "$mut_at" ] \
-     && grep -qF 'expectedHeadOid: $oid' "$W" && grep -qF -- '-f oid="$HEAD_SHA"' "$W"; then
+     && grep -qF 'expectedHeadOid: $oid' "$W" && grep -qF -- '-f oid="$HEAD_SHA"' "$W" \
+     && [ -n "$held_path_at" ] && [ "$held_path_at" -lt "$mut_at" ]; then
     ok "RG-7: auto-merge is turned on after the draft is lifted, at the validated head, where the rules require an approval"
   else
-    fail "RG-7: $W must turn auto-merge on only in a step run once the draft is lifted, after the rules check, with expectedHeadOid set to the validated head"
+    fail "RG-7: $W must turn auto-merge on only in a step run once the draft is lifted, after the rules check and the MANUAL_MERGE_RE hold, with expectedHeadOid set to the validated head"
   fi
 fi
 

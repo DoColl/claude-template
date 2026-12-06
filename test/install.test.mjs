@@ -1648,6 +1648,7 @@ test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-
     ["done written before the failed checks are read", "RG-6", once(shipped, "            FAILED=$(jq", "            echo \"done=true\" >> \"$GITHUB_OUTPUT\"\n            FAILED=$(jq")],
     ["auto-merge on a draft never lifted", "RG-7", once(shipped, "        if: steps.ready.outputs.lifted == 'true' && ", "        if: steps.checks.outputs.done == 'true' && ")],
     ["auto-merge without the rules check", "RG-7", once(shipped, "if [ \"$REVIEWED\" != \"true\" ] || [ \"$STALE\" != \"true\" ] || [ \"$CHECKS\" -lt 1 ] || [ \"$BYPASS\" != \"false\" ]; then", "if false; then")],
+    ["auto-merge whatever the paths", "RG-7", once(shipped, "if [ \"$rc\" -gt 1 ] || [ -n \"$HELD\" ]; then", "if false; then")],
     ["auto-merge whatever the lift", "RG-7", once(shipped, "!= 'off'\n", "!= 'off' || always()\n")],
     ["a write after a read on one line", "RG-2", once(shipped, "--jq '.current_user_can_bypass", "-X POST --jq '.current_user_can_bypass")],
     ["two calls on one line", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method GET x; gh api graphql \\\n          ID=$(gh pr view")],

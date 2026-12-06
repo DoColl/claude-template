@@ -188,11 +188,11 @@
     },
     "docs/conventions/ready-on-green.md": {
       "module": "ready-on-green",
-      "sha256": "d17b7c38ddafd4a92e226ae7eaf0325d92592b5be7d7e9ed9ffa711d67558267"
+      "sha256": "0df310c4c032174be4c46ae3230dcbaf7d09ca430cd419cf0b14c24d101809f6"
     },
     "scripts/guards.d/41-ready-on-green.sh": {
       "module": "ready-on-green",
-      "sha256": "0f54dd80be777a02058bb22093d6423446bc7dd4b2a767669170aaf0931eec57"
+      "sha256": "6ad696c6f7dfe727ec0f8339773acd64bee13b9bd2110c1b1c1e75383a52bad4"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",
