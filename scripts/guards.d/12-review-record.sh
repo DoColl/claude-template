@@ -188,6 +188,9 @@ if [ "$found" -gt 0 ]; then
       p = first(t, ":\001|\001 — \001 – \001 - ")
       if (!p || p > w) p = w
       name = norm(substr(t, 1, p - 1))
+      # Words between the separator and "not run" may name another pass
+      # ("/a: ran, then /b: skipped"): then the line names none for sure.
+      if (p < w && substr(t, p, w - p + 1) ~ /[a-z0-9]/) name = "-"
       if (name == "") { # "not run: /x": the pass comes after the words
         name = substr(t, e - 1); sub(/^([ .:,;|*+>-]|—|–)+/, "", name)
         p = first(name, ":\001|\001,\001;\001 — \001 – \001 - \001 (")
@@ -224,7 +227,7 @@ if [ "$found" -gt 0 ]; then
       line = $0
       # A line that is no new block, right under a line of text, goes on
       # with it in the same paragraph.
-      CONT = (prev && line !~ /^[ \t]*([-*+][ \t]|[0-9]+[.)][ \t]|>|#|\||```|~~~|$)/)
+      CONT = (prev && line !~ /^[ \t]*([-*+][ \t]|1[.)][ \t]|>|##?#?#?#?#?([ \t]|$)|```|~~~|$)/)
       prev = (line !~ /^[ \t]*$/)
       # From the first line that could hide or quote a derogation on, none
       # counts; that line included. A heading that does not end the section
