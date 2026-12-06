@@ -99,28 +99,63 @@ section=$(printf '%s\n' "$body" | unix_lines | awk '
     if (h ~ /[A-Za-z0-9]/ && h !~ /[^A-Za-z0-9 \t.,:;!?()\/*_+=%@-]/) exit
   }
   on { print }')
-found=$(printf '%s\n' "$body" | unix_lines | awk '/^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { n++ } END { print n + 0 }')
-# Any line that reads "review record" once marks, spaces and case are dropped
-# (another heading level, two spaces, a no-break space, closing hashes, bold,
-# a setext title): one such line, the one matched above, or the record is
-# not the section the owner sees.
-loose=$(printf '%s\n' "$body" | unix_lines | tr 'A-Z' 'a-z' | awk '{ l = $0; gsub(/[^a-z0-9]/, "", l); if (l == "reviewrecord") n++ } END { print n + 0 }')
-# Markup above the heading may hide the whole section (a comment, a fence,
-# math, a folded block): one-way, as in the section. A comment opened and
-# closed on one line is the only markup allowed, since a pull request template
-# often starts with one.
-before=$(printf '%s\n' "$body" | unix_lines | awk '
-  /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { exit }
-  { l = $0
-    while (match(l, /<!--/)) {
-      r = substr(l, RSTART + 4); p = index(r, "-->")
-      if (!p || index(substr(r, 1, p - 1), "<!--")) { bad = 1; break }
-      l = substr(l, 1, RSTART - 1) substr(r, p + 3)
+# What a reader sees of a line, for matching words: one-line comments, tags
+# and the backslash, emphasis and code marks removed, entities decoded (a
+# letter or digit as itself, anything else a space), invisible characters
+# dropped. Lowercase input.
+STRIP_AWK='
+function hexval(h,   v, i) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; return v }
+function ent(n) { return (n >= 48 && n <= 57) || (n >= 97 && n <= 122) || (n >= 65 && n <= 90) ? tolower(sprintf("%c", n)) : " " }
+function strip(s,   r, p, o) {
+  while (match(s, /<!--/)) { r = substr(s, RSTART + 4); p = index(r, "-->"); if (!p) { s = substr(s, 1, RSTART - 1); break } s = substr(s, 1, RSTART - 1) " " substr(r, p + 3) }
+  gsub(/<\/?[a-z][a-z0-9-]*([ \t\/][^>]*)?>/, "", s)
+  o = ""; while (match(s, /&#[0-9]+;/)) { o = o substr(s, 1, RSTART - 1) ent(substr(s, RSTART + 2, RLENGTH - 3) + 0); s = substr(s, RSTART + RLENGTH) } s = o s
+  o = ""; while (match(s, /&#x[0-9a-f]+;/)) { o = o substr(s, 1, RSTART - 1) ent(hexval(substr(s, RSTART + 3, RLENGTH - 4))); s = substr(s, RSTART + RLENGTH) } s = o s
+  gsub(/&[a-z][a-z0-9]*;/, " ", s)
+  gsub("\342\200[\213-\217]|\342\201[\240-\244]|\302\255|\357\273\277", "", s)
+  gsub(/[*_~`\\]/, "", s)
+  gsub(/[ \t]+/, " ", s)
+  return s
+}'
+# One pass over the description, outside fences and comments as a reader
+# sees them: the exact headings shown, the headings that read as one once
+# marks, spaces and case are dropped (another level, two spaces, a no-break
+# space, closing hashes, an entity, bold, a setext title, a letter from
+# another alphabet), whether the first exact heading is hidden, and whether
+# markup above it is left open (math, a block-level tag such as a folded
+# block, a processing instruction, a stray -->). A comment or fence closed
+# above the heading is fine, and so is inline text such as Map<K, V>.
+heads=$(printf '%s\n' "$body" | unix_lines | awk "$STRIP_AWK"'
+  # A letter from another alphabet may stand for any letter of the title.
+  function looks(s,   a) { a = strip(s); gsub(/[\300-\367][\200-\277]*/, "?", a); gsub(/[^a-z?]/, "", a); return a ~ alike }
+  BEGIN { alike = "^(r|[?])(e|[?])(v|[?])(i|[?])(e|[?])(w|[?])(r|[?])(e|[?])(c|[?])(o|[?])(r|[?])(d|[?])$"
+    inline = "^(a|abbr|b|br|code|del|em|i|img|ins|kbd|mark|q|s|small|span|strong|sub|sup|wbr|p|hr)$" }
+  { raw = $0; l = tolower(raw); exact = (raw ~ /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/)
+    if (inf) { f = l; sub(/^[ \t]*/, "", f); if (f ~ ("^" inf "+[ \t]*$")) inf = ""; if (exact && !seen) { seen = 1; hidden = 1 } prev = ""; next }
+    if (inc) { if (exact && !seen) { seen = 1; hidden = 1 } p = index(l, "-->"); prev = ""; if (!p) next; inc = 0; l = substr(l, p + 3) }
+    if (exact) { vis++; if (!seen) { seen = 1; bad = open() } }
+    h = l; sub(/^([ \t]*>)*[ \t]*/, "", h)
+    if ((h ~ /^#/ || h ~ /^[*_]/) && looks(h)) loose++
+    else if (h ~ /^(=+|-+)[ \t]*$/ && prev != "" && looks(prev)) loose++
+    prev = (h ~ /^#/) ? "" : h
+    # State for the lines below: a comment left open, a fence, math, tags.
+    t = l; while (match(t, /<!--/)) { r = substr(t, RSTART + 4); p = index(r, "-->"); if (!p) { inc = 1; t = substr(t, 1, RSTART - 1); break } t = substr(t, 1, RSTART - 1) " " substr(r, p + 3) }
+    f = t; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
+    if (f ~ /^(```|~~~)/) { inf = substr(f, 1, 3); if (inf == "```") inf = "`"; else inf = "~"; next }
+    d = t; dollars += gsub(/\$\$/, "", d)
+    if (index(t, "-->") || t ~ /<[?!]/) stray = 1
+    while (match(t, /<\/?[a-z][a-z0-9-]*/)) {
+      tag = substr(t, RSTART, RLENGTH); nx = substr(t, RSTART + RLENGTH, 1); t = substr(t, RSTART + RLENGTH)
+      if (nx != "" && nx !~ /[ \t\/>]/) continue
+      close_ = (substr(tag, 2, 1) == "/"); name = substr(tag, close_ ? 3 : 2)
+      if (name ~ inline) continue
+      depth[name] += close_ ? -1 : 1
     }
-    f = l; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
-    t = l; n = gsub(/`/, "", t)
-    if (index(l, "<") || index(l, "-->") || f ~ /^(```|~~~)/ || index(l, "$$") || n % 2 || index(l, "``")) bad = 1 }
-  END { print bad ? 1 : 0 }')
+  }
+  function open(   k) { if (stray || dollars % 2) return 1; for (k in depth) if (depth[k] > 0) return 1; return 0 }
+  END { print vis + 0, loose + 0, hidden + 0, (seen && !hidden) ? bad + 0 : 0 }')
+set -- $heads
+found=$1 loose=$2 hidden=$3 before=$4
 
 report() { # report <id> <problem>: a note, or a failure under enforce
   if [ "${REVIEW_RECORD:-}" = enforce ]; then
@@ -133,11 +168,13 @@ report() { # report <id> <problem>: a note, or a failure under enforce
 
 problem=""
 if [ "$found" -eq 0 ]; then
-  problem="the description has no \`## Review record\` section"
+  problem="the description shows no \`## Review record\` section"
+elif [ "$hidden" -eq 1 ]; then
+  problem="the first \`## Review record\` heading is inside a comment or a fence: the record read would not be the one shown"
 elif [ "$found" -gt 1 ] || [ "$loose" -ne "$found" ]; then
   problem="the description has $loose line(s) that read as a review record heading, $found of them exactly \`## Review record\`: keep one, written exactly so"
 elif [ "$before" -eq 1 ]; then
-  problem="the text above \`## Review record\` holds markup (an HTML tag or comment left open, a fence, math or a code span) that may hide the record: put the record first, or keep the text above it plain"
+  problem="the text above \`## Review record\` holds markup left open (math, a block-level HTML tag such as a folded block, a processing instruction, a stray \`-->\`) that may hide the record: put the record first, or keep the text above it plain"
 else
   named=""
   for tok in $(printf '%s\n' "$section" | tr 'A-F' 'a-f' | grep -o -E '[0-9a-f]{7,40}' || true); do
@@ -158,7 +195,7 @@ fi
 # POSIX awk only, no character class: mawk 1.3.3 has none.
 if [ "$found" -gt 0 ]; then
   today=$(date -u +%Y-%m-%d)
-  counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" -v before="$before" '
+  counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" -v before="$before" "$STRIP_AWK"'
     function leap(y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
     function valid(d,   y, m, dd, last) { # a YYYY-MM-DD day that exists
       y = substr(d, 1, 4) + 0; m = substr(d, 6, 2) + 0; dd = substr(d, 9, 2) + 0
@@ -193,12 +230,14 @@ if [ "$found" -gt 0 ]; then
       for (b = 1; b <= nb; b++) { bt = blk[b]; if (gsub(/`/, "", bt) % 2) plain = 0 }
       for (b = 1; b <= nb; b++) {
         x = blk[b]; gsub(/[ \t]+/, " ", x); sub(/ $/, "", x)
+        # Skip words a mark, a tag or an entity breaks up still read as such.
+        xs = strip(x); n = nskip(x); m = nskip(xs)
         if (x ~ /^(- )?derogation:/) {
           r = x; sub(/^(- )?derogation: ?/, "", r)
           q = index(r, " — "); P = substr(r, 1, q - 1); rest = substr(r, q + length(" — "))
           # One line, and no skip words in the pass name: a derogation never
           # carries a skip with it.
-          if (nl[b] == 1 && q && P ~ ("^" pass "$") && !nskip(P) && match(rest, " — review by " day "$")) {
+          if (nl[b] == 1 && q && P ~ ("^" pass "$") && !nskip(P) && !m && match(rest, " — review by " day "$")) {
             R = substr(rest, 1, RSTART - 1); D = substr(rest, RSTART + RLENGTH - 10, 10)
             bare = R; gsub(/[^a-z0-9]+/, "", bare)
             if (bare !~ /^(none|na|no|nil|tbd|todo|todoharness)?$/ && !nskip(R)) {
@@ -208,7 +247,8 @@ if [ "$found" -gt 0 ]; then
           }
           bad++
         }
-        n = nskip(x)
+        extra = (m > n) ? m - n : 0
+        while (extra-- > 0) { s++; sname[s] = "" }
         if (!n) continue
         if (n == 1 && x ~ ("^- " pass ": not run$")) { s++; sname[s] = substr(x, 3, length(x) - 11); continue }
         if (plain && x ~ ("^- " pass ": not run — not required: ")) n--
