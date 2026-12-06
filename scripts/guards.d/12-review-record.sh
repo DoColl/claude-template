@@ -181,7 +181,7 @@ if [ "$found" -gt 0 ]; then
       last = (m == 2) ? 28 + leap(y) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
       return dd <= last
     }
-    function skipline(t, named,   w, p, rest, n, e, name, tail) { # record the passes a line marks not run
+    function skipline(t, named,   w, p, rest, n, e, name, tail, all) { # record the passes a line marks not run
       sub(lead, "", t)
       if (!match(t, skip)) return
       w = RSTART; e = RSTART + RLENGTH
@@ -194,18 +194,22 @@ if [ "$found" -gt 0 ]; then
       if (name == "") { # "not run: /x": the pass comes after the words
         name = substr(t, e - 1); sub(/^([ .:,;|*+>-]|—|–)+/, "", name)
         p = first(name, ":\001|\001,\001;\001 — \001 – \001 - \001 (")
-        if (p) name = substr(name, 1, p - 1)
+        # Anything after the first pass ("not run: /a, /b") may be another.
+        if (p) { if (substr(name, p) ~ /[a-z0-9]/) name = "-"; else name = substr(name, 1, p - 1) }
         name = norm(name)
       }
-      n = 0; rest = t
+      n = 0; all = 0; rest = t
       while (match(rest, skip)) {
         e = RSTART + RLENGTH
         tail = substr(rest, RSTART)
+        all++
         # "not required" right after the words, with punctuation alone between.
         if (!match(tail, "^" skipw "([ \t.,:;(-]|—|–)*not required")) n++
         rest = substr(rest, e)
       }
       if (n == 0) return
+      # Two passes on one line: which one the name belongs to is not sure.
+      if (all > 1) { named = ""; name = "" }
       # A line that goes on from the one above reads as one line with it: the
       # pass may be named above, so no derogation can cover it.
       if (CONT) { named = ""; name = "" }
