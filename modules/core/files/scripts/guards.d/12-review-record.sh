@@ -119,10 +119,13 @@ fi
 # words takes the pass after them ("not run: /x"). "not required" exempts a
 # line only right after the words, with punctuation alone between them; any
 # other line with the words is a skipped pass ("passes skipped: none" too:
-# write "every pass ran"). A derogation inside an HTML
-# comment (the owner does not see it) or a code fence (an example) covers
-# nothing, while a skipped line counts wherever it is: an unclosed `<!--`
-# hides nothing. POSIX awk only, no character class: mawk 1.3.3 has none.
+# write "every pass ran"; a count such as "2 skipped" is a skipped pass too).
+# A derogation counts only where the guard is sure the owner reads it as
+# text: indented three spaces at most, and before any `<!--` or code fence
+# marker (``` or ~~~, quoted or in a list item too) of the section. It does
+# not track where a comment or a fence ends: past the first one, every
+# derogation is held to be hidden or an example. A skipped line counts
+# wherever it is. POSIX awk only, no character class: mawk 1.3.3 has none.
 if [ "$found" -gt 0 ]; then
   today=$(date -u +%Y-%m-%d)
   counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" '
@@ -148,7 +151,7 @@ if [ "$found" -gt 0 ]; then
       last = (m == 2) ? 28 + leap(y) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
       return dd <= last
     }
-    function skipline(t, named,   w, p, rest, n, e, name, tail, cnt) { # record the passes a line marks not run
+    function skipline(t, named,   w, p, rest, n, e, name, tail) { # record the passes a line marks not run
       sub(lead, "", t)
       if (!match(t, skip)) return
       w = RSTART; e = RSTART + RLENGTH
@@ -161,16 +164,12 @@ if [ "$found" -gt 0 ]; then
         if (p) name = substr(name, 1, p - 1)
         name = norm(name)
       }
-      # Everything before the words, not only before the first separator:
-      # "Passes: /x: not run: n/a" names a pass.
       n = 0; rest = t
       while (match(rest, skip)) {
         e = RSTART + RLENGTH
         tail = substr(rest, RSTART)
         # "not required" right after the words, with punctuation alone between.
-        # A count from a tool output is no pass: "2 skipped", "skipped: 0".
-        cnt = (substr(rest, 1, RSTART) ~ /[0-9] ?$/ || match(tail, "^" skipw "[ :=]*[0-9]+ ?([,;|.)]|$)"))
-        if (!cnt && !match(tail, "^" skipw "[^a-z0-9]*not required")) n++
+        if (!match(tail, "^" skipw "[^a-z0-9]*not required")) n++
         rest = substr(rest, e)
       }
       if (n == 0) return
@@ -186,30 +185,16 @@ if [ "$found" -gt 0 ]; then
       day = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
       # One year ahead of today, as a string that compares with a date.
       ahead = (substr(today, 1, 4) + 1) substr(today, 5)
-      s = 0; d = 0; fence = 0; comment = 0
+      s = 0; d = 0; seen = 0
     }
     {
       line = $0
-      # Inside an HTML comment (open at the start of the line, or opened on it
-      # before the derogation) a derogation is hidden from the owner.
-      hidden = comment || fence
-      rest = line
-      while (rest != "") {
-        if (comment) { p = index(rest, "-->"); if (!p) break; rest = substr(rest, p + 3); comment = 0 }
-        else { p = index(rest, "<!--"); if (!p) break; rest = substr(rest, p + 4); comment = 1; hidden = 1 }
-      }
-      # A fence opens on ``` (no backtick after it: a line that only starts
-      # with ``` is a code span) or ~~~, at any indent (in a list item too), and
-      # closes only on a bare marker of the same character, at least as long,
-      # indented at most three past the indent of its block (a list item: 4). The marker line is read.
-      fl = line; sub(/^([ \t]*>)+/, "", fl) # a fence in a quote is one too
-      if (match(fl, /^[ \t]*(```+|~~~+)/)) {
-        ind = match(fl, /[`~]/) - 1; mk = substr(fl, ind + 1)
-        match(mk, /^(```+|~~~+)/); ch = substr(mk, 1, 1); len = RLENGTH; after = substr(mk, len + 1)
-        if (!fence) {
-          if (ch != "`" || after !~ /`/) { fence = 1; fch = ch; flen = len; find = ind }
-        } else if (ch == fch && len >= flen && ind <= find - find % 4 + 3 && after ~ /^[ \t]*$/) fence = 0
-      }
+      # From the first `<!--` or fence marker on, a derogation may be hidden
+      # or an example: none counts. The line that holds one counts as past it.
+      fl = line
+      while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+\.[ \t]|\[[ x]\][ \t])+/, "", fl)) ;
+      if (index(line, "<!--") || fl ~ /^(```|~~~)/) seen = 1
+      hidden = seen || line ~ /^(\t|    )/
       gsub("\302\240", " ", line) # a no-break space
       gsub(/[ \t]+/, " ", line)
     }
