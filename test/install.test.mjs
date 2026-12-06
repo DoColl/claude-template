@@ -2496,14 +2496,14 @@ test("AV-1..2: a change to the client app needs a current device run or a deroga
   fs.writeFileSync(file, rec());
   assert.equal(av({ PR_BODY_FILE: file, PR_BASE_SHA: base, REVIEW_RECORD: "advisory" }).status, 1, "from a file, whatever REVIEW_RECORD says");
   // A later change to the app makes an earlier run stale.
-  const app2 = commit("app/screen.js", "2\n");
+  const app2 = commit("app/écran.js", "2\n"); // a non-ASCII name, which git quotes unless told not to
   let r = av({ PR_BODY: rec(`- Device run: on ${app1} pass`), PR_HEAD_SHA: app2, PR_BASE_SHA: base });
   assert.equal(r.status, 1, output(r)); assert.match(r.stderr, /client app changed again/);
   // GitHub's merge commit: its first parent is the base, its second the head; the base moved meanwhile.
   git("checkout", "-q", "main"); commit("app/other.js", "on main\n");
   git("checkout", "-q", "--detach"); git("merge", "-q", "--no-ff", "feat", "-m", "merge");
   r = av({ PR_BODY: rec(`- Device run: on ${app2.slice(0, 9)} pass`), PR_HEAD_SHA: app2 });
-  assert.equal(r.status, 0, output(r)); assert.match(r.stdout, /1 changed path/, "the base branch's own change is not the pull request's");
+  assert.equal(r.status, 0, output(r)); assert.match(r.stdout, /2 changed path/, "the base branch's own change is not the pull request's");
   // A pull request that leaves the app alone asks nothing.
   git("checkout", "-q", "main"); git("checkout", "-q", "-b", "docs");
   const d = commit("docs/x.md", "x\n");

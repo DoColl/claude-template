@@ -88,8 +88,8 @@ fi
 [ -n "$base" ] || { report AV-1 "no base to compare the head with: set PR_BASE_SHA, or origin/HEAD"; finish; }
 mb=$(git merge-base "$base" "$head_c" 2>/dev/null) || { report AV-1 "the base and the head share no history in this clone: fetch it (a shallow checkout lacks it)"; finish; }
 
-app_changes() { # app_changes <from> <to>: how many paths of the app changed
-  git diff --no-renames --name-only "$1" "$2" -- 2>/dev/null | grep -c -E -- "$APP_PATHS_RE" || true
+app_changes() { # app_changes <from> <to>: how many paths of the app changed, unquoted (a non-ASCII name is matched as written)
+  git -c core.quotePath=false diff --no-renames --name-only "$1" "$2" -- 2>/dev/null | grep -c -E -- "$APP_PATHS_RE" || true
 }
 touched=$(app_changes "$mb" "$head_c")
 if [ "$touched" -eq 0 ]; then
