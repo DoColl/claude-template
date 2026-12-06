@@ -71,13 +71,14 @@ head=$(printf '%s' "$head" | tr 'A-F' 'a-f')
 case "$head" in *[!0-9a-f]* | "") fail "RR-1: PR_HEAD_SHA is not a commit hash"; finish ;; esac
 
 # The section: from the heading to the next level-1 or level-2 heading, with
-# carriage returns removed (a description edited on the web has CRLF). Fenced
+# carriage returns made line ends (a description edited on the web has CRLF;
+# a lone CR ends a line for a Markdown reader too). Fenced
 # code is not special-cased: a heading shown inside a fence ends the section.
-section=$(printf '%s\n' "$body" | tr -d '\r' | awk '
+section=$(printf '%s\n' "$body" | tr '\r' '\n' | awk '
   /^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$/ { on = 1; next }
   on && /^##?[[:space:]]/ { exit }
   on { print }')
-found=$(printf '%s\n' "$body" | tr -d '\r' | grep -c -E '^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$' || true)
+found=$(printf '%s\n' "$body" | tr '\r' '\n' | grep -c -E '^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$' || true)
 
 report() { # report <id> <problem>: a note, or a failure under enforce
   if [ "${REVIEW_RECORD:-}" = enforce ]; then
@@ -111,16 +112,25 @@ fi
 # — review by YYYY-MM-DD`. The pass is the text before the separator (a dash
 # with spaces, an en or em dash, a colon, a comma, a semicolon or a table
 # bar), with "not run" and its like left off its end; a skipped line's pass is
-# the text before its colon, its table bar or its "not run". Both are compared
-# in lower case, without bold, backticks or a parenthesis.
+# the text before its colon, its table bar, its dash or its "not run". Both
+# are compared in lower case, without bold, backticks or a list marker. One
+# pass per line: a line that says "not run" twice counts twice, and only its
+# first pass has a name a derogation can cover. "not required" exempts a line
+# only right after the words, with punctuation alone between them. An HTML
+# comment is not read (the owner does not see it), and a derogation inside a
+# code fence is an example, not a derogation. POSIX awk only, no character
+# class: mawk 1.3.3 has none.
 if [ "$found" -gt 0 ]; then
   today=$(date -u +%Y-%m-%d)
-  counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" '
+  # A review date set before the head was committed was past when written.
+  written=$( { in_git && git show -s --format=%cd --date=format:%Y-%m-%d "$head" 2>/dev/null; } | head -n 1 || true)
+  case "$written" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) written="" ;; esac
+  counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" -v written="$written" '
     function norm(s) {
       gsub(/\*\*|`/, "", s)
-      while (match(s, /\([^()]*\)/)) s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + RLENGTH)
-      gsub(/[[:space:]]+/, " ", s)
-      sub(/^[ .:,;|*+#-]+/, "", s); sub(/[ .:,;|*+-]+$/, "", s)
+      gsub(/[ \t]+/, " ", s)
+      sub(/^[ .:,;|*+#>-]+/, "", s); sub(/[ .:,;|*+-]+$/, "", s)
+      while (sub(/ ?(—|–)$/, "", s)) sub(/[ .:,;|*+-]+$/, "", s)
       return s
     }
     function first(s, seps,   n, i, p, best) { # position of the earliest separator, and its length in SEPLEN
@@ -138,58 +148,102 @@ if [ "$found" -gt 0 ]; then
       last = (m == 2) ? 28 + leap(y) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
       return dd <= last
     }
+    function skipline(t, named,   w, p, rest, n, e) { # record the passes a line marks not run
+      sub(lead, "", t)
+      if (!match(t, skip)) return
+      w = RSTART
+      p = first(t, ":\001|\001 — \001 – \001 - ")
+      if (!p || p > w) p = w
+      n = 0; rest = t
+      while (match(rest, skip)) {
+        e = RSTART + RLENGTH
+        # "not required" right after the words, with punctuation alone between.
+        if (!match(substr(rest, RSTART), "^" skipw "[^a-z0-9]*not required")) n++
+        rest = substr(rest, e)
+      }
+      if (n == 0) return
+      s++; sname[s] = named ? named : norm(substr(t, 1, p - 1))
+      while (--n > 0) { s++; sname[s] = "" }
+    }
     BEGIN {
-      dero = "^[[:space:]]*([-*+][[:space:]]+|[0-9]+\\.[[:space:]]+|\\|[[:space:]]*)?(\\*\\*)?derogation(\\*\\*)?:(\\*\\*)?"
-      words = "(not[ -]run|skipped|not performed|omitted|did ?n.?.?.?t run)"
+      lead = "^[ \t]*(>[ \t]*)*([-*+][ \t]+|[0-9]+\\.[ \t]+|\\|[ \t]*)?(\\[[ x]\\][ \t]+)?"
+      dero = lead "(\\*\\*)?derogation(\\*\\*)?:(\\*\\*)?"
+      words = "(not[ -]run|not (yet |been )+run|(did|does|was|were|has|have|had|is|are) ?n.?.?.?t (been |yet )*run|skip|skips|skipped|skipping|not performed|not executed|not done|omitted|deferred|waived)"
+      skipw = "[^a-z]?" words
       skip = "(^|[^a-z])" words "([^a-z]|$)"
       day = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
       # One year ahead of today, as a string that compares with a date.
       ahead = (substr(today, 1, 4) + 1) substr(today, 5)
-      s = 0; d = 0
+      s = 0; d = 0; fence = 0; comment = 0
     }
-    $0 ~ dero {
-      r = $0; sub(dero, "", r)
+    {
+      line = $0
+      # Drop HTML comments, a multi-line one included: the owner does not see them.
+      out = ""
+      while (line != "") {
+        if (comment) {
+          p = index(line, "-->"); if (!p) { line = ""; break }
+          line = substr(line, p + 3); comment = 0
+        } else {
+          p = index(line, "<!--"); if (!p) { out = out line; line = ""; break }
+          out = out substr(line, 1, p - 1); line = substr(line, p + 4); comment = 1
+        }
+      }
+      line = out
+      if (line ~ /^[ \t]*(```|~~~)/) { fence = !fence; next }
+      gsub("\302\240", " ", line) # a no-break space
+      gsub(/[ \t]+/, " ", line)
+    }
+    line ~ dero {
+      r = line; sub(dero, "", r)
       p = first(r, " — \001—\001 – \001–\001 - \001:\001,\001;\001|")
-      if (!p) next
-      name = substr(r, 1, p - 1); reason = substr(r, p + SEPLEN)
+      name = ""; reason = ""
+      if (p) { name = substr(r, 1, p - 1); reason = substr(r, p + SEPLEN) }
       name = norm(name); sub("[ ]+" words "$", "", name); name = norm(name)
       date = ""
-      if (match(reason, "review(ed)?( by| on| before)?:? ?" day)) {
-        date = substr(reason, RSTART + RLENGTH - 10, 10)
-        reason = substr(reason, 1, RSTART - 1) " " substr(reason, RSTART + RLENGTH)
+      reason2 = reason; gsub(/\*\*|`/, "", reason2)
+      if (match(reason2, "review(ed)?( by| on| before)?:? ?" day)) {
+        date = substr(reason2, RSTART + RLENGTH - 10, 10)
+        reason2 = substr(reason2, 1, RSTART - 1) " " substr(reason2, RSTART + RLENGTH)
       }
-      reason = norm(reason); gsub(/[^a-z0-9]+/, "", reason)
-      if (name == "" || reason ~ /^(none|na|no|nil|tbd|todo|todoharness)?$/) next
+      reason2 = norm(reason2)
+      bare = reason2; gsub(/[^a-z0-9]+/, "", bare)
+      if (fence) next
+      # No pass, no reason, or a "reason" that only says the pass did not run:
+      # not a derogation. A line that says a pass did not run is one.
+      if (name == "" || bare ~ /^(none|na|no|nil|tbd|todo|todoharness)?$/ || reason2 ~ "^" words "$") {
+        skipline(r, name)
+        next
+      }
       d++; dname[d] = name; ddate[d] = date
       next
     }
-    $0 ~ skip {
-      if ($0 ~ words "([^a-z].*)?not required") next
-      t = $0; sub(/^[[:space:]]*\|/, "", t)
-      match(t, skip); w = RSTART
-      p = first(t, ":\001|")
-      if (!p || p > w) p = w
-      s++; sname[s] = norm(substr(t, 1, p - 1))
-    }
+    { skipline(line, "") }
     END {
-      covered = 0; undated = 0; far = 0; lapsed = 0
-      for (i = 1; i <= s; i++) {
-        for (j = 1; j <= d; j++) {
-          if (used[j] || sname[i] == "" || dname[j] != sname[i]) continue
-          used[j] = 1
-          if (ddate[j] == "" || !valid(ddate[j])) undated++
-          else { covered++; if (ddate[j] > ahead) far++; else if (ddate[j] < today) lapsed++ }
-          break
+      covered = 0; undated = 0; far = 0; lapsed = 0; early = 0
+      for (i = 1; i <= s; i++) { # a dated derogation first, then any
+        for (k = 1; k <= 2 && !done[i]; k++) {
+          for (j = 1; j <= d; j++) {
+            if (used[j] || sname[i] == "" || dname[j] != sname[i]) continue
+            ok = (ddate[j] != "" && valid(ddate[j]))
+            if (k == 1 && !ok) continue
+            used[j] = 1; done[i] = 1
+            if (!ok) undated++
+            else if (ddate[j] > ahead) far++
+            else if (written != "" && ddate[j] < written) early++
+            else { covered++; if (ddate[j] < today) lapsed++ }
+            break
+          }
         }
       }
-      print s, covered, undated, far, lapsed
+      print s, covered, undated, far, lapsed, early
     }')
   set -- $counts
-  skipped=$1 covered=$2 undated=$3 far=$4 lapsed=$5
-  missing=$((skipped - covered - undated))
+  skipped=$1 covered=$2 undated=$3 far=$4 lapsed=$5 early=$6
+  missing=$((skipped - covered - undated - far - early))
   if [ "$skipped" -eq 0 ]; then
     ok "RR-2: no pass marked not run without a reason the tier gives"
-  elif [ "$missing" -eq 0 ] && [ "$undated" -eq 0 ] && [ "$far" -eq 0 ]; then
+  elif [ "$covered" -eq "$skipped" ]; then
     ok "RR-2: $skipped pass(es) not run, each with a dated Derogation: line naming it"
     [ "$lapsed" -eq 0 ] || note "RR-2: $lapsed derogation(s) with a review date already past: look at the pass again"
   else
@@ -197,6 +251,7 @@ if [ "$found" -gt 0 ]; then
     [ "$missing" -eq 0 ] || problem="$missing of $skipped pass(es) marked not run with no \`Derogation:\` line naming the pass"
     [ "$undated" -eq 0 ] || problem="${problem:+$problem; }$undated derogation(s) with no review date, or one that is not a day (\`review by YYYY-MM-DD\`)"
     [ "$far" -eq 0 ] || problem="${problem:+$problem; }$far derogation(s) with a review date more than a year ahead"
+    [ "$early" -eq 0 ] || problem="${problem:+$problem; }$early derogation(s) with a review date before the head was committed"
     report RR-2 "$problem: a pass the tier asks for is skipped only with the owner's derogation, \`Derogation: <pass> — <reason> — review by YYYY-MM-DD\`; one the tier does not ask for says \"not required\" on its line"
   fi
 fi

@@ -2426,7 +2426,7 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- general review: not run", `- Derogation: general — the owner's reason — ${due}`), false, "a shorter name is another pass"],
     [rec("- general review: not run", `- Derogation: general review — ${due}`), false, "a derogation with a date and no reason"],
     [rec("- general review: not run", "- Derogation: general review"), false, "a derogation with a name only"],
-    [rec("- **`/code-review` (high)**: skipped", `- Derogation: \`/code-review\` — the owner's reason — ${due}`), true, "bold, backticks and a parenthesis are not part of the name"],
+    [rec("- **`/code-review`**: skipped", `- Derogation: \`/code-review\` — the owner's reason — ${due}`), true, "bold and backticks are not part of the name"],
     [rec("| /code-review | not run |", `| Derogation: /code-review — the owner's reason, ${due} |`), true, "a table row and a table cell"],
     [rec("- General Review skipped (small change)", `- Derogation: general review — the owner's reason — ${due}`), true, "a line with no colon: the name is what comes before \"skipped\""],
     // The review date: present, a day that exists, at most a year ahead; one already past is a note only.
@@ -2434,6 +2434,33 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- general review: not run", "- Derogation: general review — the owner's reason — review by 2027-02-30"), false, "a review date that is not a day"],
     [rec("- general review: not run", `- Derogation: general review — the owner's reason — review by ${day(400)}`), false, "a review date more than a year ahead"],
     [rec("- general review: not run", `- Derogation: general review — the owner's reason — reviewed by ${day(-3)}`), true, "a review date already past"],
+    // What a fresh review found would get past name matching.
+    [rec("- /code-review: not run; /security-review: not run", `- Derogation: /code-review — the owner's reason — ${due}`), false, "two passes on one line count twice"],
+    [rec("| /code-review | not run | /security-review | not run |", `| Derogation: /code-review — the owner's reason, ${due} |`), false, "two passes in one table row count twice"],
+    [rec("- /security-review: not run\r- /docs: not required"), false, "a lone CR ends a line"],
+    [rec("- /security-review: skipped; /docs: not required"), false, "\"not required\" for another pass, later on the line"],
+    [rec("- /security-review: not run (the session judged it not required)"), false, "\"not required\" with words in between"],
+    [rec("- /code-review: not run", "<!--", `- Derogation: /code-review — the owner's reason — ${due}`, "-->"), false, "a derogation in an HTML comment"],
+    [rec("- /code-review: not run", `<!-- Derogation: /code-review — the owner's reason — ${due} -->`), false, "a derogation in a one-line HTML comment"],
+    [rec("- /code-review: not run", "```", `- Derogation: /code-review — the owner's reason — ${due}`, "```"), false, "a derogation in a code fence is an example"],
+    [rec("- Derogation: /security-review not run"), false, "a skipped pass written as a derogation with no reason"],
+    [rec("Derogation: /security-review: not run"), false, "a derogation whose reason says the pass did not run"],
+    [rec("- /code-review (and /security-review): not run", `- Derogation: /code-review — the owner's reason — ${due}`), false, "a parenthesis is part of the name"],
+    [rec("- /code-review (high): not run", `- Derogation: /code-review (high) — the owner's reason — ${due}`), true, "the same parenthesis on both lines"],
+    [rec("- /security-review: skip"), false, "skip"],
+    [rec("- /security-review: not  run"), false, "two spaces"],
+    [rec("- /security-review: not\u00a0run"), false, "a no-break space"],
+    [rec("- /security-review: has not been run"), false, "has not been run"],
+    [rec("- /security-review: wasn\u2019t run"), false, "wasn\u2019t run"],
+    [rec("- /security-review: not executed"), false, "not executed"],
+    [rec("- /security-review: deferred"), false, "deferred"],
+    [rec("- /security-review: waived"), false, "waived"],
+    // Well-formed records that must pass.
+    [rec("- /code-review — not run", `- Derogation: /code-review — the owner's reason — ${due}`), true, "a skipped line with an em dash"],
+    [rec("1. /code-review: not run", `- Derogation: /code-review — the owner's reason — ${due}`), true, "a numbered skipped line"],
+    [rec("- [ ] /code-review: not run", `- Derogation: /code-review — the owner's reason — ${due}`), true, "a checkbox"],
+    [rec("- /code-review: not run", `> Derogation: /code-review — the owner's reason — review by **${day(30)}**`), true, "a blockquote, a date in bold"],
+    [rec("- /code-review: not run", "- Derogation: /code-review — the owner's reason", `- Derogation: /code-review — the owner's reason — ${due}`), true, "an undated derogation, then a dated one"],
   ];
   for (const [body, pass, why] of skips) {
     let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });
@@ -2477,6 +2504,11 @@ test("RR-3: a clone without origin/HEAD is noted outside GitHub Actions, never f
   assert.match(rr().stdout, /note +RR-3/, "a symref left on a pruned branch is missing");
   git("remote", "set-head", "origin", "main");
   assert.match(rr().stdout, /ok +RR-3: origin\/HEAD is set/);
+  // RR-2: a review date set before the head was committed was already past when written.
+  const past = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
+  fs.writeFileSync(body, `## Review record\n\nTier 2 on ${head.slice(0, 9)}.\n- /code-review: not run\n- Derogation: /code-review — the owner's reason — review by ${past}\n`);
+  r = rr({ PR_BODY_FILE: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
+  assert.equal(r.status, 1, `a review date before the head\n${output(r)}`); assert.match(r.stderr, /RR-2: .*before the head was committed/);
 });
 
 // AV-1..2: a pull request that changes the client app (APP_PATHS_RE) has a `Device run:` line in its review record,
