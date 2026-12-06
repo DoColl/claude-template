@@ -1,0 +1,26 @@
+{
+  "id": "app-verification",
+  "title": "Run the client app before its pull request",
+  "summary": "A pull request that changes a client app (web, mobile, desktop) is opened or marked ready only after the app ran on each target platform with the project's end-to-end suite; the review record carries a `Device run:` line, and guard AV-1..2 fails the pull request until it names a current run or the owner's derogation.",
+  "phase": "pr-flow",
+  "order": 43,
+  "requires": [
+    "core"
+  ],
+  "placeholders": {
+    "APP_PATHS_RE": {
+      "prompt": "Paths of the client app: a pull request that changes one needs a device run (extended regular expression; ^$ declares none)",
+      "default": "^$",
+      "pattern": "[^'\\r\\n]{1,2000}"
+    }
+  },
+  "seed": [
+    "docs/runbook/device-run.md"
+  ],
+  "postInstall": [
+    "Name the paths of the client app with `update <dir> --set APP_PATHS_RE=<pattern>` (an extended regular expression, for example ^(app|web)/): until then AV-1 notes that none is declared and checks nothing.",
+    "Fill docs/runbook/device-run.md: the target platforms, the commands that build and start the app on each one, the end-to-end suite and the known pitfalls, or a pointer to the runbook the project already has. Add its row to the index of docs/runbook/README.md.",
+    "AV-1..2 read the pull request description and its range: the gate step needs PR_BODY (or PR_BODY_FILE) and PR_HEAD_SHA, the two lines of `env:` RR-1 needs, and a checkout with the history (fetch-depth: 0). Where the job does not check out GitHub's merge commit, set PR_BASE_SHA too.",
+    "The check fails the gate as soon as APP_PATHS_RE declares a client app: an open point, written by a session with no device, keeps the pull request red until the owner runs the app or writes a `Derogation:` line. Say so to whoever opens pull requests here."
+  ]
+}

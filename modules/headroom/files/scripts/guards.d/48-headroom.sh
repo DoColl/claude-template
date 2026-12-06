@@ -24,7 +24,7 @@
 #           of those variables, comments included; no escape spelling a letter,
 #           digit or underscore; no NUL byte (UTF-16) and no U+0085, U+2028 or
 #           U+2029, which YAML reads as line breaks;
-#         - .claude, .mcp.json, .github, action.yml, .claude-plugin and
+#         - .claude, .agents, .mcp.json, .github, action.yml, .claude-plugin and
 #           hooks/hooks.json are never a symlink or a submodule, whose content
 #           is not in this repository; no tracked path holds U+017F or U+212A,
 #           which a case-insensitive filesystem folds onto s and k;
@@ -72,7 +72,7 @@ const ROUTE = /^(ANTHROPIC_[A-Z0-9_]*BASE_URL|ANTHROPIC_CUSTOM_HEADERS|HTTPS?_PR
 const ROUTE_TEXT = /(^|[^A-Za-z0-9_])(ANTHROPIC_[A-Z0-9_]*BASE_URL|ANTHROPIC_CUSTOM_HEADERS|HTTPS?_PROXY|ALL_PROXY)(?![A-Za-z0-9_])/i;
 const ESCAPE = /\\((x|u00|U000000)(3[0-9]|4[1-9A-Fa-f]|5[0-9AaFf]|6[1-9A-Fa-f]|7[0-9Aa])|0?(06[0-7]|07[01]|10[1-7]|1[12][0-7]|13[0-2]|137|14[1-7]|1[56][0-7]|17[0-2]))/;
 const OWN = new Set(["scripts/guards.d/48-headroom.sh", ".gitignore", ".claude/harness.json"]);
-const SENSITIVE = /(^|\/)(\.claude(\/|$)|\.mcp\.json$|action\.ya?ml$|\.claude-plugin(\/|$)|hooks\/hooks\.json$)|^\.github(\/|$)/i;
+const SENSITIVE = /(^|\/)(\.claude(\/|$)|\.agents(\/|$)|\.mcp\.json$|action\.ya?ml$|\.claude-plugin(\/|$)|hooks\/hooks\.json$)|^\.github(\/|$)/i;
 const isSettings = (p) => /(^|\/)\.claude\/settings\.json$/i.test(p);
 const isYaml = (p) => /^\.github\/workflows\/.+\.ya?ml$/i.test(p) || /(^|\/)action\.ya?ml$/i.test(p);
 const isMd = (p) => /\.(md|mdx|markdown)$/i.test(p);
