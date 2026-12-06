@@ -2477,8 +2477,13 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- Review passes — /security-review skipped — none"), false, "a pass named after a generic label, with dashes"],
     [rec("| Passes | /security-review not run: n/a |"), false, "a pass named after a generic label, in a table"],
     [rec("- Example:", "", "    ```", `    Derogation: /security-review — the owner's reason — ${due}`, "    ```", "", "- /security-review: not run"), false, "a derogation in an indented fence"],
-    [rec("- Not run: none"), true, "not run: none"],
-    [rec("- Skipped: n/a"), true, "skipped: n/a"],
+    [rec("- Not run: none"), false, "not run: none may belong to a pass named above: a skip"],
+    [rec("- /security-review", "  - Not run: n/a"), false, "n/a on a nested line"],
+    [rec("/security-review:", "Not run: n/a"), false, "n/a on the line after the pass"],
+    [rec("| /security-review |", "| --- |", "| not run: n/a |"), false, "n/a in a one-column table"],
+    [rec("- /security-review: not run", "", "```", "    ```", `Derogation: /security-review — the owner's reason — ${due}`, "```"), false, "an indented ``` inside a fence does not close it"],
+    [rec("- /security-review: not run", "", "```", "~~~", `Derogation: /security-review — the owner's reason — ${due}`, "```"), false, "a ~~~ does not close a ``` fence"],
+    [rec("- /security-review: not run", "", "```", "```js", `Derogation: /security-review — the owner's reason — ${due}`, "```"), false, "a marker with an info string does not close a fence"],
   ];
   for (const [body, pass, why] of skips) {
     let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });

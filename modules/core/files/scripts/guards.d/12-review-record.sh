@@ -147,7 +147,8 @@ if [ "$found" -gt 0 ]; then
       last = (m == 2) ? 28 + leap(y) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
       return dd <= last
     }
-    function skipline(t, named,   w, p, rest, n, e, name, tail, generic) { # record the passes a line marks not run
+    function skipline(t, named,   w, p, rest, n, e, name, tail, generic, pre, top) { # record the passes a line marks not run
+      top = (t ~ /^[-*+0-9]/)
       sub(lead, "", t)
       if (!match(t, skip)) return
       w = RSTART; e = RSTART + RLENGTH
@@ -162,8 +163,11 @@ if [ "$found" -gt 0 ]; then
       }
       # Everything before the words, not only before the first separator:
       # "Passes: /x: not run: n/a" names a pass.
+      # Only a label on a line of its own ("- Passes skipped: none"): a line
+      # that starts with the words, or an indented one, may belong to a pass
+      # named above it.
       pre = substr(t, 1, w - 1); gsub(/[:|;,]|—|–/, " ", pre); pre = norm(pre)
-      generic = (pre ~ /^((the )?(review )?(passes|reviews))?$/ && name ~ /^((the )?(review )?(passes|reviews)|none|n\/a|na|nil)?$/)
+      generic = (top && pre ~ /^(the )?(review )?(passes|reviews)$/ && name ~ /^(the )?(review )?(passes|reviews)$/)
       n = 0; rest = t
       while (match(rest, skip)) {
         e = RSTART + RLENGTH
@@ -201,9 +205,17 @@ if [ "$found" -gt 0 ]; then
         if (comment) { p = index(rest, "-->"); if (!p) break; rest = substr(rest, p + 3); comment = 0 }
         else { p = index(rest, "<!--"); if (!p) break; rest = substr(rest, p + 4); comment = 1; hidden = 1 }
       }
-      # A fence marker: any indent (a fence in a list item is indented), then ``` or ~~~ with no backtick
-      # after it (a line that only starts with ``` is a code span, and read).
-      if (line ~ /^[ \t]*(```+[^`]*|~~~+.*)$/) fence = !fence
+      # A fence opens on ``` (no backtick after it: a line that only starts
+      # with ``` is a code span) or ~~~, at any indent (in a list item too), and
+      # closes only on a bare marker of the same character, at least as long,
+      # indented no deeper than the opener plus three. The marker line is read.
+      if (match(line, /^[ \t]*(```+|~~~+)/)) {
+        ind = match(line, /[`~]/) - 1; mk = substr(line, ind + 1)
+        match(mk, /^(```+|~~~+)/); ch = substr(mk, 1, 1); len = RLENGTH; after = substr(mk, len + 1)
+        if (!fence) {
+          if (ch != "`" || after !~ /`/) { fence = 1; fch = ch; flen = len; find = ind }
+        } else if (ch == fch && len >= flen && ind <= find + 3 && after ~ /^[ \t]*$/) fence = 0
+      }
       gsub("\302\240", " ", line) # a no-break space
       gsub(/[ \t]+/, " ", line)
     }
