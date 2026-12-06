@@ -117,15 +117,18 @@ fi
 # pass per line: a line that says "not run" twice counts twice, and only its
 # first pass has a name a derogation can cover; a line that starts with the
 # words takes the pass after them ("not run: /x"). "not required" exempts a
-# line only right after the words, with punctuation alone between them; any
+# line only right after the words, with spaces, dashes and plain punctuation
+# alone between them (no markup that could hide it); any
 # other line with the words is a skipped pass ("passes skipped: none" too:
 # write "every pass ran"; a count such as "2 skipped" is a skipped pass too).
 # A derogation counts only where the guard is sure the owner reads it as
-# text: indented three spaces at most, and before any `<!--` or code fence
-# marker (``` or ~~~, quoted or in a list item too) of the section. It does
-# not track where a comment or a fence ends: past the first one, every
-# derogation is held to be hidden or an example. A skipped line counts
-# wherever it is. POSIX awk only, no character class: mawk 1.3.3 has none.
+# plain text: above the first line of the section that holds a `<` (HTML, a
+# comment), a `[` (a link, its title, a checkbox), an odd number of
+# backticks, a fence marker (``` or ~~~, quoted or in a list item too) or an
+# indented code line, that line included. It does not follow where any of
+# them ends: past the first one, every derogation is held to be hidden or an
+# example, so derogations go above anything but plain lines. A skipped line
+# counts wherever it is. POSIX awk only, no character class: mawk 1.3.3 has none.
 if [ "$found" -gt 0 ]; then
   today=$(date -u +%Y-%m-%d)
   counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" '
@@ -169,7 +172,7 @@ if [ "$found" -gt 0 ]; then
         e = RSTART + RLENGTH
         tail = substr(rest, RSTART)
         # "not required" right after the words, with punctuation alone between.
-        if (!match(tail, "^" skipw "[^a-z0-9]*not required")) n++
+        if (!match(tail, "^" skipw "([ \t.,:;(-]|—|–)*not required")) n++
         rest = substr(rest, e)
       }
       if (n == 0) return
@@ -177,7 +180,7 @@ if [ "$found" -gt 0 ]; then
       while (--n > 0) { s++; sname[s] = "" }
     }
     BEGIN {
-      lead = "^[ \t]*(>[ \t]*)*([-*+][ \t]+|[0-9]+\\.[ \t]+|\\|[ \t]*)?(\\[[ x]\\][ \t]+)?"
+      lead = "^[ \t]*(>[ \t]*)*([-*+][ \t]+|[0-9]+[.)][ \t]+|\\|[ \t]*)?(\\[[ x]\\][ \t]+)?"
       dero = lead "(\\*\\*)?derogation(\\*\\*)?:(\\*\\*)?"
       words = "(not[ -]run|not (yet |been )+run|(did|does|was|were|has|have|had|is|are) ?n.?.?.?t (been |yet )*run|skipped|skipping|not performed|not executed|omitted)"
       skipw = "[^a-z]?" words
@@ -189,12 +192,14 @@ if [ "$found" -gt 0 ]; then
     }
     {
       line = $0
-      # From the first `<!--` or fence marker on, a derogation may be hidden
-      # or an example: none counts. The line that holds one counts as past it.
+      # From the first line that could hide or quote a derogation on, none
+      # counts; that line included.
       fl = line
-      while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+\.[ \t]|\[[ x]\][ \t])+/, "", fl)) ;
-      if (index(line, "<!--") || fl ~ /^(```|~~~)/) seen = 1
-      hidden = seen || line ~ /^(\t|    )/
+      while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t]|\[[ x]\][ \t])+/, "", fl)) ;
+      bt = line; odd = gsub(/`/, "", bt) % 2
+      code = (line ~ /^ ? ? ?\t/ || line ~ /^    / || line ~ /^[ >]*>(     | *\t)/ || line ~ /^[ \t]*([-*+]|[0-9]+[.)])(     | *\t)/)
+      if (index(line, "<") || index(line, "[") || odd || code || fl ~ /^(```|~~~)/) seen = 1
+      hidden = seen
       gsub("\302\240", " ", line) # a no-break space
       gsub(/[ \t]+/, " ", line)
     }

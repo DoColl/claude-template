@@ -2455,7 +2455,8 @@ test("RR-1..2: a pull request description without a current review record, or wi
     // Well-formed records that must pass.
     [rec("- /code-review — not run", `- Derogation: /code-review — the owner's reason — ${due}`), true, "a skipped line with an em dash"],
     [rec("1. /code-review: not run", `- Derogation: /code-review — the owner's reason — ${due}`), true, "a numbered skipped line"],
-    [rec("- [ ] /code-review: not run", `- Derogation: /code-review — the owner's reason — ${due}`), true, "a checkbox"],
+    [rec(`- Derogation: /code-review — the owner's reason — ${due}`, "- [ ] /code-review: not run"), true, "a checkbox, below its derogation"],
+    [rec("- [ ] /code-review: not run", `- Derogation: /code-review — the owner's reason — ${due}`), false, "a derogation below a checkbox: held hidden"],
     [rec("- /code-review: not run", `> Derogation: /code-review — the owner's reason — review by **${day(30)}**`), true, "a blockquote, a date in bold"],
     [rec("- /code-review: not run", "- Derogation: /code-review — the owner's reason", `- Derogation: /code-review — the owner's reason — ${due}`), true, "an undated derogation, then a dated one"],
     // What /code-review found next.
@@ -2480,6 +2481,18 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- /security-review: not run", `- Derogation: /security-review — the owner's reason — ${due}`, "", "```", "example", "```"), true, "a derogation before a fence counts"],
     [rec("- /security-review: not run", "```", "example", "```", `- Derogation: /security-review — the owner's reason — ${due}`), false, "a derogation after a closed fence: held hidden"],
     [rec("- /security-review: not run", "- item", `  - Derogation: /security-review — the owner's reason — ${due}`), true, "a nested derogation, two spaces in"],
+    // Markup that could hide a derogation, or a "not required".
+    [rec("- /security-review: not run <!-- not required -->"), false, "not required in a comment"],
+    [rec("- /security-review: not run [](<not required>)"), false, "not required in an empty link"],
+    [rec("- /security-review: not run (not required by tier 1)"), true, "not required in a parenthesis"],
+    [rec("- /security-review: not run", "", "[x]: https://example.invalid \"", `Derogation: /security-review — the owner's reason — ${due}`, "\""), false, "a derogation in a link reference title"],
+    [rec("- /security-review: not run", "<span title=\"", `Derogation: /security-review — the owner's reason — ${due}`, "\"></span>"), false, "a derogation in an HTML attribute"],
+    [rec("- /security-review: not run", "[ok](https://example.invalid \"", `Derogation: /security-review — the owner's reason — ${due}`, "\")"), false, "a derogation in a link title"],
+    [rec("- /security-review: not run", "1) ```", `   Derogation: /security-review — the owner's reason — ${due}`, "   ```"), false, "a fence after 1)"],
+    [rec("- /security-review: not run", "", ` \tDerogation: /security-review — the owner's reason — ${due}`), false, "a space then a tab: indented code"],
+    [rec("- /security-review: not run", `>     Derogation: /security-review — the owner's reason — ${due}`), false, "indented code in a quote"],
+    [rec("- /security-review: not run", `-     Derogation: /security-review — the owner's reason — ${due}`), false, "indented code in a list item"],
+    [rec("- /security-review: not run", "see `", `Derogation: /security-review — the owner's reason — ${due}`, "`"), false, "a code span over three lines"],
     [rec("- /code-review: skipped (1 finding)"), false, "a number after a parenthesis is no count"],
     [rec("- /security-review: 1 pass skipped"), false, "a word between the number and the words: no count"],
     [rec("- /security-review: not run", "", "> ```", `> - Derogation: /security-review — the owner's reason — ${due}`, "> ```"), false, "a derogation in a quoted fence"],
