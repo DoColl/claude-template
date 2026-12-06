@@ -187,8 +187,24 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           MERGE_METHOD: __HARNESS_MERGE_ON_APPROVAL__
+          MANUAL_MERGE_RE: '__HARNESS_MANUAL_MERGE_RE__'
         run: |
           set -euo pipefail
+          # A pull request that touches a path of MANUAL_MERGE_RE is merged by
+          # a person: a merge GitHub makes here starts no push workflow, and
+          # what must follow one (a release tag) would not. Past 100 files,
+          # or with a pattern grep cannot use, it is held the same way.
+          FILES=$(gh api --method GET "repos/${GH_REPO}/pulls/${PR}" --jq .changed_files)
+          if ! [[ "$FILES" =~ ^[0-9]+$ ]] || [ "$FILES" -gt 100 ]; then
+            echo "::notice::PR #${PR}: ${FILES} changed files, more than one listing reads — auto-merge left off; merge it by hand."
+            exit 0
+          fi
+          PATHS=$(gh api --method GET "repos/${GH_REPO}/pulls/${PR}/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          rc=0; HELD=$(grep -iE -m 1 -- "$MANUAL_MERGE_RE" <<< "$PATHS") || rc=$?
+          if [ "$rc" -gt 1 ] || [ -n "$HELD" ]; then
+            echo "::notice::PR #${PR} touches ${HELD:-a path MANUAL_MERGE_RE could not judge}, merged by hand here — auto-merge left off."
+            exit 0
+          fi
           RULES=$(gh api --method GET "repos/${GH_REPO}/rules/branches/${DEFAULT_BRANCH}")
           # A review is required of every pull request: a count of one or
           # more, or a code owner's review where the default branch's

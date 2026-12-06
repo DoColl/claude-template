@@ -18,7 +18,8 @@
     "KIT_REPOSITORY": "DoColl/claude-template",
     "CI_WORKFLOW": "CI",
     "LIGHT_RUNNER": "ubuntu-slim",
-    "MERGE_ON_APPROVAL": "merge"
+    "MERGE_ON_APPROVAL": "merge",
+    "MANUAL_MERGE_RE": "^kit\\.json$"
   },
   "files": {
     ".claude/skills/retro/SKILL.md": {
@@ -183,11 +184,11 @@
     },
     ".github/workflows/ready-on-green.yml": {
       "module": "ready-on-green",
-      "sha256": "aefbe7f12906ed523e5792e3b610bd44445a8b2d444f810c4aece2dd1d45be13"
+      "sha256": "cf52b432206271be40e3bd80a811aec04c1b6e081f7e71959f6e81bb302c36a6"
     },
     "docs/conventions/ready-on-green.md": {
       "module": "ready-on-green",
-      "sha256": "32cbaf7ebbb4b83f5412868e06f797147b13bb87c26cf102e3d74b9911ef5401"
+      "sha256": "d17b7c38ddafd4a92e226ae7eaf0325d92592b5be7d7e9ed9ffa711d67558267"
     },
     "scripts/guards.d/41-ready-on-green.sh": {
       "module": "ready-on-green",

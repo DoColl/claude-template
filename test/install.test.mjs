@@ -1556,6 +1556,8 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
     "case \"$*\" in",
     "  *rules/branches/main*) cat \"$D/rules.json\" ;;",
     "  *rulesets/*) cat \"$D/bypass\" ;;",
+    "  *pulls/7/files*) printf '%s\\n' $PATHS ;;",
+    "  *pulls/7*) echo \"${CHANGED:-2}\" ;;",
     "  *contents/.github/CODEOWNERS*) [ -f \"$D/gh-CODEOWNERS\" ] && cat \"$D/gh-CODEOWNERS\" || { echo \"gh: ${GH_ERROR:-Not Found (HTTP 404)}\" >&2; exit 1; } ;;",
     "  *contents/CODEOWNERS*) [ -f \"$D/CODEOWNERS\" ] && cat \"$D/CODEOWNERS\" || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;",
     "  *contents/docs/CODEOWNERS*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;",
@@ -1565,12 +1567,12 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
     "esac", ""].join("\n"), 0o755);
   const pr = (p) => ({ type: "pull_request", ruleset_id: 42, parameters: { required_approving_review_count: 0, require_code_owner_review: false, dismiss_stale_reviews_on_push: true, require_last_push_approval: false, ...p } });
   const checks = { type: "required_status_checks", ruleset_id: 42, parameters: { required_status_checks: [{ context: "Tests" }] } };
-  const merge = (rules, { owners, ghOwners, method = "merge", status, bypass = "never", ghError } = {}) => {
+  const merge = (rules, { owners, ghOwners, method = "merge", status, bypass = "never", ghError, paths = "src/a.js docs/b.md", manual = "^$", changed } = {}) => {
     for (const f of ["mutation", "CODEOWNERS", "gh-CODEOWNERS"]) fs.rmSync(path.join(dir, f), { force: true });
     write(dir, "rules.json", JSON.stringify(rules)); write(dir, "bypass", `${bypass}\n`);
     if (owners !== undefined) write(dir, "CODEOWNERS", owners);
     if (ghOwners !== undefined) write(dir, "gh-CODEOWNERS", ghOwners);
-    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", DEFAULT_BRANCH: "main", MERGE_METHOD: method, GH_TOKEN: "unused", ...(status ? { GRAPHQL_STATUS: status } : {}), ...(ghError ? { GH_ERROR: ghError } : {}) };
+    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", DEFAULT_BRANCH: "main", MERGE_METHOD: method, GH_TOKEN: "unused", ...(status ? { GRAPHQL_STATUS: status } : {}), ...(ghError ? { GH_ERROR: ghError } : {}), PATHS: paths, MANUAL_MERGE_RE: manual, ...(changed ? { CHANGED: changed } : {}) };
     const r = run(dir, "bash", ["-c", script], { env });
     assert.equal(r.status, 0, output(r));
     const m = fs.existsSync(path.join(dir, "mutation")) ? read(dir, "mutation") : null;
@@ -1586,6 +1588,7 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
   assert.ok(merge(owned, { ghOwners: "# owners\n* @someone\n" }).on, "a code owner for every path: on");
   assert.ok(merge(owned, { owners: "*\t@a @b # all\ndocs/ @c\n" }).on, "at the root, a later line with its own owner: on");
   assert.ok(merge(owned, { owners: "vendor/\n* @a\n" }).on, "an owner-less line before `*`, which `*` overrides: on");
+  assert.ok(merge([pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "src/kit.json docs/kit.json.md" }).on, "a neighbour of the held path: on");
   for (const [what, rules, opts] of [
     ["no review required", [pr({}), checks], {}],
     ["no pull_request rule", [checks], {}],
@@ -1601,6 +1604,11 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
     ["a ruleset this token may always bypass", [pr({ required_approving_review_count: 1 }), checks], { bypass: "always" }],
     ["a ruleset this token may bypass for pull requests", [pr({ required_approving_review_count: 1 }), checks], { bypass: "pull_requests_only" }],
     ["a ruleset whose bypass cannot be read", [pr({ required_approving_review_count: 1 }), checks], { bypass: "" }],
+    ["a release, which a person merges", [pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "kit.json package.json CHANGELOG.md" }],
+    ["a held path, whatever its case", [pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "Kit.JSON" }],
+    ["a pattern grep cannot use", [pr({ required_approving_review_count: 1 }), checks], { manual: "(" }],
+    ["more files than one listing reads", [pr({ required_approving_review_count: 1 }), checks], { changed: "101" }],
+    ["a file count that is not a number", [pr({ required_approving_review_count: 1 }), checks], { changed: "null" }],
     ["the first CODEOWNERS unreadable for another reason than its absence", owned, { ghError: "Server Error (HTTP 502)", owners: "* @a\n" }],
   ]) {
     r = merge(rules, opts);
