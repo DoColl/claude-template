@@ -76,7 +76,14 @@ case "$head" in *[!0-9a-f]* | "") fail "RR-1: PR_HEAD_SHA is not a commit hash";
 # code is not special-cased: a heading shown inside a fence ends the section.
 section=$(printf '%s\n' "$body" | tr '\r' '\n' | awk '
   /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { on = 1; next }
-  on && /^ ? ? ?##?([ \t]|$)/ { exit } # a heading as GitHub reads one: a space, a tab or nothing after the #
+  # A heading as GitHub reads one (a space, a tab or nothing after the #)
+  # ends the section only when it shows a title: an empty one is a rule.
+  on && /^ ? ? ?##?([ \t]|$)/ {
+    h = $0; sub(/^ *##?/, "", h)
+    while (match(h, /<!--/)) { r = substr(h, RSTART + 4); q = index(r, "-->"); if (!q) break; h = substr(h, 1, RSTART - 1) substr(r, q + 3) }
+    sub(/[ \t]+#*[ \t]*$/, "", h); sub(/^#+$/, "", h)
+    if (h ~ /[A-Za-z0-9]/) exit
+  }
   on { print }')
 found=$(printf '%s\n' "$body" | tr '\r' '\n' | awk '/^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { n++ } END { print n + 0 }')
 
