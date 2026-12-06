@@ -2394,25 +2394,46 @@ test("RR-1..2: a pull request description without a current review record, or wi
     r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
     assert.equal(r.status, 1, `${why}: the same from PR_BODY`);
   }
-  // RR-2: a pass written as not run says "not required" on its line, or a Derogation: line covers it. Counts only are printed.
+  // RR-2: a pass written as not run says "not required" on its line, or a dated Derogation: line naming that pass covers
+  // it, once. Counts only are printed.
   const rec = (...lines) => `## Review record\n\nTier 2 on ${head.slice(0, 9)}.\n${lines.join("\n")}\n`;
+  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const due = `review by ${day(30)}`;
   const skips = [
     [rec("- security review: done", "- general review: not run (small change)"), false, "a required pass skipped for proportion"],
     [rec("- general review: Not-Run"), false, "not-run, any case"],
-    [rec("- general review: not run", "- simplify: not run", "- Derogation: general review — the owner's reason"), false, "two skipped, one derogation"],
+    [rec("- general review: not run", "- simplify: not run", `- Derogation: general review — the owner's reason — ${due}`), false, "two skipped, one derogation"],
     [rec("- general review: not run", "Derogation:"), false, "a derogation with no reason"],
-    [rec("- general review: not run", "## Notes", "Derogation: general review — the owner's reason"), false, "a derogation after the section ended"],
+    [rec("- general review: not run", "## Notes", `Derogation: general review — the owner's reason — ${due}`), false, "a derogation after the section ended"],
     [rec("- /code-review: not run, not required by tier 2", "- /simplify: not run — not required: no new code"), true, "passes the tier does not ask for"],
-    [rec("- general review: not run", "- **Derogation:** general review — the owner's reason"), true, "a derogation, in bold"],
-    [rec("- general review: not run", "* derogation: general review not run — the owner's reason"), true, "a derogation line that repeats \"not run\" counts once"],
+    [rec("- general review: not run", `- **Derogation:** general review — the owner's reason — ${due}`), true, "a derogation, in bold"],
+    [rec("- general review: not run", `* derogation: general review not run — the owner's reason, ${due}`), true, "a derogation line that repeats \"not run\" counts once"],
     [rec("- the security pass is not running twice: done once"), true, "not running is not \"not run\""],
     [rec("- general review (not required by tier 1 only): not run"), false, "\"not required\" before the \"not run\""],
     [rec("- general review: skipped (small change)"), false, "skipped"],
     [rec("- general review: didn't run"), false, "didn't run"],
+    [rec("- general review: didn\u2019t run", `- Derogation: device run — the owner's reason — ${due}`), false, "didn\u2019t run, a curly apostrophe"],
     [rec("- general review: not run", "- Derogation: none"), false, "a placeholder derogation"],
     [rec("- general review: not run", "| Derogation: n/a |"), false, "a placeholder in a table cell"],
-    [rec("- general review: not run", "1. Derogation: general review — the owner's reason"), true, "a derogation as a numbered item"],
+    [rec("- general review: not run", `1. Derogation: general review — the owner's reason — ${due}`), true, "a derogation as a numbered item"],
     [rec("- /simplify: skipped — not required: no new code"), true, "skipped, not required"],
+    // A derogation covers the pass it names, and only that one.
+    [rec("- /security-review: not run", `- Derogation: device run — the owner's reason — ${due}`), false, "a derogation naming another pass"],
+    [rec("- /security-review: not run", "- general review: not run", `- Derogation: /security-review — the owner's reason — ${due}`, `- Derogation: device run — the owner's reason — ${due}`), false, "two skipped, two derogations, one naming neither"],
+    [rec("- /security-review: not run", "- general review: not run", `- Derogation: /security-review — the owner's reason — ${due}`, `- Derogation: general review: the owner's reason, ${due}`), true, "two skipped, each named by its derogation"],
+    [rec("- general review: not run", "- general review: not run", `- Derogation: general review — the owner's reason — ${due}`), false, "one derogation covers one line, not two"],
+    [rec("- general review: not run", `- Derogation: general review assessment — the owner's reason — ${due}`), false, "a longer name is another pass"],
+    [rec("- general review: not run", `- Derogation: general — the owner's reason — ${due}`), false, "a shorter name is another pass"],
+    [rec("- general review: not run", `- Derogation: general review — ${due}`), false, "a derogation with a date and no reason"],
+    [rec("- general review: not run", "- Derogation: general review"), false, "a derogation with a name only"],
+    [rec("- **`/code-review` (high)**: skipped", `- Derogation: \`/code-review\` — the owner's reason — ${due}`), true, "bold, backticks and a parenthesis are not part of the name"],
+    [rec("| /code-review | not run |", `| Derogation: /code-review — the owner's reason, ${due} |`), true, "a table row and a table cell"],
+    [rec("- General Review skipped (small change)", `- Derogation: general review — the owner's reason — ${due}`), true, "a line with no colon: the name is what comes before \"skipped\""],
+    // The review date: present, a day that exists, at most a year ahead; one already past is a note only.
+    [rec("- general review: not run", "- Derogation: general review — the owner's reason"), false, "a derogation with no review date"],
+    [rec("- general review: not run", "- Derogation: general review — the owner's reason — review by 2027-02-30"), false, "a review date that is not a day"],
+    [rec("- general review: not run", `- Derogation: general review — the owner's reason — review by ${day(400)}`), false, "a review date more than a year ahead"],
+    [rec("- general review: not run", `- Derogation: general review — the owner's reason — reviewed by ${day(-3)}`), true, "a review date already past"],
   ];
   for (const [body, pass, why] of skips) {
     let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });
@@ -2420,8 +2441,10 @@ test("RR-1..2: a pull request description without a current review record, or wi
     assert.match(r.stdout, pass ? /ok +RR-2/ : /RR-2: .*advisory/, why);
     r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
     assert.equal(r.status, pass ? 0 : 1, `${why}, enforced\n${output(r)}`);
-    assert.doesNotMatch(output(r), /small change|the owner.s reason|general review|Not-Run/, `${why}: the description is never printed`);
+    assert.doesNotMatch(output(r), /small change|the owner.s reason|general review|Not-Run|security-review|device run|code-review/i, `${why}: the description is never printed`);
   }
+  const lapsed = rr({ PR_BODY: rec("- general review: not run", `- Derogation: general review — the owner's reason — review by ${day(-3)}`), PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
+  assert.match(lapsed.stdout, /note +RR-2: 1 derogation\(s\) with a review date already past/, "a lapsed review date is a note");
   assert.equal(rr({ PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" }).status, 1, "a pull request with an empty description has no record");
   assert.equal(rr({ PR_BODY_FILE: path.join(dir, "missing.md") }).status, 1, "a named file that does not exist is an error");
   assert.equal(rr({ PR_HEAD_SHA: "zz", PR_BODY: good }).status, 1, "a head that is not a hash is an error");
