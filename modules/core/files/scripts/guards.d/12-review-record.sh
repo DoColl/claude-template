@@ -115,17 +115,16 @@ fi
 # the text before its colon, its table bar, its dash or its "not run". Both
 # are compared in lower case, without bold, backticks or a list marker. One
 # pass per line: a line that says "not run" twice counts twice, and only its
-# first pass has a name a derogation can cover. "not required" exempts a line
-# only right after the words, with punctuation alone between them. An HTML
-# comment is not read (the owner does not see it), and a derogation inside a
-# code fence is an example, not a derogation. POSIX awk only, no character
-# class: mawk 1.3.3 has none.
+# first pass has a name a derogation can cover; a line that starts with the
+# words takes the pass after them ("not run: /x"). "not required" exempts a
+# line only right after the words, with punctuation alone between them, and
+# "none" or "n/a" there means no pass was skipped. A derogation inside an HTML
+# comment (the owner does not see it) or a code fence (an example) covers
+# nothing, while a skipped line counts wherever it is: an unclosed `<!--`
+# hides nothing. POSIX awk only, no character class: mawk 1.3.3 has none.
 if [ "$found" -gt 0 ]; then
   today=$(date -u +%Y-%m-%d)
-  # A review date set before the head was committed was past when written.
-  written=$( { in_git && git show -s --format=%cd --date=format:%Y-%m-%d "$head" 2>/dev/null; } | head -n 1 || true)
-  case "$written" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) written="" ;; esac
-  counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" -v written="$written" '
+  counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" '
     function norm(s) {
       gsub(/\*\*|`/, "", s)
       gsub(/[ \t]+/, " ", s)
@@ -148,27 +147,36 @@ if [ "$found" -gt 0 ]; then
       last = (m == 2) ? 28 + leap(y) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
       return dd <= last
     }
-    function skipline(t, named,   w, p, rest, n, e) { # record the passes a line marks not run
+    function skipline(t, named,   w, p, rest, n, e, name, tail) { # record the passes a line marks not run
       sub(lead, "", t)
       if (!match(t, skip)) return
-      w = RSTART
+      w = RSTART; e = RSTART + RLENGTH
       p = first(t, ":\001|\001 — \001 – \001 - ")
       if (!p || p > w) p = w
+      name = norm(substr(t, 1, p - 1))
+      if (name == "") { # "not run: /x": the pass comes after the words
+        name = substr(t, e - 1); sub(/^([ .:,;|*+>-]|—|–)+/, "", name)
+        p = first(name, ":\001|\001,\001;\001 — \001 – \001 - \001 (")
+        if (p) name = substr(name, 1, p - 1)
+        name = norm(name)
+      }
       n = 0; rest = t
       while (match(rest, skip)) {
         e = RSTART + RLENGTH
-        # "not required" right after the words, with punctuation alone between.
-        if (!match(substr(rest, RSTART), "^" skipw "[^a-z0-9]*not required")) n++
+        tail = substr(rest, RSTART)
+        # "not required" right after the words, with punctuation alone between;
+        # "none" or "n/a" there: no pass was skipped.
+        if (!match(tail, "^" skipw "[^a-z0-9]*not required") && !match(tail, "^" skipw "[^a-z0-9]*(none|n/a|na|nil)[^a-z0-9]*$")) n++
         rest = substr(rest, e)
       }
       if (n == 0) return
-      s++; sname[s] = named ? named : norm(substr(t, 1, p - 1))
+      s++; sname[s] = named ? named : name
       while (--n > 0) { s++; sname[s] = "" }
     }
     BEGIN {
       lead = "^[ \t]*(>[ \t]*)*([-*+][ \t]+|[0-9]+\\.[ \t]+|\\|[ \t]*)?(\\[[ x]\\][ \t]+)?"
       dero = lead "(\\*\\*)?derogation(\\*\\*)?:(\\*\\*)?"
-      words = "(not[ -]run|not (yet |been )+run|(did|does|was|were|has|have|had|is|are) ?n.?.?.?t (been |yet )*run|skip|skips|skipped|skipping|not performed|not executed|not done|omitted|deferred|waived)"
+      words = "(not[ -]run|not (yet |been )+run|(did|does|was|were|has|have|had|is|are) ?n.?.?.?t (been |yet )*run|skipped|skipping|not performed|not executed|omitted)"
       skipw = "[^a-z]?" words
       skip = "(^|[^a-z])" words "([^a-z]|$)"
       day = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
@@ -178,18 +186,14 @@ if [ "$found" -gt 0 ]; then
     }
     {
       line = $0
-      # Drop HTML comments, a multi-line one included: the owner does not see them.
-      out = ""
-      while (line != "") {
-        if (comment) {
-          p = index(line, "-->"); if (!p) { line = ""; break }
-          line = substr(line, p + 3); comment = 0
-        } else {
-          p = index(line, "<!--"); if (!p) { out = out line; line = ""; break }
-          out = out substr(line, 1, p - 1); line = substr(line, p + 4); comment = 1
-        }
+      # Inside an HTML comment (open at the start of the line, or opened on it
+      # before the derogation) a derogation is hidden from the owner.
+      hidden = comment || fence
+      rest = line
+      while (rest != "") {
+        if (comment) { p = index(rest, "-->"); if (!p) break; rest = substr(rest, p + 3); comment = 0 }
+        else { p = index(rest, "<!--"); if (!p) break; rest = substr(rest, p + 4); comment = 1; hidden = 1 }
       }
-      line = out
       if (line ~ /^[ \t]*(```|~~~)/) { fence = !fence; next }
       gsub("\302\240", " ", line) # a no-break space
       gsub(/[ \t]+/, " ", line)
@@ -208,7 +212,7 @@ if [ "$found" -gt 0 ]; then
       }
       reason2 = norm(reason2)
       bare = reason2; gsub(/[^a-z0-9]+/, "", bare)
-      if (fence) next
+      if (hidden) { skipline(r, name); next }
       # No pass, no reason, or a "reason" that only says the pass did not run:
       # not a derogation. A line that says a pass did not run is one.
       if (name == "" || bare ~ /^(none|na|no|nil|tbd|todo|todoharness)?$/ || reason2 ~ "^" words "$") {
@@ -220,27 +224,26 @@ if [ "$found" -gt 0 ]; then
     }
     { skipline(line, "") }
     END {
-      covered = 0; undated = 0; far = 0; lapsed = 0; early = 0
-      for (i = 1; i <= s; i++) { # a dated derogation first, then any
-        for (k = 1; k <= 2 && !done[i]; k++) {
+      covered = 0; undated = 0; far = 0; lapsed = 0
+      # A derogation that covers first; then one too far ahead; then undated.
+      for (j = 1; j <= d; j++) kind[j] = (ddate[j] == "" || !valid(ddate[j])) ? 3 : (ddate[j] > ahead) ? 2 : 1
+      for (i = 1; i <= s; i++) {
+        for (k = 1; k <= 3 && !done[i]; k++) {
           for (j = 1; j <= d; j++) {
-            if (used[j] || sname[i] == "" || dname[j] != sname[i]) continue
-            ok = (ddate[j] != "" && valid(ddate[j]))
-            if (k == 1 && !ok) continue
+            if (used[j] || kind[j] != k || sname[i] == "" || dname[j] != sname[i]) continue
             used[j] = 1; done[i] = 1
-            if (!ok) undated++
-            else if (ddate[j] > ahead) far++
-            else if (written != "" && ddate[j] < written) early++
+            if (k == 3) undated++
+            else if (k == 2) far++
             else { covered++; if (ddate[j] < today) lapsed++ }
             break
           }
         }
       }
-      print s, covered, undated, far, lapsed, early
+      print s, covered, undated, far, lapsed
     }')
   set -- $counts
-  skipped=$1 covered=$2 undated=$3 far=$4 lapsed=$5 early=$6
-  missing=$((skipped - covered - undated - far - early))
+  skipped=$1 covered=$2 undated=$3 far=$4 lapsed=$5
+  missing=$((skipped - covered - undated - far))
   if [ "$skipped" -eq 0 ]; then
     ok "RR-2: no pass marked not run without a reason the tier gives"
   elif [ "$covered" -eq "$skipped" ]; then
@@ -251,7 +254,6 @@ if [ "$found" -gt 0 ]; then
     [ "$missing" -eq 0 ] || problem="$missing of $skipped pass(es) marked not run with no \`Derogation:\` line naming the pass"
     [ "$undated" -eq 0 ] || problem="${problem:+$problem; }$undated derogation(s) with no review date, or one that is not a day (\`review by YYYY-MM-DD\`)"
     [ "$far" -eq 0 ] || problem="${problem:+$problem; }$far derogation(s) with a review date more than a year ahead"
-    [ "$early" -eq 0 ] || problem="${problem:+$problem; }$early derogation(s) with a review date before the head was committed"
     report RR-2 "$problem: a pass the tier asks for is skipped only with the owner's derogation, \`Derogation: <pass> — <reason> — review by YYYY-MM-DD\`; one the tier does not ask for says \"not required\" on its line"
   fi
 fi

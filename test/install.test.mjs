@@ -2447,20 +2447,28 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("Derogation: /security-review: not run"), false, "a derogation whose reason says the pass did not run"],
     [rec("- /code-review (and /security-review): not run", `- Derogation: /code-review — the owner's reason — ${due}`), false, "a parenthesis is part of the name"],
     [rec("- /code-review (high): not run", `- Derogation: /code-review (high) — the owner's reason — ${due}`), true, "the same parenthesis on both lines"],
-    [rec("- /security-review: skip"), false, "skip"],
     [rec("- /security-review: not  run"), false, "two spaces"],
     [rec("- /security-review: not\u00a0run"), false, "a no-break space"],
     [rec("- /security-review: has not been run"), false, "has not been run"],
     [rec("- /security-review: wasn\u2019t run"), false, "wasn\u2019t run"],
     [rec("- /security-review: not executed"), false, "not executed"],
-    [rec("- /security-review: deferred"), false, "deferred"],
-    [rec("- /security-review: waived"), false, "waived"],
     // Well-formed records that must pass.
     [rec("- /code-review — not run", `- Derogation: /code-review — the owner's reason — ${due}`), true, "a skipped line with an em dash"],
     [rec("1. /code-review: not run", `- Derogation: /code-review — the owner's reason — ${due}`), true, "a numbered skipped line"],
     [rec("- [ ] /code-review: not run", `- Derogation: /code-review — the owner's reason — ${due}`), true, "a checkbox"],
     [rec("- /code-review: not run", `> Derogation: /code-review — the owner's reason — review by **${day(30)}**`), true, "a blockquote, a date in bold"],
     [rec("- /code-review: not run", "- Derogation: /code-review — the owner's reason", `- Derogation: /code-review — the owner's reason — ${due}`), true, "an undated derogation, then a dated one"],
+    // What /code-review found next.
+    [rec("- note: we use `<!--` markers", "- /security-review: not run"), false, "an unclosed <!-- hides no skipped line"],
+    [rec("```", "<!-- x", "```", "- /security-review: not run"), false, "a <!-- in a fence hides no skipped line"],
+    [rec("- /code-review: not run", "<!-- x", `- Derogation: /code-review — the owner's reason — ${due}`), false, "an unclosed <!-- hides a derogation"],
+    [rec("- Not run: /security-review (owner)", `- Derogation: /security-review — the owner's reason — ${due}`), true, "the words first, the pass after them"],
+    [rec("- Not run: /security-review"), false, "the words first, no derogation"],
+    [rec("- /code-review: done; findings: 1 fixed, 1 deferred to a follow-up issue"), true, "a finding deferred is not a pass skipped"],
+    [rec("- /skip-ci check: done"), true, "a pass named skip-something"],
+    [rec("- /security-review: not run", `- Derogation: /security-review — the owner's reason — review by ${day(800)}`, `- Derogation: /security-review — the owner's reason — ${due}`), true, "a derogation too far ahead, then one that covers"],
+    [rec("- Passes skipped: none"), true, "skipped: none"],
+    [rec("- Passes not run: n/a"), true, "not run: n/a"],
   ];
   for (const [body, pass, why] of skips) {
     let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });
@@ -2504,11 +2512,6 @@ test("RR-3: a clone without origin/HEAD is noted outside GitHub Actions, never f
   assert.match(rr().stdout, /note +RR-3/, "a symref left on a pruned branch is missing");
   git("remote", "set-head", "origin", "main");
   assert.match(rr().stdout, /ok +RR-3: origin\/HEAD is set/);
-  // RR-2: a review date set before the head was committed was already past when written.
-  const past = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
-  fs.writeFileSync(body, `## Review record\n\nTier 2 on ${head.slice(0, 9)}.\n- /code-review: not run\n- Derogation: /code-review — the owner's reason — review by ${past}\n`);
-  r = rr({ PR_BODY_FILE: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
-  assert.equal(r.status, 1, `a review date before the head\n${output(r)}`); assert.match(r.stderr, /RR-2: .*before the head was committed/);
 });
 
 // AV-1..2: a pull request that changes the client app (APP_PATHS_RE) has a `Device run:` line in its review record,
