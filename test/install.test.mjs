@@ -2473,6 +2473,12 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- /security-review: not run: n/a"), false, "n/a after a named pass"],
     [rec("- /security-review — skipped — none"), false, "none after a named pass"],
     [rec("```/security-review: not run```"), false, "a code span that opens with three backticks is no fence"],
+    [rec("- Passes: /security-review: not run: n/a"), false, "a pass named after a generic label"],
+    [rec("- Review passes — /security-review skipped — none"), false, "a pass named after a generic label, with dashes"],
+    [rec("| Passes | /security-review not run: n/a |"), false, "a pass named after a generic label, in a table"],
+    [rec("- Example:", "", "    ```", `    Derogation: /security-review — the owner's reason — ${due}`, "    ```", "", "- /security-review: not run"), false, "a derogation in an indented fence"],
+    [rec("- Not run: none"), true, "not run: none"],
+    [rec("- Skipped: n/a"), true, "skipped: n/a"],
   ];
   for (const [body, pass, why] of skips) {
     let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });

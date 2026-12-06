@@ -160,7 +160,10 @@ if [ "$found" -gt 0 ]; then
         if (p) name = substr(name, 1, p - 1)
         name = norm(name)
       }
-      generic = (name == "" || name ~ /^(the )?(review )?(passes|reviews)$/)
+      # Everything before the words, not only before the first separator:
+      # "Passes: /x: not run: n/a" names a pass.
+      pre = substr(t, 1, w - 1); gsub(/[:|;,]|—|–/, " ", pre); pre = norm(pre)
+      generic = (pre ~ /^((the )?(review )?(passes|reviews))?$/ && name ~ /^((the )?(review )?(passes|reviews)|none|n\/a|na|nil)?$/)
       n = 0; rest = t
       while (match(rest, skip)) {
         e = RSTART + RLENGTH
@@ -198,9 +201,9 @@ if [ "$found" -gt 0 ]; then
         if (comment) { p = index(rest, "-->"); if (!p) break; rest = substr(rest, p + 3); comment = 0 }
         else { p = index(rest, "<!--"); if (!p) break; rest = substr(rest, p + 4); comment = 1; hidden = 1 }
       }
-      # A fence marker: up to three spaces, then ``` or ~~~ with no backtick
+      # A fence marker: any indent (a fence in a list item is indented), then ``` or ~~~ with no backtick
       # after it (a line that only starts with ``` is a code span, and read).
-      if (line ~ /^ ? ? ?(```+[^`]*|~~~+.*)$/) fence = !fence
+      if (line ~ /^[ \t]*(```+[^`]*|~~~+.*)$/) fence = !fence
       gsub("\302\240", " ", line) # a no-break space
       gsub(/[ \t]+/, " ", line)
     }
