@@ -2467,8 +2467,7 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- /code-review: done; findings: 1 fixed, 1 deferred to a follow-up issue"), true, "a finding deferred is not a pass skipped"],
     [rec("- /skip-ci check: done"), true, "a pass named skip-something"],
     [rec("- /security-review: not run", `- Derogation: /security-review — the owner's reason — review by ${day(800)}`, `- Derogation: /security-review — the owner's reason — ${due}`), true, "a derogation too far ahead, then one that covers"],
-    [rec("- Passes skipped: none"), true, "skipped: none"],
-    [rec("- Passes not run: n/a"), true, "not run: n/a"],
+    [rec("- Passes skipped: none"), false, "skipped: none is still the words: write that every pass ran"],
     // What the reading of the fixes found they had loosened.
     [rec("- /security-review: not run: n/a"), false, "n/a after a named pass"],
     [rec("- /security-review — skipped — none"), false, "none after a named pass"],

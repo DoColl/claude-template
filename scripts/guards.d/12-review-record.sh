@@ -117,8 +117,9 @@ fi
 # pass per line: a line that says "not run" twice counts twice, and only its
 # first pass has a name a derogation can cover; a line that starts with the
 # words takes the pass after them ("not run: /x"). "not required" exempts a
-# line only right after the words, with punctuation alone between them, and
-# "none" or "n/a" there means no pass was skipped. A derogation inside an HTML
+# line only right after the words, with punctuation alone between them; any
+# other line with the words is a skipped pass ("passes skipped: none" too:
+# write "every pass ran"). A derogation inside an HTML
 # comment (the owner does not see it) or a code fence (an example) covers
 # nothing, while a skipped line counts wherever it is: an unclosed `<!--`
 # hides nothing. POSIX awk only, no character class: mawk 1.3.3 has none.
@@ -147,8 +148,7 @@ if [ "$found" -gt 0 ]; then
       last = (m == 2) ? 28 + leap(y) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
       return dd <= last
     }
-    function skipline(t, named,   w, p, rest, n, e, name, tail, generic, pre, top) { # record the passes a line marks not run
-      top = (t ~ /^[-*+0-9]/)
+    function skipline(t, named,   w, p, rest, n, e, name, tail) { # record the passes a line marks not run
       sub(lead, "", t)
       if (!match(t, skip)) return
       w = RSTART; e = RSTART + RLENGTH
@@ -163,21 +163,12 @@ if [ "$found" -gt 0 ]; then
       }
       # Everything before the words, not only before the first separator:
       # "Passes: /x: not run: n/a" names a pass.
-      # Only a label on a line of its own ("- Passes skipped: none"): a line
-      # that starts with the words, or an indented one, may belong to a pass
-      # named above it.
-      pre = substr(t, 1, w - 1); gsub(/[:|;,]|—|–/, " ", pre); pre = norm(pre)
-      generic = (top && pre ~ /^(the )?(review )?(passes|reviews)$/ && name ~ /^(the )?(review )?(passes|reviews)$/)
       n = 0; rest = t
       while (match(rest, skip)) {
         e = RSTART + RLENGTH
         tail = substr(rest, RSTART)
-        # "not required" right after the words, with punctuation alone between;
-        # "none" or "n/a" there: no pass was skipped.
-        if (match(tail, "^" skipw "[^a-z0-9]*not required")) { rest = substr(rest, e); continue }
-        # "Passes skipped: none": no pass. Not after a pass named: "/x: not run: n/a" is one.
-        if (generic && match(tail, "^" skipw "[^a-z0-9]*(none|n/a|na|nil)[^a-z0-9]*$")) { rest = substr(rest, e); continue }
-        n++
+        # "not required" right after the words, with punctuation alone between.
+        if (!match(tail, "^" skipw "[^a-z0-9]*not required")) n++
         rest = substr(rest, e)
       }
       if (n == 0) return
