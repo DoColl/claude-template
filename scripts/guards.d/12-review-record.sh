@@ -126,24 +126,29 @@ fi
 # outside letters, digits, spaces and plain punctuation (`<` HTML, `[` a
 # link, `|` a table whose extra cells are dropped, `$` math, `~`, `\`...),
 # an odd number of backticks or a run of two, a fence marker or an indented
-# code line, that line included; or when the text above the heading leaves a
-# comment, a fence, math, a backtick or a <details> open. It does not follow where any of
+# code line, that line included; or when the text above the heading holds
+# any markup but a comment opened and closed on one line. It does not follow where any of
 # them ends: past the first one, every derogation is held to be hidden or an
 # example, so derogations go above anything but plain lines. A skipped line
 # counts wherever it is. POSIX awk only, no character class: mawk 1.3.3 has none.
 if [ "$found" -gt 0 ]; then
   today=$(date -u +%Y-%m-%d)
-  # Something opened above the heading and not closed there (a comment, a
-  # fence, math, a folded block) may hide the whole section: then no
-  # derogation counts. Counts of openers against closers, nothing finer.
-  before=$(printf '%s\n' "$body" | tr '\r' '\n' | tr 'A-Z' 'a-z' | awk '
-    /^##[[:space:]]+review record[[:space:]]*$/ { exit }
-    { o += gsub(/<!--/, "&"); c += gsub(/-->/, "&")
-      f = $0; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
-      if (f ~ /^(```|~~~)/) fm++
-      m += gsub(/\$\$/, "&"); dt += gsub(/<details/, "&"); dc += gsub(/<\/details/, "&")
-      t = $0; b += gsub(/`/, "", t) }
-    END { print ((o > c || fm % 2 || m % 2 || dt > dc || b % 2) ? 1 : 0) }')
+  # Markup above the heading may hide the whole section (a comment, a fence,
+  # math, a folded block): one-way, as in the section, any of it there voids
+  # every derogation. A comment opened and closed on one line is the only
+  # markup allowed, since a pull request template often starts with one.
+  before=$(printf '%s\n' "$body" | tr '\r' '\n' | awk '
+    /^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$/ { exit }
+    { l = $0
+      while (match(l, /<!--/)) {
+        r = substr(l, RSTART + 4); p = index(r, "-->")
+        if (!p || index(substr(r, 1, p - 1), "<!--")) { bad = 1; break }
+        l = substr(l, 1, RSTART - 1) substr(r, p + 3)
+      }
+      f = l; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
+      t = l; n = gsub(/`/, "", t)
+      if (index(l, "-->") || f ~ /^(```|~~~)/ || index(l, "$$") || l ~ /<[Dd][Ee][Tt][Aa][Ii][Ll][Ss]/ || n % 2 || index(l, "``")) bad = 1 }
+    END { print bad ? 1 : 0 }')
   counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" -v before="$before" '
     function norm(s) {
       gsub(/\*\*|`/, "", s)
