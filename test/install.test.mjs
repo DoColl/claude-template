@@ -2469,6 +2469,10 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- /security-review: not run", `- Derogation: /security-review — the owner's reason — review by ${day(800)}`, `- Derogation: /security-review — the owner's reason — ${due}`), true, "a derogation too far ahead, then one that covers"],
     [rec("- Passes skipped: none"), true, "skipped: none"],
     [rec("- Passes not run: n/a"), true, "not run: n/a"],
+    // What the reading of the fixes found they had loosened.
+    [rec("- /security-review: not run: n/a"), false, "n/a after a named pass"],
+    [rec("- /security-review — skipped — none"), false, "none after a named pass"],
+    [rec("```/security-review: not run```"), false, "a code span that opens with three backticks is no fence"],
   ];
   for (const [body, pass, why] of skips) {
     let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });

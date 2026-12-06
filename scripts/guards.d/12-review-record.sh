@@ -147,7 +147,7 @@ if [ "$found" -gt 0 ]; then
       last = (m == 2) ? 28 + leap(y) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
       return dd <= last
     }
-    function skipline(t, named,   w, p, rest, n, e, name, tail) { # record the passes a line marks not run
+    function skipline(t, named,   w, p, rest, n, e, name, tail, generic) { # record the passes a line marks not run
       sub(lead, "", t)
       if (!match(t, skip)) return
       w = RSTART; e = RSTART + RLENGTH
@@ -160,13 +160,17 @@ if [ "$found" -gt 0 ]; then
         if (p) name = substr(name, 1, p - 1)
         name = norm(name)
       }
+      generic = (name == "" || name ~ /^(the )?(review )?(passes|reviews)$/)
       n = 0; rest = t
       while (match(rest, skip)) {
         e = RSTART + RLENGTH
         tail = substr(rest, RSTART)
         # "not required" right after the words, with punctuation alone between;
         # "none" or "n/a" there: no pass was skipped.
-        if (!match(tail, "^" skipw "[^a-z0-9]*not required") && !match(tail, "^" skipw "[^a-z0-9]*(none|n/a|na|nil)[^a-z0-9]*$")) n++
+        if (match(tail, "^" skipw "[^a-z0-9]*not required")) { rest = substr(rest, e); continue }
+        # "Passes skipped: none": no pass. Not after a pass named: "/x: not run: n/a" is one.
+        if (generic && match(tail, "^" skipw "[^a-z0-9]*(none|n/a|na|nil)[^a-z0-9]*$")) { rest = substr(rest, e); continue }
+        n++
         rest = substr(rest, e)
       }
       if (n == 0) return
@@ -194,7 +198,9 @@ if [ "$found" -gt 0 ]; then
         if (comment) { p = index(rest, "-->"); if (!p) break; rest = substr(rest, p + 3); comment = 0 }
         else { p = index(rest, "<!--"); if (!p) break; rest = substr(rest, p + 4); comment = 1; hidden = 1 }
       }
-      if (line ~ /^[ \t]*(```|~~~)/) { fence = !fence; next }
+      # A fence marker: up to three spaces, then ``` or ~~~ with no backtick
+      # after it (a line that only starts with ``` is a code span, and read).
+      if (line ~ /^ ? ? ?(```+[^`]*|~~~+.*)$/) fence = !fence
       gsub("\302\240", " ", line) # a no-break space
       gsub(/[ \t]+/, " ", line)
     }
