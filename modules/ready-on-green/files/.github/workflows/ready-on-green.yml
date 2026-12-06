@@ -198,11 +198,11 @@ jobs:
           OWNERS=$(jq '[.[] | select(.type == "pull_request") | .parameters.require_code_owner_review == true] | any' <<< "$RULES")
           STALE=$(jq '[.[] | select(.type == "pull_request") | (.parameters.dismiss_stale_reviews_on_push == true or .parameters.require_last_push_approval == true)] | any' <<< "$RULES")
           CHECKS=$(jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks // [] | length] | max // 0' <<< "$RULES")
-          # Whoever may bypass a ruleset may merge without its approval: every
-          # ruleset that holds a pull_request rule must be one this token can
-          # never bypass.
+          # Whoever may bypass a ruleset may merge without its approval or its
+          # checks: every ruleset that applies to the branch must be one this
+          # token can never bypass.
           BYPASS=false
-          for RID in $(jq -r '.[] | select(.type == "pull_request") | .ruleset_id' <<< "$RULES"); do
+          for RID in $(jq -r '[.[] | .ruleset_id] | unique | .[]' <<< "$RULES"); do
             [[ "$RID" =~ ^[0-9]+$ ]] || { BYPASS=true; break; }
             CAN=$(gh api --method GET "repos/${GH_REPO}/rulesets/${RID}" --jq '.current_user_can_bypass // "unknown"' || echo unknown)
             [ "$CAN" = "never" ] || BYPASS=true

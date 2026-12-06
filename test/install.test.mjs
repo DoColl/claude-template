@@ -1564,7 +1564,7 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
     "  *) echo \"unexpected: $*\" >&2; exit 9 ;;",
     "esac", ""].join("\n"), 0o755);
   const pr = (p) => ({ type: "pull_request", ruleset_id: 42, parameters: { required_approving_review_count: 0, require_code_owner_review: false, dismiss_stale_reviews_on_push: true, require_last_push_approval: false, ...p } });
-  const checks = { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Tests" }] } };
+  const checks = { type: "required_status_checks", ruleset_id: 42, parameters: { required_status_checks: [{ context: "Tests" }] } };
   const merge = (rules, { owners, ghOwners, method = "merge", status, bypass = "never", ghError } = {}) => {
     for (const f of ["mutation", "CODEOWNERS", "gh-CODEOWNERS"]) fs.rmSync(path.join(dir, f), { force: true });
     write(dir, "rules.json", JSON.stringify(rules)); write(dir, "bypass", `${bypass}\n`);
@@ -1591,7 +1591,7 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
     ["no pull_request rule", [checks], {}],
     ["an approval not dismissed on push", [pr({ required_approving_review_count: 1, dismiss_stale_reviews_on_push: false }), checks], {}],
     ["no required status checks", [pr({ required_approving_review_count: 1 })], {}],
-    ["an empty list of required checks", [pr({ required_approving_review_count: 1 }), { type: "required_status_checks", parameters: { required_status_checks: [] } }], {}],
+    ["an empty list of required checks", [pr({ required_approving_review_count: 1 }), { type: "required_status_checks", ruleset_id: 42, parameters: { required_status_checks: [] } }], {}],
     ["code owners without a CODEOWNERS file", owned, {}],
     ["code owners for some paths only", owned, { ghOwners: "src/ @a\n" }],
     ["a later line that takes the owners away", owned, { ghOwners: "* @a\nvendor/\n" }],
@@ -1646,6 +1646,10 @@ test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-
     ["curl with the token", "RG-2", once(shipped, "          ID=$(gh pr view", "          curl -H \"Authorization: Bearer $GH_TOKEN\" https://api.github.com/x\n          ID=$(gh pr view")],
     ["a draft put back", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh pr ready --undo \"$PR\"\n          ID=$(gh pr view")],
     ["a write permission more", "RG-2", once(shipped, "      checks: read", "      checks: write")],
+    ["a body attached to its flag", "RG-2", once(shipped, "--jq '.current_user_can_bypass", "-fa=b --jq '.current_user_can_bypass")],
+    ["a read continued on the next line", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method GET x \\\n            -f a=b\n          ID=$(gh pr view")],
+    ["a push through gh pr update-branch", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh pr update-branch \"$PR\"\n          ID=$(gh pr view")],
+    ["the token printed", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh auth token\n          ID=$(gh pr view")],
     ["auto-merge at whatever head", "RG-7", once(shipped, "-f oid=\"$HEAD_SHA\"", "-f oid=\"$(gh pr view \"$PR\" --json headRefOid --jq .headRefOid)\"")],
   ]) {
     const r = guard(text);

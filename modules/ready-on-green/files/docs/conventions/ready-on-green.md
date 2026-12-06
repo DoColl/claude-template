@@ -39,7 +39,7 @@ That is only safe where those rules require a person to approve. Without them, G
 - **An approval of every pull request**: a required approving review count of one or more, or a code owner's review required where the default branch's `CODEOWNERS` (the first of `.github/`, the root and `docs/`, as GitHub reads them) has a `*` line with an owner and no later line that leaves a path without one. A code owner's review with owners for some paths only would let the others merge unread.
 - **An approval that a push dismisses** (`dismiss_stale_reviews_on_push`, or `require_last_push_approval`): otherwise a commit pushed after the approval would merge unread.
 - **Required status checks**, one at least: otherwise a red CI on a later commit would not hold the merge.
-- **No bypass for the job token**: each ruleset that holds the review rule is read, and its `current_user_can_bypass` must be `never`. Whoever may bypass a ruleset may merge without its approval.
+- **No bypass for the job token**: each ruleset that applies to the default branch is read, and its `current_user_can_bypass` must be `never`. Whoever may bypass a ruleset may merge without its approval.
 
 A `CODEOWNERS` read that fails otherwise than "not found" stops the search there, unreviewed: the next file is not the one GitHub reads. The check reads the file's lines, not the owners' rights: an owner on the `*` line who cannot write to the repository leaves the paths without a review GitHub requires. Name owners who can.
 
@@ -101,7 +101,7 @@ GitHub reads a `workflow_run` workflow from the default branch, whatever the pul
 `scripts/guards.d/41-ready-on-green.sh`:
 
 - **RG-1** — the only trigger is `workflow_run`.
-- **RG-2** — no checkout, no action, no merge, review, comment or push: calls are `gh pr list`, `gh pr view`, `gh pr ready`, reads (`gh api --method GET`, one per line, with no other method and no body) and one GraphQL call, `enablePullRequestAutoMerge`; no `curl`, `wget` or other `gh` command; `permissions: {}` at the top and three permissions in the job, `pull-requests: write`, `contents: write` and `checks: read`.
+- **RG-2** — no checkout, no action, no merge, review, comment or push: calls are `gh pr list`, `gh pr view`, `gh pr ready`, reads (`gh api --method GET`, one per line, with no other method and no body) and one GraphQL call, `enablePullRequestAutoMerge`; no `curl`, `wget`, and no `gh` command but those (a closed list); `permissions: {}` at the top and three permissions in the job, `pull-requests: write`, `contents: write` and `checks: read`.
 - **RG-3** — every job takes green `pull_request` runs of this repository only and refuses the branches a CI Claude session wrote; each `gh pr ready` follows a comparison of the head with the validated commit.
 - **RG-4** — the `session-active` label is read with the pull request and checked before the pull request is named to the step that lifts the draft.
 - **RG-6** — the draft is lifted only on the wait step's `done`, written after the failed and the pending checks on the head are read (`check-runs?filter=latest`).

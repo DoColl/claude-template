@@ -59,7 +59,8 @@ grep -nE 'gh pr (merge|review|comment|close|edit)|gh (issue|label|workflow|relea
 # other method and sends no body.
 grep -E 'gh api' <<< "$code" | grep -vE 'gh api (--method GET |graphql \\$)' >/dev/null && bad="$bad a \`gh api\` call that is neither \`--method GET\` nor \`graphql\`;"
 grep -E 'gh api.*gh api' <<< "$code" >/dev/null && bad="$bad two \`gh api\` calls on one line;"
-grep -E 'gh api --method GET ' <<< "$code" | grep -E -- '--method [^G]|--method GET .*--method| -X|--input| -[fF] |--(raw-)?field' >/dev/null && bad="$bad a \`gh api\` read that names another method or sends a body;"
+grep -oE '(^|[^A-Za-z0-9_-])gh [a-z-]+( [a-z-]+)?' <<< "$code" | sed -E 's/^[^g]*//' | grep -vE '^gh (pr (list|view|ready)|api( |$))' >/dev/null && bad="$bad a \`gh\` command outside \`gh pr list\`, \`gh pr view\`, \`gh pr ready\` and \`gh api\`;"
+grep -E 'gh api --method GET ' <<< "$code" | grep -E -- '--method [^G]|--method GET .*--method| -X|--input| -[fF]|--(raw-)?field|\\$' >/dev/null && bad="$bad a \`gh api\` read that names another method or sends a body;"
 [ "$(grep -o 'mutation' <<< "$code" | wc -l)" -le 1 ] || bad="$bad more than one GraphQL mutation;"
 muts=$(grep -oE 'mutation[^{]*\{ *[A-Za-z]+' <<< "$code" | sed -E 's/.*\{ *//' | sort | tr '\n' ' ')
 [ "$(grep -cE 'gh api graphql' <<< "$code" || true)" -le 1 ] || bad="$bad more than one GraphQL call;"
