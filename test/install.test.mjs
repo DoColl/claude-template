@@ -2468,6 +2468,12 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- /skip-ci check: done"), true, "a pass named skip-something"],
     [rec("- /security-review: not run", `- Derogation: /security-review — the owner's reason — review by ${day(800)}`, `- Derogation: /security-review — the owner's reason — ${due}`), true, "a derogation too far ahead, then one that covers"],
     [rec("- Passes skipped: none"), false, "skipped: none is still the words: write that every pass ran"],
+    [rec("- Tests: node --test, 120 passed, 0 failed, 2 skipped", "- gate: green (skipped: 2, offline)", "- /code-review: done; 3 findings fixed, 1 skipped (false positive)", "- skipped: 0"), true, "counts from a tool's output"],
+    [rec("- /code-review: skipped (1 finding)"), false, "a number after a parenthesis is no count"],
+    [rec("- /security-review: 1 pass skipped"), false, "a word between the number and the words: no count"],
+    [rec("- /security-review: not run", "", "> ```", `> - Derogation: /security-review — the owner's reason — ${due}`, "> ```"), false, "a derogation in a quoted fence"],
+    [rec("- /security-review: not run", "", "   ```", "      ```", `- Derogation: /security-review — the owner's reason — ${due}`, "   ```"), false, "a closing marker indented too far"],
+    [rec("- /security-review: not run", "- Derogation: /security-review — the owner's reason — review by 0001-01-01"), false, "a review date before 2000"],
     // What the reading of the fixes found they had loosened.
     [rec("- /security-review: not run: n/a"), false, "n/a after a named pass"],
     [rec("- /security-review — skipped — none"), false, "none after a named pass"],

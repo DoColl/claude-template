@@ -144,11 +144,11 @@ if [ "$found" -gt 0 ]; then
     function leap(y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
     function valid(d,   y, m, dd, last) { # a YYYY-MM-DD day that exists
       y = substr(d, 1, 4) + 0; m = substr(d, 6, 2) + 0; dd = substr(d, 9, 2) + 0
-      if (m < 1 || m > 12 || dd < 1) return 0
+      if (y < 2000 || m < 1 || m > 12 || dd < 1) return 0
       last = (m == 2) ? 28 + leap(y) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
       return dd <= last
     }
-    function skipline(t, named,   w, p, rest, n, e, name, tail) { # record the passes a line marks not run
+    function skipline(t, named,   w, p, rest, n, e, name, tail, cnt) { # record the passes a line marks not run
       sub(lead, "", t)
       if (!match(t, skip)) return
       w = RSTART; e = RSTART + RLENGTH
@@ -168,7 +168,9 @@ if [ "$found" -gt 0 ]; then
         e = RSTART + RLENGTH
         tail = substr(rest, RSTART)
         # "not required" right after the words, with punctuation alone between.
-        if (!match(tail, "^" skipw "[^a-z0-9]*not required")) n++
+        # A count from a tool output is no pass: "2 skipped", "skipped: 0".
+        cnt = (substr(rest, 1, RSTART) ~ /[0-9] ?$/ || match(tail, "^" skipw "[ :=]*[0-9]+ ?([,;|.)]|$)"))
+        if (!cnt && !match(tail, "^" skipw "[^a-z0-9]*not required")) n++
         rest = substr(rest, e)
       }
       if (n == 0) return
@@ -199,13 +201,14 @@ if [ "$found" -gt 0 ]; then
       # A fence opens on ``` (no backtick after it: a line that only starts
       # with ``` is a code span) or ~~~, at any indent (in a list item too), and
       # closes only on a bare marker of the same character, at least as long,
-      # indented no deeper than the opener plus three. The marker line is read.
-      if (match(line, /^[ \t]*(```+|~~~+)/)) {
-        ind = match(line, /[`~]/) - 1; mk = substr(line, ind + 1)
+      # indented at most three past the indent of its block (a list item: 4). The marker line is read.
+      fl = line; sub(/^([ \t]*>)+/, "", fl) # a fence in a quote is one too
+      if (match(fl, /^[ \t]*(```+|~~~+)/)) {
+        ind = match(fl, /[`~]/) - 1; mk = substr(fl, ind + 1)
         match(mk, /^(```+|~~~+)/); ch = substr(mk, 1, 1); len = RLENGTH; after = substr(mk, len + 1)
         if (!fence) {
           if (ch != "`" || after !~ /`/) { fence = 1; fch = ch; flen = len; find = ind }
-        } else if (ch == fch && len >= flen && ind <= find + 3 && after ~ /^[ \t]*$/) fence = 0
+        } else if (ch == fch && len >= flen && ind <= find - find % 4 + 3 && after ~ /^[ \t]*$/) fence = 0
       }
       gsub("\302\240", " ", line) # a no-break space
       gsub(/[ \t]+/, " ", line)
