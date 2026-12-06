@@ -2506,6 +2506,8 @@ test("RR-1..2: a pull request description without a current review record, or wi
     ["Summary, see `</details>`.\n<details>\n\n" + rec("- /security-review: skipped", `Derogation: /security-review — the owner's reason — ${due}`), false, "a closer in a code span"],
     ["~~~~\n~~~\n" + rec("- /security-review: skipped", `Derogation: /security-review — the owner's reason — ${due}`), false, "fence markers that do not match"],
     ["```\nx\n```\n" + rec("- /security-review: skipped", `Derogation: /security-review — the owner's reason — ${due}`), false, "any fence above the heading"],
+    [rec("#\fNotes", "", "/security-review: skipped"), false, "a form feed after # is no heading"],
+    [rec("#\v", "/security-review: skipped"), false, "a vertical tab after # is no heading"],
     ["Summary.\n\n<?\n\n" + rec(`Derogation: /code-review — the owner's reason — ${due}`) + "\n?>\n\n/code-review: not run\n", false, "a processing instruction above the heading"],
     ["<!DOCTYPE x\n" + rec("- /security-review: skipped", `Derogation: /security-review — the owner's reason — ${due}`), false, "a declaration above the heading"],
     ["<script>\n" + rec("- /security-review: skipped", `Derogation: /security-review — the owner's reason — ${due}`), false, "a script above the heading"],

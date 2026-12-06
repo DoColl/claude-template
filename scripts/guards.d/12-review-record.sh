@@ -75,10 +75,10 @@ case "$head" in *[!0-9a-f]* | "") fail "RR-1: PR_HEAD_SHA is not a commit hash";
 # a lone CR ends a line for a Markdown reader too). Fenced
 # code is not special-cased: a heading shown inside a fence ends the section.
 section=$(printf '%s\n' "$body" | tr '\r' '\n' | awk '
-  /^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$/ { on = 1; next }
-  on && /^##?[[:space:]]/ { exit }
+  /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { on = 1; next }
+  on && /^ ? ? ?##?([ \t]|$)/ { exit } # a heading as GitHub reads one: a space, a tab or nothing after the #
   on { print }')
-found=$(printf '%s\n' "$body" | tr '\r' '\n' | grep -c -E '^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$' || true)
+found=$(printf '%s\n' "$body" | tr '\r' '\n' | awk '/^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { n++ } END { print n + 0 }')
 
 report() { # report <id> <problem>: a note, or a failure under enforce
   if [ "${REVIEW_RECORD:-}" = enforce ]; then
@@ -138,7 +138,7 @@ if [ "$found" -gt 0 ]; then
   # every derogation. A comment opened and closed on one line is the only
   # markup allowed, since a pull request template often starts with one.
   before=$(printf '%s\n' "$body" | tr '\r' '\n' | awk '
-    /^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$/ { exit }
+    /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { exit }
     { l = $0
       while (match(l, /<!--/)) {
         r = substr(l, RSTART + 4); p = index(r, "-->")
