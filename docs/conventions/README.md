@@ -27,5 +27,6 @@ Decisions that outlive their context (a technology, a pattern, a trade-off) go t
 | `parallel-sessions.md` | Several sessions on one repository: what a worktree shares, the report of stale bases and shared files, messages between sessions | PS-1, PS-2 |
 | `fresh-review.md` | The kit's own: a change to the allowlist, `auto-merge`, `claude-ci` or `claude-review` is read in a fresh context before the push | — |
 | `eco-design.md` | The green-claude audit of every pull request: what counts as new, blocking, decisions, the pin, the detector left out, the plugin in sessions | ED-1..3 |
+| `openspec-workflow.md` | Specs versus changes, the propose → apply → sync → archive loop, generated files | OS-1 |
 <!-- harness:rows conventions-index -->
 <!-- TODO(harness): one row per convention of your own. -->

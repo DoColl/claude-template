@@ -9,6 +9,7 @@
     "ci-security",
     "ready-on-green",
     "weekly-digest",
+    "openspec",
     "eco-design"
   ],
   "values": {
@@ -218,6 +219,26 @@
       "module": "weekly-digest",
       "sha256": "a448fda09d035bf46639092ee89f0c0922c6e96e325aadee1b263a6dab4a3a8c"
     },
+    ".claude/rules/openspec.md": {
+      "module": "openspec",
+      "sha256": "7d87f39a71f4787a659362732459f02c9b3e94fbfad87774ab222fdf61d88dc1"
+    },
+    "docs/conventions/openspec-workflow.md": {
+      "module": "openspec",
+      "sha256": "e2b09d425516e822f5630b07b3ab5f2db28e47d0a63bfeffd848132cd6f6efa1"
+    },
+    "scripts/guards.d/46-openspec/package-lock.json": {
+      "module": "openspec",
+      "sha256": "87db571508bcfc6c543d4e78b78993e9e9c92af8b6df73e5f3a04b0851571651"
+    },
+    "scripts/guards.d/46-openspec/package.json": {
+      "module": "openspec",
+      "sha256": "251f9f397d29a63513aa549ef2ecb28d57e100dd82347927f8535cdb5e8a190f"
+    },
+    "scripts/guards.d/46-openspec.sh": {
+      "module": "openspec",
+      "sha256": "2399951678613e0bad431433bf4b719dbba046bd3333caad49cc4ee9783baa6c"
+    },
     ".github/workflows/eco-design.yml": {
       "module": "eco-design",
       "sha256": "219ad2d947bbeadd27ea85860ddcc0cdf326ab7b9262096534b6ec7878d7a1f7"
@@ -248,9 +269,14 @@
     "ci-security:docs/conventions/README.md#conventions-index",
     "eco-design:CLAUDE.md#conventions",
     "eco-design:docs/conventions/README.md#conventions-index",
+    "openspec:CLAUDE.md#conventions",
+    "openspec:docs/conventions/README.md#conventions-index",
     "parallel-sessions:docs/conventions/README.md#conventions-index",
     "ready-on-green:docs/conventions/README.md#conventions-index",
     "weekly-digest:CLAUDE.md#conventions",
     "weekly-digest:docs/conventions/README.md#conventions-index"
+  ],
+  "declined": [
+    "openspec:CLAUDE.md#doc-maintenance"
   ]
 }
