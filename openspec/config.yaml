@@ -25,6 +25,10 @@ rules:
     - No change for wording-only documentation, a pin bump (Dependabot included), recording a live run in a page's Status, a release pull request, or tests alone.
     - Internal tooling with no effect on what the kit guarantees declares skip_specs true in .openspec.yaml.
     - Use the slug of the pull request's changelog fragment (changes/<slug>.md) as the change id.
+    - The kit's CI applies these rules - a step of its test job fails a pull request that changes a script, hook or workflow a module ships, lib/, bin/harness.mjs or bin/release.mjs, or adds or removes a module, and archives no change. Tests and pins Dependabot can bump (npm lockfile, dependency versions, uses pins) do not count; a pin bumped by hand inside a script does, and its change declares skip_specs true. It also checks every archived change (dated directory, id = fragment slug, no unchecked task, every delta synced, never edited once archived).
+  specs:
+    - openspec validate --strict fails a requirement body over 500 characters, and the Enforced by line counts; a MODIFIED requirement that adds words is shortened or split.
+    - A scenario whose meaning changes keeps its name in a MODIFIED requirement, or goes through REMOVED then ADDED; never a renamed scenario that silently replaces the old one.
 
 operations:
   archive:
