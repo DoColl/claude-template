@@ -256,7 +256,24 @@ jobs:
           ID=$(gh pr view "$PR" --json id --jq .id)
           METHOD=$(tr '[:lower:]' '[:upper:]' <<< "$MERGE_METHOD")
           # expectedHeadOid: refused if the head moved since CI validated it.
-          gh api graphql \
+          rc=0
+          OUT=$(gh api graphql \
             -f query='mutation($id: ID!, $oid: GitObjectID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method}) { clientMutationId } }' \
+            -f id="$ID" -f oid="$HEAD_SHA" -f method="$METHOD" 2>&1) || rc=$?
+          if [ "$rc" = 0 ]; then
+            echo "PR #${PR}: auto-merge on — GitHub merges it once approved."
+            exit 0
+          fi
+          # GitHub refuses auto-merge on a pull request whose requirements are
+          # already met — approved while it was still a draft. Its rules were
+          # read above to require that approval; the merge call is judged by
+          # them again, pinned to the validated head.
+          if ! grep -qF 'is in clean status' <<< "$OUT"; then
+            echo "::warning::PR #${PR}: auto-merge could not be turned on — merge it by hand once approved. GitHub said: $(tr '\r\n:' '   ' <<< "$OUT")"
+            exit 0
+          fi
+          gh api graphql \
+            -f query='mutation($id: ID!, $oid: GitObjectID!, $method: PullRequestMergeMethod!) { mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method}) { clientMutationId } }' \
             -f id="$ID" -f oid="$HEAD_SHA" -f method="$METHOD" >/dev/null \
-            || echo "::warning::PR #${PR}: auto-merge could not be turned on (is \"Allow auto-merge\" checked in the repository's settings?) — merge it by hand once approved."
+            && echo "PR #${PR}: already approved, its checks green — merged at ${HEAD_SHA:0:7}." \
+            || echo "::warning::PR #${PR}: already mergeable, and the merge call was refused — merge it by hand."

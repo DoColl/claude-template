@@ -36,7 +36,9 @@
 #         validated head (expectedHeadOid), and only after the default
 #         branch's rules were read to require an approval of every pull
 #         request, dismissed on push, status checks, and no bypass, and
-#         no path of MANUAL_MERGE_RE is touched. Without those rules
+#         no path of MANUAL_MERGE_RE is touched. It merges itself only
+#         where GitHub refused auto-merge because the pull request already
+#         meets those rules (approved while a draft), at the validated head. Without those rules
 #         GitHub's auto-merge merges on green alone, unread.
 . "$(dirname "$0")/_lib.sh"
 
@@ -55,17 +57,17 @@ fi
 bad=""
 code=$(grep -vE '^\s*#' "$W")
 grep -nE '^\s*-?\s*uses:' "$W" >/dev/null && bad="$bad an action (uses:);"
-grep -nE 'gh pr (merge|review|comment|close|edit)|gh (issue|label|workflow|release|repo|secret|variable|run|gist) |--undo|curl |wget |/merge|git push|mergePullRequest|PullRequestReview|createCommit|Ref\(' <<< "$code" >/dev/null && bad="$bad a call other than \`gh pr list\`, \`gh pr view\`, \`gh pr ready\`, a read and the auto-merge mutation;"
+grep -nE 'gh pr (merge|review|comment|close|edit)|gh (issue|label|workflow|release|repo|secret|variable|run|gist) |--undo|curl |wget |/merge|git push|PullRequestReview|createCommit|Ref\(' <<< "$code" >/dev/null && bad="$bad a call other than \`gh pr list\`, \`gh pr view\`, \`gh pr ready\`, a read and the auto-merge mutation;"
 # One `gh api` per line, each a read or the GraphQL call; a read names no
 # other method and sends no body.
 grep -E 'gh api' <<< "$code" | grep -vE 'gh api (--method GET |graphql \\$)' >/dev/null && bad="$bad a \`gh api\` call that is neither \`--method GET\` nor \`graphql\`;"
 grep -E 'gh api.*gh api' <<< "$code" >/dev/null && bad="$bad two \`gh api\` calls on one line;"
 grep -oE '(^|[^A-Za-z0-9_-])gh [a-z-]+( [a-z-]+)?' <<< "$code" | sed -E 's/^[^g]*//' | grep -vE '^gh (pr (list|view|ready)|api( |$))' >/dev/null && bad="$bad a \`gh\` command outside \`gh pr list\`, \`gh pr view\`, \`gh pr ready\` and \`gh api\`;"
 grep -E 'gh api --method GET ' <<< "$code" | grep -E -- '--method [^G]|--method GET .*--method| -X|--input| -[fF]|--(raw-)?field|\\$' >/dev/null && bad="$bad a \`gh api\` read that names another method or sends a body;"
-[ "$(grep -o 'mutation' <<< "$code" | wc -l)" -le 1 ] || bad="$bad more than one GraphQL mutation;"
+[ "$(grep -o 'mutation' <<< "$code" | wc -l)" -le 2 ] || bad="$bad more than two GraphQL mutations;"
 muts=$(grep -oE 'mutation[^{]*\{ *[A-Za-z]+' <<< "$code" | sed -E 's/.*\{ *//' | sort | tr '\n' ' ')
-[ "$(grep -cE 'gh api graphql' <<< "$code" || true)" -le 1 ] || bad="$bad more than one GraphQL call;"
-case "$muts" in ""|"enablePullRequestAutoMerge ") ;; *) bad="$bad a GraphQL mutation other than enablePullRequestAutoMerge ($muts);" ;; esac
+[ "$(grep -cE 'gh api graphql' <<< "$code" || true)" -le 2 ] || bad="$bad more than two GraphQL calls;"
+case "$muts" in ""|"enablePullRequestAutoMerge "|"enablePullRequestAutoMerge mergePullRequest ") ;; *) bad="$bad a GraphQL mutation other than enablePullRequestAutoMerge and mergePullRequest ($muts);" ;; esac
 grep -E 'gh api graphql' <<< "$code" >/dev/null && [ -z "$muts" ] && bad="$bad a GraphQL call that is not the auto-merge mutation;"
 perms=$(grep -E '^\s+(actions|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|repository-projects|security-events|statuses): ' "$W" | sed -E 's/ *#.*//; s/^ +//' | sort | tr '\n' ' ')
 [ "$perms" = "checks: read contents: write pull-requests: write " ] || bad="$bad permissions other than pull-requests: write, contents: write and checks: read (${perms:-none});"
@@ -177,11 +179,15 @@ mut_at=$(grep -nF 'enablePullRequestAutoMerge(' "$W" | head -n 1 | cut -d: -f1)
 if [ -z "$mut_at" ]; then
   ok "RG-7: auto-merge is never turned on"
 else
+  merge_at=$(grep -nF 'mergePullRequest(' "$W" | head -n 1 | cut -d: -f1)
+  clean_at=$(grep -nF "if ! grep -qF 'is in clean status' <<< \"\$OUT\"; then" "$W" | head -n 1 | cut -d: -f1)
   held_path_at=$(grep -nF 'if [ "$rc" -gt 1 ] || [ -n "$HELD" ]; then' "$W" | head -n 1 | cut -d: -f1)
   merge_if=$(awk '/^      - name: /{n=$0} /^        if: /&&n~/Merge on approval/{print; exit}' "$W" | sed -E 's/^ +//')
   rules_at=$(grep -nF 'if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ] || [ "$BYPASS" != "false" ]; then' "$W" | head -n 1 | cut -d: -f1)
   if [[ "$merge_if" =~ ^if:\ steps\.ready\.outputs\.ready\ ==\ \'true\'\ \&\&\ \'(off|merge|squash|rebase)\'\ !=\ \'off\'$ ]] && [ -n "$rules_at" ] && [ "$rules_at" -lt "$mut_at" ] \
-     && grep -qF 'expectedHeadOid: $oid' "$W" && grep -qF -- '-f oid="$HEAD_SHA"' "$W" \
+     && [ "$(grep -cF 'expectedHeadOid: $oid' "$W")" = "$(grep -cE 'PullRequestAutoMerge\(|mergePullRequest\(' "$W")" ] \
+     && [ "$(grep -cF -- '-f oid="$HEAD_SHA"' "$W")" = "$(grep -cE 'PullRequestAutoMerge\(|mergePullRequest\(' "$W")" ] \
+     && { [ -z "$merge_at" ] || { [ -n "$clean_at" ] && [ "$mut_at" -lt "$clean_at" ] && [ "$clean_at" -lt "$merge_at" ]; }; } \
      && [ -n "$held_path_at" ] && [ "$held_path_at" -lt "$mut_at" ]; then
     ok "RG-7: auto-merge is turned on after the draft is lifted, at the validated head, where the rules require an approval"
   else
