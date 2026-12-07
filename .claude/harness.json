@@ -60,11 +60,11 @@
     },
     "docs/conventions/local-gate.md": {
       "module": "core",
-      "sha256": "c5b7a3b6c44b376d41f3f0dcc57a59af5835037e1bc61cce60212904d126b11c"
+      "sha256": "2df11fd25c893327f05b1e7fd6237276a025c6345dc5bda8f3a02dad9e3fd675"
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",
-      "sha256": "30d6a533832462710faccf7ea442df6307bf323bf6daecdc534a3c15f57fa5c1"
+      "sha256": "60e0b22b0b65d2769556332165647005ab3506a6815af13846430c3e21dba499"
     },
     "docs/conventions/session-cost.md": {
       "module": "core",
@@ -84,7 +84,7 @@
     },
     "scripts/guards.d/12-review-record.sh": {
       "module": "core",
-      "sha256": "2d0b1d2563faee16831a70f48721a65e90890264ec47c5fd56271c7cf36070d5"
+      "sha256": "9e4d9e1c66011866ad5145a209230e7ddde2a3c008703dcf40d7766423c2214c"
     },
     "scripts/guards.d/50-project.sh": {
       "module": "core",

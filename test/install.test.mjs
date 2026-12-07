@@ -2547,14 +2547,14 @@ test("RR-1..2: a pull request description without a current review record, or wi
   const head = "0123456789abcdef0123456789abcdef01234567";
   const rr = (env) => run(dir, "bash", ["scripts/guards.d/12-review-record.sh"], { env: { ...ENV, PR_BODY_FILE: "", PR_BODY: "", PR_HEAD_SHA: "", REVIEW_RECORD: "", ...env } });
   assert.equal(rr({}).status, 77, "no description given: skipped, so a laptop run stays green");
-  const good = `## Summary\n\nx\n\n## Review record\r\n\r\nTier 2. Security pass on ${head.slice(0, 9)}: no findings.\r\n\r\n## Notes\n`;
+  const good = `## Summary\n\nx\n\n## Review record\r\n\r\nTier 2. Security pass on ${head.slice(0, 9)}: no findings.\r\n`;
   const cases = [
     [good, "a record that names the head (CRLF included)"],
   ];
   const bad = [
     ["Nothing here.\n", /no `## Review record` section/, "no section"],
     [`## Review record\n\nTier 2, head fedcba987654.\n`, /does not name the current head/, "a stale head"],
-    [`## Review record\n\n## Notes\nhead ${head}\n`, /does not name the current head/, "a head named after the section ended"],
+    [`## Review record\n\n## Notes\nhead ${head}\n`, /not plain text/, "a section after the record"],
     [`## Review record\n\nhead abc123\n`, /does not name the current head/, "a token under seven characters"],
   ];
   const file = path.join(dir, "pr-body.md");
@@ -2574,34 +2574,157 @@ test("RR-1..2: a pull request description without a current review record, or wi
     r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
     assert.equal(r.status, 1, `${why}: the same from PR_BODY`);
   }
-  // RR-2: a pass written as not run says "not required" on its line, or a Derogation: line covers it. Counts only are printed.
-  const rec = (...lines) => `## Review record\n\nTier 2 on ${head.slice(0, 9)}.\n${lines.join("\n")}\n`;
+  // RR-2: a strict form, refused when written otherwise. "- <pass>: not run", "- <pass>: not run — not required: <why>",
+  // "Derogation: <pass> — <reason> — review by YYYY-MM-DD", each a block of its own; a derogation or a "not required"
+  // counts only in a plain-text record with nothing left open above it. Counts only are printed.
+  const rec = (...lines) => `## Review record\n\nTier 2 on ${head.slice(0, 9)}.\n\n${lines.join("\n")}\n`;
+  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const due = `review by ${day(30)}`;
+  const dero = (pass, extra = "") => `- Derogation: ${pass} — the owner's reason — ${due}${extra}`;
   const skips = [
-    [rec("- security review: done", "- general review: not run (small change)"), false, "a required pass skipped for proportion"],
-    [rec("- general review: Not-Run"), false, "not-run, any case"],
-    [rec("- general review: not run", "- simplify: not run", "- Derogation: general review — the owner's reason"), false, "two skipped, one derogation"],
-    [rec("- general review: not run", "Derogation:"), false, "a derogation with no reason"],
-    [rec("- general review: not run", "## Notes", "Derogation: general review — the owner's reason"), false, "a derogation after the section ended"],
-    [rec("- /code-review: not run, not required by tier 2", "- /simplify: not run — not required: no new code"), true, "passes the tier does not ask for"],
-    [rec("- general review: not run", "- **Derogation:** general review — the owner's reason"), true, "a derogation, in bold"],
-    [rec("- general review: not run", "* derogation: general review not run — the owner's reason"), true, "a derogation line that repeats \"not run\" counts once"],
-    [rec("- the security pass is not running twice: done once"), true, "not running is not \"not run\""],
-    [rec("- general review (not required by tier 1 only): not run"), false, "\"not required\" before the \"not run\""],
-    [rec("- general review: skipped (small change)"), false, "skipped"],
-    [rec("- general review: didn't run"), false, "didn't run"],
-    [rec("- general review: not run", "- Derogation: none"), false, "a placeholder derogation"],
-    [rec("- general review: not run", "| Derogation: n/a |"), false, "a placeholder in a table cell"],
-    [rec("- general review: not run", "1. Derogation: general review — the owner's reason"), true, "a derogation as a numbered item"],
-    [rec("- /simplify: skipped — not required: no new code"), true, "skipped, not required"],
+    // The strict forms.
+    [rec("- /security-review: done", "- /code-review: done"), true, "nothing skipped"],
+    [rec("- /security-review: not run", dero("/security-review")), true, "a skipped pass and its derogation"],
+    [rec("- /security-review: not run", "", `Derogation: /security-review — the owner's reason — ${due}`), true, "a derogation as a block after a blank line"],
+    [rec("- /code-review: not run — not required: tier 2, no script logic"), true, "a pass the tier does not ask for"],
+    [rec("- /security-review: not run", "- /code-review: not run", dero("/security-review"), dero("/code-review")), true, "two skipped, each named by its derogation"],
+    [rec("- general review: not run", "- Derogation: general review — the owner's reason — review by " + day(-3)), true, "a review date already past: a note"],
+    // Refused: a skip in any other form, or a derogation for another pass.
+    [rec("- /security-review: not run"), false, "a skipped pass with no derogation"],
+    [rec("- /security-review: not run", dero("device run")), false, "a derogation naming another pass (the issue's case)"],
+    [rec("- /security-review: not run", "- /code-review: not run", dero("/security-review")), false, "two skipped, one derogation"],
+    [rec("- /security-review: not run", "- /security-review: not run", dero("/security-review")), false, "one derogation covers one line"],
+    [rec("- /security-review: skipped", dero("/security-review")), false, "skipped: not the strict form"],
+    [rec("- /security-review: Not-Run", dero("/security-review")), false, "not-run: not the strict form"],
+    [rec("- /security-review: not run (small change)", dero("/security-review")), false, "words after not run"],
+    [rec("- **/security-review**: not run", dero("/security-review")), false, "bold around the pass"],
+    [rec("- Not run: /security-review", dero("/security-review")), false, "the words first"],
+    [rec("- /code-review: not run; /security-review: not run", dero("/code-review")), false, "two passes on one line"],
+    [rec("- /code-review: ran, then /security-review: skipped", dero("/code-review")), false, "another pass before the words"],
+    [rec("- /code-review and", "/security-review: not run", dero("/security-review")), false, "a line that goes on with the bullet above"],
+    [rec("- /security-review: not", "run", dero("/security-review")), true, "the words split by a line break read as one line, as the owner reads them"],
+    [rec("- /security-review: not", "run"), false, "the words split by a line break, no derogation"],
+    [rec("- /security-review: did not run"), false, "did not run"],
+    [rec("- /security-review: didn’t run"), false, "didn’t run"],
+    [rec("- /security-review: has not been run"), false, "has not been run"],
+    [rec("- /security-review: not run"), false, "a no-break space"],
+    [rec("- /security-review: not run"), false, "an en space"],
+    [rec("- /security-review: not run"), false, "an ogham space"],
+    [rec("- Passes skipped: none"), false, "skipped: none is still the words: write that every pass ran"],
+    [rec("- Tests: 120 passed, 2 skipped"), false, "a count with the words: write it otherwise"],
+    [rec("- the security pass is not running twice: done once"), true, "not running is not not run"],
+    // "not required": the strict form only, in a plain record.
+    [rec("- /security-review: not run, not required"), false, "not required without the strict form"],
+    [rec("- /security-review: not run <!-- not required -->"), false, "not required in a comment"],
+    [rec("- /code-review: not run — not required: no new code, /security-review not run"), false, "a second skip in the reason of a not required"],
+    [rec("- /code-review: not run — not required: tier 2", "[a link](https://example.invalid)"), false, "not required in a record with markup"],
+    // Derogations: the strict form, a real date, a reason; refused in a record with markup.
+    [rec("- /security-review: not run", "- Derogation: /security-review — the owner's reason"), false, "no review date"],
+    [rec("- /security-review: not run", `- Derogation: /security-review — ${due}`), false, "no reason"],
+    [rec("- /security-review: not run", "- Derogation: /security-review — none — " + due), false, "a placeholder reason"],
+    [rec("- /security-review: not run", "- Derogation: /security-review — the owner's reason — review by 2027-02-30"), false, "a day that does not exist"],
+    [rec("- /security-review: not run", "- Derogation: /security-review — the owner's reason — review by 0001-01-01"), false, "a date before 2000"],
+    [rec("- /security-review: not run", "- Derogation: /security-review — the owner's reason — review by " + day(400)), false, "more than a year ahead"],
+    [rec("- /security-review: not run", "- Derogation: /security-review: the owner's reason, " + due), false, "other separators"],
+    [rec("- /security-review: not run", "- Derogation: `/security-review` — the owner's reason — " + due), false, "backticks around the pass"],
+    [rec("- /security-review: not run", "- Derogation: /security-review — not run, the owner accepts — " + due), false, "the skip words in the reason"],
+    [rec("- /security-review: not run", "Derogation: /security-review — the owner's reason — " + due), false, "a derogation that goes on with the bullet above"],
+    [rec("- /security-review: not run", dero("/security-review"), "", "## Notes", dero("/code-review")), false, "a section after the record: the record is the last"],
+    [rec("- /security-review: not run", "<!--", dero("/security-review"), "-->"), false, "a derogation in an HTML comment"],
+    [rec("- /security-review: not run", "```", dero("/security-review"), "```"), false, "a derogation in a fence"],
+    [rec("- /security-review: not run", "", "    " + dero("/security-review")), false, "a derogation in indented code"],
+    [rec("- /security-review: not run", "> " + dero("/security-review")), false, "a quoted derogation"],
+    [rec("- /security-review: not run", "| " + dero("/security-review") + " |"), false, "a derogation in a table"],
+    [rec("- /security-review: not run", "$$", dero("/security-review"), "$$"), false, "a derogation in math"],
+    [rec("- /security-review: not run", "~~" + dero("/security-review") + "~~"), false, "a derogation struck out"],
+    [rec("- /security-review: not run", "see `", dero("/security-review"), "`"), false, "a code span over lines"],
+    [rec("- /security-review: not run", "[x]: https://example.invalid \"", dero("/security-review"), "\""), false, "a link reference title"],
+    [rec("- /security-review: not run", "- [ ] checked", dero("/security-review")), false, "a checkbox makes the record markup"],
+    ["Summary.\n\n<!--\n" + rec("- /security-review: not run", dero("/security-review")) + "-->\n", false, "a comment opened above the heading"],
+    ["```\n" + rec("- /security-review: not run", dero("/security-review")) + "```\n", false, "a fence opened above the heading"],
+    ["<details>\n\n" + rec("- /security-review: not run", dero("/security-review")) + "</details>\n", false, "a folded block above the heading"],
+    ["Summary: a --> b.\n\n<!--\n\n" + rec("- /security-review: not run", dero("/security-review")), false, "a visible --> above the heading"],
+    ["Summary.\n\n<?\n\n" + rec("- /security-review: not run", dero("/security-review")), false, "a processing instruction above the heading"],
+    ["<!-- a note -->\nSummary, see [a link](https://example.invalid) and `code`.\n\n" + rec("- /security-review: not run", dero("/security-review")), true, "a one-line comment, a link and a code span above the heading"],
+    [rec("- /security-review: not run", dero("/security-review")).replace(/\n/g, "\r\n"), true, "CRLF"],
+    [rec("- /code-review and", "/security-review: not run", dero("/security-review")).replace(/\n/g, "\r\n"), false, "CRLF keeps a bullet and its next line one block"],
+    // A derogation is one line; any list marker starts a block (a numbered line read into a pass name hid two skips).
+    [rec("Derogation: /simplify", "1. /security-review - not run", "2. /code-review - not run", `3. /simplify — no new code — ${due}`), false, "numbered skips inside a derogation paragraph"],
+    [rec("Derogation: /simplify", "1. /security-review - not run", `— no new code — ${due}`), false, "a numbered skip and a lazy line inside a derogation"],
+    [rec("- /security-review: not run", "Derogation: /security-review", `— the owner's reason — ${due}`), false, "a derogation over two lines"],
+    [rec("- /security-review: not run", `Derogation: /security-review not run — the owner's reason — ${due}`), false, "skip words in a derogation's pass name"],
+    [rec("1. /security-review: not run", dero("/security-review")), false, "a numbered skip is not the strict form"],
+    [rec("* /security-review: not run", dero("/security-review")), false, "a starred skip is not the strict form"],
+    [rec("- /security-review: not run", "", `Derogation: /security-review — the owner's reason — ${due}`), true, "a derogation on one line without a bullet"],
+    // Skip words broken up by a mark, a tag or an entity still read as skip words.
+    ...["not *run*", "not&#32;run", "not <!-- x --> run", "ski*pp*ed", "n&#111;t run", "n&#x6f;t run", "not <b></b>run", "not\\ run", "not\u200b run", "not [run](#)", "[not](#) run", "no&shy;t run", "sk&#8203;ipped", "no&#x200b;t run", "no\u034ft run", "no\u2066t run", "no\ufe0ft run", "not (run)"].map((w) =>
+      [rec(`- /security-review: ${w}`), false, `skip words written ${JSON.stringify(w)}`]),
+    [rec("- /security-review: not *run*", dero("/security-review")), false, "a broken-up skip is not the strict form"],
+    [rec("- /security-review: *done*, see `notes`", "- /code-review: done &amp; clean"), false, "marks and entities, even without skip words"],
+    // Plain text only, to the end: any other character or markup fails, whatever it says.
+    ...["- /code-review: done <!-- x -->", "- /code-review: *done*", "- /code-review: `done`", "- /code-review: [done](#)", "- /code-review: done &amp; clean",
+      "- /code-review: done \u2713", "- /code-review:\tdone", "  - /code-review: done", "---", "===", "***", "- /code-review: done\\", "- /code-review: done ~~x~~", "| a | b |"].map((l) =>
+      [rec("- /security-review: done", l), false, `not plain: ${JSON.stringify(l)}`]),
+    [rec("- /security-review: done", "Refs #143 (see #14), @owner, a+b=c at 5%; ok? yes! 'q' \"q\" a/b."), true, "plain punctuation, # and @ inside a line"],
+    [rec("- /security-review: not run", "", `Derogation: /security-review — the owner's reason, see #143 — ${due}`), true, "a derogation that refers to an issue"],
+    // The section ends at a plain titled heading only.
+    [rec("- /code-review: done", "#", "", "- /security-review: not run"), false, "an empty heading does not end the section"],
+    [rec("## &nbsp;", "- /security-review: not run"), false, "a heading of an entity"],
+    [rec("#\fNotes", "", "- /security-review: not run"), false, "a form feed after # is no heading"],
   ];
   for (const [body, pass, why] of skips) {
     let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });
     assert.equal(r.status, 0, `${why}: advisory by default\n${output(r)}`);
-    assert.match(r.stdout, pass ? /ok +RR-2/ : /RR-2: .*advisory/, why);
+    assert.match(r.stdout, pass ? /ok +RR-2/ : /RR-[12]: .*advisory/, why);
     r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
     assert.equal(r.status, pass ? 0 : 1, `${why}, enforced\n${output(r)}`);
-    assert.doesNotMatch(output(r), /small change|the owner.s reason|general review|Not-Run/, `${why}: the description is never printed`);
+    assert.doesNotMatch(output(r), /small change|the owner.s reason|general review|Not-Run|security-review|device run|code-review/i, `${why}: the description is never printed`);
   }
+  // RR-1: the heading the guard reads is the one the owner sees: a look-alike visible heading with an exact one hidden
+  // fails, and so does markup left open above the exact heading.
+  const heads = [
+    ...["## Review  record", "## Review\u00a0record", "## Review record ##", "### Review record", "**Review record**"].map((h) => [
+      `${h}\n\nTier 2 on ${head.slice(0, 9)}.\n\n- /security-review: not run\n\n<!--\n${rec()}-->\n`, `a visible ${JSON.stringify(h)} with the exact heading in a comment`]),
+    [`Summary.\n\n- /security-review: not run\n\n<!--\n${rec()}-->\n`, "an exact heading in a comment, skips shown above it"],
+    [rec("- /security-review: not run", dero("/security-review")) + "\n## Review record\n\nTier 2.\n", "two exact headings"],
+    [rec("- /security-review: done") + "\nReview record\n=============\n", "a setext look-alike below"],
+    ...["## Review&#32;record", "## Review record <!-- 2 -->", "## R\u0435view record", "> ## Review record", "* Review record"].map((h) => [
+      `${rec("- /security-review: done")}\n${h}\n\n- /security-review: not run\n`, `a second visible ${JSON.stringify(h)}`]),
+    ...["```x```", "    ```", "> ```", "<!-->", "<!--->"].map((m) => [`${rec("- /security-review: done")}\n${m}\n\n## Review  record\n\n- /security-review: not run\n`, `a look-alike after ${JSON.stringify(m)}`]),
+    ...["<h2>Review record</h2>", "- ## Review record"].map((h) => [`${rec("- /security-review: done")}\n## Notes\n\n${h}\n\n- /security-review: not run\n`, `a second heading written ${JSON.stringify(h)}`]),
+    [`${rec("- /security-review: done")}\n> \`\`\`\n> text\n`, "a fence left open at the end"],
+    // Skip words above the record: it could be a record of its own under another title, however it is written.
+    ...["Tests not run on Windows.", "Review\nrecord\n---\n\n- /security-review: skipped", "## [Review record][r]\n\n- /security-review: sk\u061cipped\n\n[r]: https://example.invalid",
+      "<h2>Review\nrecord</h2>\n\n- /security-review: s<b title=\">\">kipped"].map((t) => [`${t}\n\n${rec("- /security-review: done")}`, `skip words above the record: ${JSON.stringify(t)}`]),
+    ["- ```\n  code\n\nReview record\n=============\n\n- /security-review: skipped\n\n```\n" + rec() + "```\n", "a fence opened in a list item above the record"],
+    ["Summary.\n\n<details>\n\n" + rec(), "a folded block left open above"],
+    ["Summary: <plaintext>\n\n" + rec(), "a raw-text tag above"],
+    ["$$\nx\n\n" + rec(), "math left open above"],
+  ];
+  for (const [body, why] of heads) {
+    let r = rr({ PR_BODY: body, PR_HEAD_SHA: head });
+    assert.equal(r.status, 0, `${why}: advisory by default\n${output(r)}`); assert.match(r.stdout, /RR-[12]: .*advisory/, why);
+    r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
+    assert.equal(r.status, 1, `${why}, enforced\n${output(r)}`);
+    assert.match(r.stderr, /RR-1: the (description has \d+ line\(s\) that read as a review record heading|text above|description shows no)|RR-1: \d+ line\(s\) above|RR-2: the record is not plain text/, why);
+    assert.doesNotMatch(output(r), /Tier 2|security-review|Summary/, `${why}: the description is never printed`);
+  }
+  // The nearby forms that stay accepted: a closed multi-line template comment, inline text with < above, a folded
+  // block closed above, a bullet that names the record, a fenced example of the heading below.
+  for (const [body, why] of [
+    ["<!--\nTemplate: describe the change.\n-->\nAdds `Map<K, V>` support, a < b, line<br>break.\n\n" + rec(), "a closed template comment and inline < above"],
+    ["<details>\n<summary>Log</summary>\n\ntext\n\n</details>\n\n" + rec(), "a folded block closed above"],
+    ["- Review record: below.\n\n" + rec(), "a bullet that names the record"],
+    ["Example:\n\n```\n## Review record\n```\n\n" + rec("- /security-review: done"), "a fenced example of the heading above"],
+    ["Uses `<details>`, `-->`, `$$`, `<!DOCTYPE html>` and `List<String>`; parse --> render, Option<int>.\n\n" + rec(), "code spans and prose with < and --> above"],
+    ["<picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"a.png\"><img src=\"b.png\"></picture>\n\n- <input type=\"checkbox\"> done\n\n" + rec(), "a picture block and a checkbox input above"],
+    ["````\n```\n## Review record\n```\n````\n\n" + rec("- /security-review: done"), "a longer fence around an example above"],
+  ]) {
+    const r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
+    assert.equal(r.status, 0, `${why}\n${output(r)}`); assert.match(r.stdout, /ok +RR-1/, why);
+  }
+  const lapsed = rr({ PR_BODY: rec("- general review: not run", `- Derogation: general review — the owner's reason — review by ${day(-3)}`), PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
+  assert.match(lapsed.stdout, /note +RR-2: 1 derogation\(s\) with a review date already past/, "a lapsed review date is a note");
   assert.equal(rr({ PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" }).status, 1, "a pull request with an empty description has no record");
   assert.equal(rr({ PR_BODY_FILE: path.join(dir, "missing.md") }).status, 1, "a named file that does not exist is an error");
   assert.equal(rr({ PR_HEAD_SHA: "zz", PR_BODY: good }).status, 1, "a head that is not a hash is an error");
