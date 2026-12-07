@@ -1,0 +1,78 @@
+# module-contract Specification
+
+## Purpose
+What every module under `modules/<id>/` declares and may contain, so that the installer can resolve, install and remove it without knowing it. The contract is written out in `docs/module-authoring.md`; this spec states what the kit guarantees about it.
+
+## Requirements
+
+### Requirement: Manifests are checked before anything is installed
+The kit SHALL load every `modules/<id>/module.json` and refuse a kit whose manifests are malformed: an unknown key, an `id` other than the directory name, an unknown `phase`, or an `incompatible` entry that is not declared on both sides with one guard.
+Enforced by: `test/engine.test.mjs` "loadKit rejects malformed kits", "loadKit: an incompatibility is declared on both sides…".
+
+#### Scenario: the kit's own modules
+- **WHEN** the kit's tests run
+- **THEN** they fail unless `core` is flagged required and every module declares a known phase ("the kit has a required core…")
+
+#### Scenario: unknown key
+- **WHEN** a `module.json` holds a key the contract does not list
+- **THEN** loading the kit fails and names the module
+
+#### Scenario: one-sided incompatibility
+- **WHEN** module A declares module B incompatible and B does not declare A
+- **THEN** loading the kit fails
+
+### Requirement: Selection resolves requirements in install order
+Installing a set of modules SHALL also install every module they require, transitively, and `core` always, sorted by `order`.
+Enforced by: `test/engine.test.mjs` "resolveSelection adds requirements and required modules, in install order".
+
+#### Scenario: a module that requires another
+- **WHEN** a person asks for a module that requires another
+- **THEN** `core`, the required module and the module asked for are installed, sorted by `order`
+
+### Requirement: Placeholders are declared once, with one spec
+Every `__HARNESS_<KEY>__` a module uses SHALL be declared by the module or by a module it requires, and a key declared by several modules SHALL carry an identical spec.
+Enforced by: `test/engine.test.mjs` "every placeholder a module uses is declared…", "a placeholder declared by several modules has one spec".
+
+#### Scenario: undeclared placeholder
+- **WHEN** a module's file uses a key no module in its requirements declares
+- **THEN** the kit's tests fail
+
+### Requirement: Files have one owner
+No two modules SHALL ship the same path, no module SHALL ship the manifest `.claude/harness.json`, and a marker asking the project to fill something in SHALL appear only in seed files.
+Enforced by: `test/engine.test.mjs` "no two modules ship the same path, and none ships the manifest", "no kit-owned file asks the project to edit it…".
+
+#### Scenario: a kit-owned script asks to be edited
+- **WHEN** a kit-owned file asks the project to edit it
+- **THEN** the kit's tests fail
+
+### Requirement: Fragments target seeds at existing slots
+A fragment SHALL target a seed file and a slot that the installed seed provides.
+Enforced by: `test/engine.test.mjs` "every fragment targets a seed file and a slot that will be there".
+
+#### Scenario: fragment aimed at a kit-owned file
+- **WHEN** a module ships a fragment for a file that is not a seed
+- **THEN** the kit's tests fail
+
+### Requirement: Guards follow the gate contract
+A module's guard SHALL be an executable `scripts/guards.d/NN-<name>.sh` that sources `_lib.sh` and ends with `finish`, with a number unique across modules. Its one line per check starting with a stable ID is a rule of `docs/module-authoring.md`, not checked by a test.
+Enforced by: `test/engine.test.mjs` "guards follow the contract and scripts are executable", "guard numbers are unique across modules".
+
+#### Scenario: two modules take the same number
+- **WHEN** two modules ship guards with the same `NN`
+- **THEN** the kit's tests fail
+
+### Requirement: Every module passes alone
+A module installed with only what it requires SHALL leave no unrendered placeholder and SHALL pass its own gate; all modules installed together SHALL pass one gate with every fragment placed and `CLAUDE.md` under its budget.
+Enforced by: `test/install.test.mjs` "<id>: installs with what it requires, leaves no placeholder, passes its own gate", "all modules together: one gate, every fragment placed…".
+
+#### Scenario: a module alone
+- **WHEN** a module is installed into an empty project with only its requirements
+- **THEN** the gate exits 0
+
+### Requirement: A pinned tool's output is recorded and replayed
+A module that pins a tool writing into the project SHALL record that output in `modules/<id>/tool-output.json` at the pinned version, and the replayed output SHALL keep the gate green next to every other module, except for a declared incompatibility, whose named check SHALL go red.
+Enforced by: `test/engine.test.mjs` "a recorded tool output is that of the version…", "an incompatibility is tested through a recording…"; `test/install.test.mjs` "<id>: what <run> writes at the pin…".
+
+#### Scenario: pin bumped without re-recording
+- **WHEN** the pinned version changes and `tool-output.json` still names the old one
+- **THEN** the kit's tests fail

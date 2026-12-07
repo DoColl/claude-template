@@ -240,7 +240,7 @@ node bin/record-tool-output.mjs <id>  # after a change of pin: what the module's
 
 No workflow commits the version or opens the release pull request: a bot that writes to `main` without a pull request is a privilege the kit refuses itself, such a commit would start no CI, and a ruleset that forbids direct pushes would stop it; a pull request opened with a job's own token starts no CI either. The level sits in the fragment rather than in a label, so that it is in the diff, reviewed and checked by the tests.
 
-The kit installs part of itself at its root — `core`, `parallel-sessions`, `ci-security`, `ready-on-green`, `weekly-digest` and `eco-design` — so `scripts/`, `docs/conventions/` and most of `.github/` here are installed copies of what `modules/` ships, recorded in `.claude/harness.json`. Change the module, then run `node bin/harness.mjs update .`. The statuses in "What has been exercised" change only once a piece has been watched working here.
+The kit installs part of itself at its root — `core`, `parallel-sessions`, `ci-security`, `ready-on-green`, `weekly-digest`, `eco-design` and `openspec` — so `scripts/`, `docs/conventions/` and most of `.github/` here are installed copies of what `modules/` ships, recorded in `.claude/harness.json`. Change the module, then run `node bin/harness.mjs update .`. The statuses in "What has been exercised" change only once a piece has been watched working here.
 
 ## License and security
 
