@@ -36,7 +36,14 @@
 #         validated head (expectedHeadOid), and only after the default
 #         branch's rules were read to require an approval of every pull
 #         request, dismissed on push, status checks, and no bypass, and
-#         no path of MANUAL_MERGE_RE is touched. Without those rules
+#         no path of MANUAL_MERGE_RE is touched. It merges itself only
+#         where GitHub refused auto-merge because the pull request already
+#         meets those rules (approved while a draft), at the validated head.
+#   RG-8  a branch is deleted only where the repository deletes merged
+#         branches, merged by github-actions (GitHub deletes the others), from
+#         this repository, with a plain name that is not the default branch,
+#         used by no open pull request as its head or its base, not
+#         protected, and still at the commit merged. Without those rules
 #         GitHub's auto-merge merges on green alone, unread.
 . "$(dirname "$0")/_lib.sh"
 
@@ -55,23 +62,24 @@ fi
 bad=""
 code=$(grep -vE '^\s*#' "$W")
 grep -nE '^\s*-?\s*uses:' "$W" >/dev/null && bad="$bad an action (uses:);"
-grep -nE 'gh pr (merge|review|comment|close|edit)|gh (issue|label|workflow|release|repo|secret|variable|run|gist) |--undo|curl |wget |/merge|git push|mergePullRequest|PullRequestReview|createCommit|Ref\(' <<< "$code" >/dev/null && bad="$bad a call other than \`gh pr list\`, \`gh pr view\`, \`gh pr ready\`, a read and the auto-merge mutation;"
+grep -nE 'gh pr (merge|review|comment|close|edit)|gh (issue|label|workflow|release|repo|secret|variable|run|gist) |--undo|curl |wget |/merge|git push|PullRequestReview|createCommit|Ref\(' <<< "$code" >/dev/null && bad="$bad a call other than \`gh pr list\`, \`gh pr view\`, \`gh pr ready\`, a read, the two merge mutations and the branch deletion;"
 # One `gh api` per line, each a read or the GraphQL call; a read names no
 # other method and sends no body.
-grep -E 'gh api' <<< "$code" | grep -vE 'gh api (--method GET |graphql \\$)' >/dev/null && bad="$bad a \`gh api\` call that is neither \`--method GET\` nor \`graphql\`;"
+grep -E 'gh api' <<< "$code" | grep -vE 'gh api (--method GET |graphql \\$)' | grep -vxF '            gh api --method DELETE "repos/${GH_REPO}/git/refs/heads/${REF}" >/dev/null \' >/dev/null && bad="$bad a \`gh api\` call that is neither \`--method GET\`, \`graphql\` nor the one branch deletion;"
+[ "$(grep -cF 'gh api --method DELETE' <<< "$code" || true)" -le 1 ] || bad="$bad more than one deletion;"
 grep -E 'gh api.*gh api' <<< "$code" >/dev/null && bad="$bad two \`gh api\` calls on one line;"
 grep -oE '(^|[^A-Za-z0-9_-])gh [a-z-]+( [a-z-]+)?' <<< "$code" | sed -E 's/^[^g]*//' | grep -vE '^gh (pr (list|view|ready)|api( |$))' >/dev/null && bad="$bad a \`gh\` command outside \`gh pr list\`, \`gh pr view\`, \`gh pr ready\` and \`gh api\`;"
 grep -E 'gh api --method GET ' <<< "$code" | grep -E -- '--method [^G]|--method GET .*--method| -X|--input| -[fF]|--(raw-)?field|\\$' >/dev/null && bad="$bad a \`gh api\` read that names another method or sends a body;"
-[ "$(grep -o 'mutation' <<< "$code" | wc -l)" -le 1 ] || bad="$bad more than one GraphQL mutation;"
+[ "$(grep -o 'mutation' <<< "$code" | wc -l)" -le 2 ] || bad="$bad more than two GraphQL mutations;"
 muts=$(grep -oE 'mutation[^{]*\{ *[A-Za-z]+' <<< "$code" | sed -E 's/.*\{ *//' | sort | tr '\n' ' ')
-[ "$(grep -cE 'gh api graphql' <<< "$code" || true)" -le 1 ] || bad="$bad more than one GraphQL call;"
-case "$muts" in ""|"enablePullRequestAutoMerge ") ;; *) bad="$bad a GraphQL mutation other than enablePullRequestAutoMerge ($muts);" ;; esac
-grep -E 'gh api graphql' <<< "$code" >/dev/null && [ -z "$muts" ] && bad="$bad a GraphQL call that is not the auto-merge mutation;"
+[ "$(grep -cE 'gh api graphql' <<< "$code" || true)" -le 2 ] || bad="$bad more than two GraphQL calls;"
+case "$muts" in ""|"enablePullRequestAutoMerge "|"enablePullRequestAutoMerge mergePullRequest ") ;; *) bad="$bad a GraphQL mutation other than enablePullRequestAutoMerge and mergePullRequest ($muts);" ;; esac
+grep -E 'gh api graphql' <<< "$code" >/dev/null && [ -z "$muts" ] && bad="$bad a GraphQL call that is not one of the two merge mutations;"
 perms=$(grep -E '^\s+(actions|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|repository-projects|security-events|statuses): ' "$W" | sed -E 's/ *#.*//; s/^ +//' | sort | tr '\n' ' ')
 [ "$perms" = "checks: read contents: write pull-requests: write " ] || bad="$bad permissions other than pull-requests: write, contents: write and checks: read (${perms:-none});"
 grep -qxF 'permissions: {}' "$W" || bad="$bad no \`permissions: {}\` at workflow level;"
 if [ -z "$bad" ]; then
-  ok "RG-2: no checkout, no action, no merge; reads, gh pr ready and the auto-merge mutation only; three permissions, pull-requests: write, contents: write and checks: read"
+  ok "RG-2: no checkout, no action, no push; reads, gh pr ready, the auto-merge and merge mutations and one branch deletion only; three permissions, pull-requests: write, contents: write and checks: read"
 else
   fail "RG-2: $W holds$bad"
 fi
@@ -173,20 +181,51 @@ else
 fi
 
 # ─── RG-7 ───────────────────────────────────────────────────────────────
-mut_at=$(grep -nF 'enablePullRequestAutoMerge(' "$W" | head -n 1 | cut -d: -f1)
+# Line numbers and counts read on code only: a commented copy proves nothing.
+at() { grep -nvE '^\s*#' "$W" | grep -F -- "$1" | head -n 1 | cut -d: -f1; }
+cnt() { grep -vE '^\s*#' "$W" | grep -cE -- "$1" || true; }
+mut_at=$(at 'enablePullRequestAutoMerge(')
 if [ -z "$mut_at" ]; then
   ok "RG-7: auto-merge is never turned on"
 else
-  held_path_at=$(grep -nF 'if [ "$rc" -gt 1 ] || [ -n "$HELD" ]; then' "$W" | head -n 1 | cut -d: -f1)
+  merge_at=$(at 'mergePullRequest(')
+  clean_at=$(at "if ! grep -qF 'is in clean status' <<< \"\$OUT\"; then")
+  exit_at=""
+  # The exit that ends the clean-status check: within its first three lines.
+  [ -n "$clean_at" ] && exit_at=$(grep -nvE '^\s*#' "$W" | awk -F: -v from="$clean_at" '$1 > from && $1 <= from + 3 && $0 ~ /^[0-9]+:[[:space:]]+exit 0[[:space:]]*$/ { print $1; exit }')
+  held_path_at=$(at 'if [ "$rc" -gt 1 ] || [ -n "$HELD" ]; then')
   merge_if=$(awk '/^      - name: /{n=$0} /^        if: /&&n~/Merge on approval/{print; exit}' "$W" | sed -E 's/^ +//')
-  rules_at=$(grep -nF 'if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ] || [ "$BYPASS" != "false" ]; then' "$W" | head -n 1 | cut -d: -f1)
+  rules_at=$(at 'if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ] || [ "$BYPASS" != "false" ]; then')
+  calls=$(cnt 'PullRequestAutoMerge\(|mergePullRequest\(')
   if [[ "$merge_if" =~ ^if:\ steps\.ready\.outputs\.ready\ ==\ \'true\'\ \&\&\ \'(off|merge|squash|rebase)\'\ !=\ \'off\'$ ]] && [ -n "$rules_at" ] && [ "$rules_at" -lt "$mut_at" ] \
-     && grep -qF 'expectedHeadOid: $oid' "$W" && grep -qF -- '-f oid="$HEAD_SHA"' "$W" \
+     && [ "$(cnt 'expectedHeadOid: \$oid')" = "$calls" ] && [ "$(cnt '-f oid="\$HEAD_SHA"')" = "$calls" ] \
+     && { [ -z "$merge_at" ] || { [ -n "$clean_at" ] && [ -n "$exit_at" ] && [ "$mut_at" -lt "$clean_at" ] && [ "$exit_at" -lt "$merge_at" ]; }; } \
      && [ -n "$held_path_at" ] && [ "$held_path_at" -lt "$mut_at" ]; then
-    ok "RG-7: auto-merge is turned on after the draft is lifted, at the validated head, where the rules require an approval"
+    ok "RG-7: auto-merge is turned on after the draft is lifted, at the validated head, where the rules require an approval; the job merges only on GitHub's clean-status refusal"
   else
-    fail "RG-7: $W must turn auto-merge on only in a step run once the draft is lifted, after the rules check and the MANUAL_MERGE_RE hold, with expectedHeadOid set to the validated head"
+    fail "RG-7: $W must turn auto-merge on only in a step run once the draft is lifted, after the rules check and the MANUAL_MERGE_RE hold, with expectedHeadOid set to the validated head, and merge itself only after the clean-status check and its exit"
   fi
 fi
 
+# ─── RG-8 ───────────────────────────────────────────────────────────────
+del_at=$(at 'gh api --method DELETE')
+if [ -z "$del_at" ]; then
+  ok "RG-8: no branch is deleted"
+else
+  missing=""
+  for m in 'if [ "$(gh api --method GET "repos/${GH_REPO}" --jq .delete_branch_on_merge)" != "true" ]; then' \
+           '[ "$BY" = "github-actions[bot]" ] && [ "$REPO" = "$GH_REPO" ] || continue' \
+           '[[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ && "$REF" != *..* && "$REF" != "$DEFAULT_BRANCH" ]] || continue' \
+           "OPEN=\$(gh api --method GET --paginate \"repos/\${GH_REPO}/pulls?state=open&per_page=100\" --jq '.[] | .head.ref, .base.ref')" \
+           'grep -qxF -- "$REF" <<< "$OPEN" && continue' \
+           '[ "$(gh api --method GET "repos/${GH_REPO}/branches/${REF}" --jq .protected 2>/dev/null)" = "false" ] || continue' \
+           '[ "$NOW" = "$SHA" ] || { echo "::notice::${REF} moved since PR #${N} was merged — kept."; continue; }'; do
+    l=$(at "$m"); { [ -n "$l" ] && [ "$l" -lt "$del_at" ]; } || missing="$missing [$m]"
+  done
+  if [ -z "$missing" ]; then
+    ok "RG-8: a branch is deleted only where the repository deletes merged branches, merged by github-actions, plain, unused and unmoved"
+  else
+    fail "RG-8: $W deletes a branch without, before it:$missing"
+  fi
+fi
 finish

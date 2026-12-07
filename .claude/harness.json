@@ -184,15 +184,15 @@
     },
     ".github/workflows/ready-on-green.yml": {
       "module": "ready-on-green",
-      "sha256": "cad872d73beb71cc6fe3a6ebf60878ccb73891fda2de03d4c5099e2d51ec8229"
+      "sha256": "3e5a195d819d9ecd05d2bf7d21260642af7262514bd024e0e4216d2f3157ba1d"
     },
     "docs/conventions/ready-on-green.md": {
       "module": "ready-on-green",
-      "sha256": "aec041246f495e0f17b4b7d336a5a20a9655c24871576d72bb5267c5f04de0c0"
+      "sha256": "529d43adaf4d7e14c289918be6f6ca84a790f06d7f0736b9d5b7d2fccd417f67"
     },
     "scripts/guards.d/41-ready-on-green.sh": {
       "module": "ready-on-green",
-      "sha256": "d1b0e71a2e4857923ca0b934eae6d1a29f8107023b6d458debe7cac1296a2956"
+      "sha256": "53728903a3a8bbe5dccc35d0036cb61057f9dcce528033e264aeecda06402adb"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",

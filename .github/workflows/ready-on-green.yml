@@ -183,11 +183,12 @@ jobs:
 
       # GitHub's own auto-merge, turned on for the validated head: GitHub
       # merges once the default branch's rules are met — a person's approval
-      # among them, never this job. Turned on only where those rules require
+      # among them. The job merges itself only where GitHub refuses
+      # auto-merge because those rules are already met. Turned on only where those rules require
       # an approval of every pull request, dismiss it when a commit is
       # pushed, and require status checks; anywhere else it would merge
       # unread, and it is left off.
-      - name: Merge on approval (GitHub's auto-merge, never a merge here)
+      - name: Merge on approval (GitHub's auto-merge, under the branch's rules)
         if: steps.ready.outputs.ready == 'true' && 'merge' != 'off'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -256,7 +257,65 @@ jobs:
           ID=$(gh pr view "$PR" --json id --jq .id)
           METHOD=$(tr '[:lower:]' '[:upper:]' <<< "$MERGE_METHOD")
           # expectedHeadOid: refused if the head moved since CI validated it.
-          gh api graphql \
+          rc=0
+          OUT=$(gh api graphql \
             -f query='mutation($id: ID!, $oid: GitObjectID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method}) { clientMutationId } }' \
+            -f id="$ID" -f oid="$HEAD_SHA" -f method="$METHOD" 2>&1) || rc=$?
+          if [ "$rc" = 0 ]; then
+            echo "PR #${PR}: auto-merge on — GitHub merges it once approved."
+            exit 0
+          fi
+          # GitHub refuses auto-merge on a pull request whose requirements are
+          # already met — approved while it was still a draft. Its rules were
+          # read above to require that approval; the merge call is judged by
+          # them again, pinned to the validated head.
+          if ! grep -qF 'is in clean status' <<< "$OUT"; then
+            echo "::warning::PR #${PR}: auto-merge could not be turned on — merge it by hand once approved. GitHub said: $(tr '\r\n:' '   ' <<< "$OUT")"
+            exit 0
+          fi
+          gh api graphql \
+            -f query='mutation($id: ID!, $oid: GitObjectID!, $method: PullRequestMergeMethod!) { mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method}) { clientMutationId } }' \
             -f id="$ID" -f oid="$HEAD_SHA" -f method="$METHOD" >/dev/null \
-            || echo "::warning::PR #${PR}: auto-merge could not be turned on (is \"Allow auto-merge\" checked in the repository's settings?) — merge it by hand once approved."
+            && echo "PR #${PR}: already approved, its checks green — merged at ${HEAD_SHA:0:7}." \
+            || echo "::warning::PR #${PR}: already mergeable, and the merge call was refused — merge it by hand."
+
+      # GitHub deletes a merged pull request's branch when the repository
+      # asks it to ("Automatically delete head branches"), except where
+      # github-actions merged it: the merges above. Where the setting is on,
+      # this step deletes those branches, and only a branch that still points
+      # at the commit merged, that no open pull request uses, and that is not
+      # the default branch.
+      - name: Delete branches merged on approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # Off: nothing above merges, so nothing is deleted here. (A constant
+          # `if:` on the step would be a YAML or a zizmor error.)
+          if [ 'merge' = 'off' ]; then
+            exit 0
+          fi
+          if [ "$(gh api --method GET "repos/${GH_REPO}" --jq .delete_branch_on_merge)" != "true" ]; then
+            echo "The repository does not delete merged branches — none deleted here."
+            exit 0
+          fi
+          # Every branch an open pull request uses, as its head or as its base
+          # (a stacked pull request would be closed with it).
+          OPEN=$(gh api --method GET --paginate "repos/${GH_REPO}/pulls?state=open&per_page=100" --jq '.[] | .head.ref, .base.ref')
+          for N in $(gh api --method GET "repos/${GH_REPO}/pulls?state=closed&base=${DEFAULT_BRANCH}&sort=updated&direction=desc&per_page=30" --jq '.[] | select(.merged_at != null) | .number'); do
+            [[ "$N" =~ ^[0-9]+$ ]] || continue
+            IFS=$'\t' read -r BY REF SHA REPO <<< "$(gh api --method GET "repos/${GH_REPO}/pulls/${N}" --jq '[.merged_by.login // "", .head.ref, .head.sha, .head.repo.full_name // ""] | @tsv')"
+            [ "$BY" = "github-actions[bot]" ] && [ "$REPO" = "$GH_REPO" ] || continue
+            # A branch name is the pusher's text: a plain one only, never the
+            # default branch, never one an open pull request still uses.
+            [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ && "$REF" != *..* && "$REF" != "$DEFAULT_BRANCH" ]] || continue
+            grep -qxF -- "$REF" <<< "$OPEN" && continue
+            # A protected branch (a release line, say) is never deleted here.
+            [ "$(gh api --method GET "repos/${GH_REPO}/branches/${REF}" --jq .protected 2>/dev/null)" = "false" ] || continue
+            NOW=$(gh api --method GET "repos/${GH_REPO}/git/ref/heads/${REF}" --jq .object.sha 2>/dev/null) || continue
+            [ "$NOW" = "$SHA" ] || { echo "::notice::${REF} moved since PR #${N} was merged — kept."; continue; }
+            gh api --method DELETE "repos/${GH_REPO}/git/refs/heads/${REF}" >/dev/null \
+              && echo "PR #${N}: deleted ${REF}, merged at ${SHA:0:7}." \
+              || echo "::warning::PR #${N}: could not delete ${REF} — delete it by hand."
+          done
