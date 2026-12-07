@@ -188,7 +188,7 @@
     },
     "docs/conventions/ready-on-green.md": {
       "module": "ready-on-green",
-      "sha256": "d949d143a23ff081104c1c0205a9eb40dae877373a38c875088d47fa021386ed"
+      "sha256": "afe56b7d02413593af7474b299223943c2b118b0643b07ad2765588470ea629b"
     },
     "scripts/guards.d/41-ready-on-green.sh": {
       "module": "ready-on-green",
