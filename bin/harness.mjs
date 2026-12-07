@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { loadKit, listModules, resolveSelection, PHASES } from "../lib/kit.mjs";
+import { loadKit, listModules, resolveSelection, carryForward, PHASES } from "../lib/kit.mjs";
 import { byHandBetween } from "../lib/changelog.mjs";
 import { readFragments, FRAGMENTS } from "../lib/release.mjs";
 import { buildPlan, applyPlan, buildRemoval, applyRemoval, summarize, readManifest, resolveValues, pendingWork, drift, selector, kitVersion, MANIFEST } from "../lib/install.mjs";
@@ -144,6 +144,7 @@ function report(kit, plan, { dryRun, mode }) {
   out(`${kit.name} ${kit.version}${kit.commit ? ` (${kit.commit.slice(0, 7)}${kit.commit.endsWith("-dirty") ? ", uncommitted changes" : ""})` : ""} → ${plan.target}${dryRun ? "  (dry run, nothing written)" : ""}`);
   out(`modules: ${plan.selected.join(", ")}${plan.added.length && plan.previous ? `  (new: ${plan.added.join(", ")})` : ""}`);
   const line = (label, items) => { if (items.length) { out(`\n${label} (${items.length})`); for (const i of items) out(`  ${i}`); } };
+  line(`modules ${verb}replaced or dropped — their files left untouched go, the values both declare stay`, (plan.replaced ?? []).map((n) => `${n.module}${n.by ? ` → ${n.by}` : ""}  (${n.why})`));
   line(`${verb}created`, s.created);
   line(`${verb}updated`, s.updated);
   line(`${verb}merged — the project's changes and the kit's, to read before committing`, s.merged);
@@ -190,7 +191,7 @@ async function install(kit, cmd, dir, opt) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     try {
       moduleIds ??= await askModules(kit, rl);
-      const selected = resolveSelection(kit, [...(previous?.modules ?? []), ...moduleIds]);
+      const selected = resolveSelection(kit, carryForward(kit, previous?.modules ?? [], moduleIds).ids);
       await askValues(kit, selected, given, previous?.values, target, rl);
     } finally { rl.close(); }
   }
@@ -216,7 +217,7 @@ function update(kit, dir, opt) {
   if (opt.check && opt.force) throw new Usage("--check writes nothing: it does not go with --force");
   const modules = (opt.modules ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if (opt.modules !== undefined && !modules.length) throw new Usage("--modules expects module ids");
-  for (const id of modules) if (!installed.modules.includes(id)) throw new Usage(`${id} is not installed here (installed: ${installed.modules.join(", ")}); \`add\` installs a module`);
+  for (const id of modules) if (!carryForward(kit, installed.modules).ids.includes(id)) throw new Usage(`${id} is not installed here (installed: ${installed.modules.join(", ")}); \`add\` installs a module`);
   const only = opt.only ?? [];
   const select = selector({ modules, only });
   const plan = buildPlan({ kit, target, given: parseSets(opt.set), mode: "update", force: Boolean(opt.force), select, merge: Boolean(opt.merge) });
@@ -312,6 +313,8 @@ function status(kit, dir, opt) {
   out(`${target}`);
   out(`installed from ${manifest.kit?.name ?? "?"} ${manifest.kit?.version ?? "?"}${typeof manifest.kit?.commit === "string" ? ` (${manifest.kit.commit.slice(0, 7)})` : ""}${manifest.kit?.version !== kit.version ? `  (this kit is ${kit.version}: \`update\` refreshes untouched files)` : ""}`);
   out(`modules:   ${manifest.modules.join(", ")}`);
+  const carried = carryForward(kit, manifest.modules).notes;
+  if (carried.length) out(`retired:   ${carried.map((n) => `${n.module}${n.by ? ` → ${n.by}` : ""}`).join(", ")} — \`update\` carries the project over (${carried.map((n) => n.why).join("; ")})`);
   out(`available: ${available.join(", ") || "(all installed)"}`);
   const line = (label, items) => { if (items.length) { out(`\n${label} (${items.length})`); for (const i of items) out(`  ${i}`); } };
   line("kit files edited in the project", d.modified);
