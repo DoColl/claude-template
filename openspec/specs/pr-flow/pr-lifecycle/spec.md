@@ -7,7 +7,7 @@ How a pull request goes from its last push to its merge: a draft is lifted once 
 ## Requirements
 
 ### Requirement: A pull request cannot change what runs
-`pr-lifecycle.yml` SHALL run on `workflow_run` and `workflow_dispatch` only, check out the default branch only, run `scripts/pr-lifecycle.mjs` only, refuse runs from another repository, and hold per job only the permissions it needs (PL-1). The approval relay SHALL hold no permission, action, secret or expression (PL-2).
+`pr-lifecycle.yml` SHALL run on `workflow_run` and `workflow_dispatch` only, check out the default branch only, run `scripts/pr-lifecycle.mjs` only, refuse runs from another repository and passes by hand on another branch, and hold per job only the permissions it needs (PL-1). The approval relay SHALL hold no permission, action, secret or expression (PL-2).
 Enforced by: PL-1, PL-2; `test/install.test.mjs` "pr-lifecycle: broken copies of its workflows…".
 
 #### Scenario: a checkout of the head
@@ -31,8 +31,8 @@ Enforced by: PL-3 (self-test "only an admin approval on the head…", "a pass do
 - **THEN** nothing merges
 
 ### Requirement: What follows a merge is done in the job that merged
-After its merge call succeeded, the job SHALL delete the branch only where safe, close the issues the pull request names, and start every `postMergeDispatch` workflow; every workflow that runs on push SHALL be listed there or skipped with a reason (PL-4).
-Enforced by: PL-3 (self-test "a pass lifts a green draft…", "the branch stays…", "after a merge…"); PL-4; "pr-lifecycle: broken copies…".
+After its merge call succeeded, the job SHALL delete the branch only where safe, close the issues the pull request names, and start every `postMergeDispatch` workflow, a failure of one never skipping the others; every workflow that runs on push SHALL be listed there or skipped with a reason (PL-4).
+Enforced by: PL-3 (self-test "a pass lifts a green draft…", "the branch stays…", "a merge stands…", "after a merge…"); PL-4; "pr-lifecycle: broken copies…".
 
 #### Scenario: a push workflow added
 - **WHEN** a workflow that runs on push is neither dispatched nor skipped

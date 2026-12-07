@@ -7,11 +7,12 @@
 #         alone, holds `permissions: {}` at workflow level and these per job:
 #         pass — contents, pull-requests and issues write, actions read;
 #         dispatch — contents read, actions write; main — contents read,
-#         issues write. Its only action is actions/checkout, without `ref:`
-#         or `repository:` (the default branch) and with
-#         persist-credentials: false; its only commands are
+#         issues write, actions read. Its only action is actions/checkout,
+#         each with `ref:` the default branch, no `repository:` or `path:`,
+#         and persist-credentials: false; its only commands are
 #         `node scripts/pr-lifecycle.mjs pass|dispatch|main`; the pass job
-#         refuses a run from another repository.
+#         refuses a run from another repository and a pass started by hand
+#         on another branch (which would run that branch's code).
 #   PL-2  pr-lifecycle-approval.yml, the relay, runs on pull_request_review
 #         alone, holds no permission, no action, no secret and no expression.
 #   PL-3  the self-test, scripts/pr-lifecycle.test.mjs: the decisions,
@@ -49,12 +50,15 @@ jobs=$(awk '/^jobs:/{j=1;next} j&&/^  [A-Za-z0-9_-]+:[[:space:]]*$/{sub(/:.*/,""
 [ "$jobs" = "dispatch main pass " ] || bad="$bad jobs other than pass, dispatch and main ($jobs);"
 [ "$(perms_of "$W" pass)" = "actions: read contents: write issues: write pull-requests: write " ] || bad="$bad pass permissions ($(perms_of "$W" pass));"
 [ "$(perms_of "$W" dispatch)" = "actions: write contents: read " ] || bad="$bad dispatch permissions ($(perms_of "$W" dispatch));"
-[ "$(perms_of "$W" main)" = "contents: read issues: write " ] || bad="$bad main permissions ($(perms_of "$W" main));"
+[ "$(perms_of "$W" main)" = "actions: read contents: read issues: write " ] || bad="$bad main permissions ($(perms_of "$W" main));"
 uses=$(code "$W" | grep -E '^\s*-?\s*uses:' | sed -E 's/^.*uses:[[:space:]]*//; s/@.*//' | sort -u | tr '\n' ' ')
 [ "$uses" = "actions/checkout " ] || bad="$bad an action other than actions/checkout ($uses);"
 checkouts=$(code "$W" | grep -cE 'uses: actions/checkout@' || true)
 [ "$(code "$W" | grep -cE '^\s+persist-credentials: false$' || true)" = "$checkouts" ] || bad="$bad a checkout without persist-credentials: false;"
-code "$W" | grep -qE '^\s+(ref|repository|path):' && bad="$bad a checkout of another ref or repository;"
+code "$W" | grep -qE '^\s+(repository|path):' && bad="$bad a checkout of another repository or into another path;"
+[ "$(code "$W" | grep -cxE '          ref: \$\{\{ github\.event\.repository\.default_branch \}\}' || true)" = "$checkouts" ] \
+  && [ "$(code "$W" | grep -cE '^\s+ref:' || true)" = "$checkouts" ] || bad="$bad a checkout of a ref other than the default branch;"
+grep -qF "(github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||" "$W" || bad="$bad a pass started by hand not limited to the default branch;"
 runs=$(code "$W" | grep -E '^\s+(- )?run:' | sed -E 's/^\s+(- )?run:[[:space:]]*//' | sort | tr '\n' '|')
 [ "$runs" = "node scripts/pr-lifecycle.mjs dispatch|node scripts/pr-lifecycle.mjs main|node scripts/pr-lifecycle.mjs pass|" ] || bad="$bad commands other than node scripts/pr-lifecycle.mjs pass|dispatch|main ($runs);"
 grep -qF 'github.event.workflow_run.head_repository.full_name == github.repository &&' "$W" || bad="$bad the pass job does not refuse a run from another repository;"

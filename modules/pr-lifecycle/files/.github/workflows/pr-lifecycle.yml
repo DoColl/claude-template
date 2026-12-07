@@ -8,10 +8,10 @@ name: PR lifecycle
 # PL-3); the settings are scripts/pr-lifecycle.config.mjs. Reasons and limits:
 # docs/conventions/pr-lifecycle.md.
 #
-# Never started by a pull request: workflow_run and workflow_dispatch run this
-# file as the default branch holds it, and the job checks out the default
-# branch only. What a pull request carries is read through the API as data,
-# never run.
+# Never started by a pull request: workflow_run runs this file as the default
+# branch holds it, a pass started by hand runs only from the default branch,
+# and every job checks out the default branch. What a pull request carries is
+# read through the API as data, never run.
 on:
   # The end of a signal, of the approval relay (a review was submitted), or of
   # a run on the default branch. zizmor flags workflow_run because it runs
@@ -20,7 +20,7 @@ on:
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["__HARNESS_CI_WORKFLOW__", "Eco-design", "Claude review", "PR lifecycle approval"__HARNESS_EXTRA_SIGNAL_WORKFLOWS__]
     types: [completed]
-  # A pass started by hand, on one pull request.
+  # A pass started by hand, on one pull request, from the default branch only.
   workflow_dispatch:
     inputs:
       pr:
@@ -33,17 +33,20 @@ jobs:
   pass:
     name: Pass on the pull request
     # A run a pull request of this repository started (its signals, the relay),
-    # a run named after a head (by: 'title'), or a pass started by hand.
+    # a run named after a head (by: 'title'), or a pass started by hand on the
+    # default branch: started on another branch, it would run that branch's code.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
       (github.event.workflow_run.head_repository.full_name == github.repository &&
        contains(fromJSON('["pull_request", "pull_request_review", "workflow_run"]'), github.event.workflow_run.event))
     runs-on: __HARNESS_LIGHT_RUNNER__
     timeout-minutes: 5
-    # One pass per head at a time, none cancelled: a second pass finds what
-    # the first did and does nothing more.
+    # One pass per head at a time: a second pass finds what the first did and
+    # does nothing more. A run named after a head (by: 'title') ran on the
+    # default branch's commit, shared by every pull request: it gets a group of
+    # its own, since a group keeps one waiting run and cancels the one before.
     concurrency:
-      group: pr-lifecycle-${{ github.event.workflow_run.head_sha || inputs.pr }}
+      group: pr-lifecycle-${{ github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.id || github.event.workflow_run.head_sha || inputs.pr }}
       cancel-in-progress: false
     permissions:
       contents: write       # the merge and the branch deletion; nothing is pushed
@@ -55,6 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - name: Pass
         id: pass
@@ -79,6 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - name: Dispatch
         env:
@@ -101,9 +106,11 @@ jobs:
     permissions:
       contents: read  # the checkout of this script
       issues: write   # the issue of a red workflow
+      actions: read   # the newest run of that workflow
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - name: Main
         env:

@@ -84,7 +84,10 @@ export function checkEnv(env) {
   const method = env.MERGE_METHOD ?? '';
   if (!MERGE_METHODS.includes(method)) throw new Error(`MERGE_METHOD must be one of ${MERGE_METHODS.join(', ')} (got ${JSON.stringify(method)})`);
   let manual = null;
-  try { manual = new RegExp(env.MANUAL_MERGE_RE ?? '^$', 'i'); } catch { throw new Error('MANUAL_MERGE_RE is not a regular expression this script can use'); }
+  const source = env.MANUAL_MERGE_RE ?? '^$';
+  // Read as `grep -E` reads it, case and all; a POSIX class would mean something else here.
+  if (/\[\[:|\\[<>]/.test(source)) throw new Error('MANUAL_MERGE_RE: write [0-9]-style ranges, not POSIX classes or word anchors');
+  try { manual = new RegExp(source); } catch { throw new Error('MANUAL_MERGE_RE is not a regular expression this script can use'); }
   return { method, manual };
 }
 
@@ -112,10 +115,13 @@ export function signalApplies(signal, { author, files }) {
 }
 
 /** Whether a workflow run judged this head: run on the head itself, or (by title) named after it by the default branch's file. */
-export function runIsFor(run, signal, head, repo) {
+export function runIsFor(run, signal, head, repo, number) {
   if ((run.path ?? '').replace(/@.*$/, '') !== signal.path) return false;
   if (signal.by === 'title') return run.event === 'workflow_run' && run.head_repository?.full_name === repo && new RegExp(`(^|[^0-9a-f])${head}([^0-9a-f]|$)`).test(run.display_title ?? '');
-  return run.event === 'pull_request' && run.head_sha === head && run.head_repository?.full_name === repo;
+  if (run.event !== 'pull_request' || run.head_sha !== head || run.head_repository?.full_name !== repo) return false;
+  // The same head may be another pull request's too, into another base: a run GitHub ties to others only is theirs.
+  const prs = run.pull_requests ?? [];
+  return !prs.length || prs.some((p) => p.number === number);
 }
 
 /**
@@ -227,9 +233,19 @@ export function makeApi({ token, repo, fetch = globalThis.fetch }) {
     files: (n) => get(`${r}/pulls/${n}/files?per_page=${PAGE}`),
     commits: (n) => get(`${r}/pulls/${n}/commits?per_page=${PAGE}`),
     reviews: (n) => get(`${r}/pulls/${n}/reviews?per_page=${PAGE}`),
-    role: async (login) => (await get(`${r}/collaborators/${encodeURIComponent(login)}/permission`)).role_name ?? null,
+    role: async (login) => {
+      const res = await call('GET', `${r}/collaborators/${encodeURIComponent(login)}/permission`);
+      if (res.status === 404) return null; // not a collaborator: no role
+      if (res.status !== 200) throw new Error(`GET the role of ${login}: HTTP ${res.status}`);
+      return res.data?.role_name ?? null;
+    },
     runs: (file, query) => get(`${r}/actions/workflows/${encodeURIComponent(file)}/runs?per_page=${PAGE}&${query}`),
-    branch: (ref) => get(`${r}/branches/${encodeURIComponent(ref)}`),
+    branch: async (ref) => {
+      const res = await call('GET', `${r}/branches/${encodeURIComponent(ref)}`);
+      if (res.status === 404) return null; // already deleted
+      if (res.status !== 200) throw new Error(`GET the branch ${ref}: HTTP ${res.status}`);
+      return res.data;
+    },
     ref: async (ref) => (await get(`${r}/git/ref/heads/${ref}`)).object?.sha ?? null,
     openIssues: (label) => get(`${r}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=${PAGE}`),
     linkedIssues: async (n) => {
@@ -255,9 +271,10 @@ export function makeApi({ token, repo, fetch = globalThis.fetch }) {
 
 // ── A pass on a pull request ────────────────────────────────────────────────
 
-const list = (data, what) => {
+// One page, whole: 100 entries or more could hide one, so they fail closed. `capped`: only the first entries matter.
+const list = (data, what, { capped = false } = {}) => {
   if (!Array.isArray(data)) throw new Error(`${what}: the API did not answer a list`);
-  if (data.length >= PAGE) throw new Error(`${what}: ${PAGE} or more, more than one page reads`);
+  if (!capped && data.length >= PAGE) throw new Error(`${what}: ${PAGE} or more, more than one page reads`);
   return data;
 };
 // Text written by others, printed on one line: no workflow command can ride on it.
@@ -282,6 +299,16 @@ export async function findPull({ api, event, defaultBranch }) {
   return { number: found[0].number };
 }
 
+/** The approval that merges, read fresh: the role is read only for those whose last review decides. */
+async function readApproval({ api, number, head, authors }) {
+  const reviews = list(await api.reviews(number), `#${number} reviews`);
+  const last = new Map();
+  for (const r of reviews) if (r.user?.login && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) last.set(r.user.login, r.state);
+  const roles = new Map();
+  for (const [login, state] of last) if (state !== 'DISMISSED') roles.set(login, await api.role(login));
+  return approvalOf({ reviews, head, roles, authors });
+}
+
 /** Everything a decision needs, read fresh. */
 export async function gatherPull({ api, number, config, env, defaultBranch }) {
   const pr = await api.pull(number);
@@ -291,28 +318,31 @@ export async function gatherPull({ api, number, config, env, defaultBranch }) {
   const files = list(await api.files(number), `#${number} files`).flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
   if (pr.changed_files > files.length) throw new Error(`#${number}: ${pr.changed_files} files changed, ${files.length} listed`);
   const author = pr.user?.login ?? '';
-  const verdicts = [];
-  for (const signal of config.signals) {
-    if (!signalApplies(signal, { author, files })) continue;
-    const query = signal.by === 'title' ? 'event=workflow_run' : `event=pull_request&head_sha=${head}`;
-    const data = await api.runs(basename(signal.path), query);
-    const runs = (data.workflow_runs ?? []).filter((run) => runIsFor(run, signal, head, repo));
-    verdicts.push({ path: signal.path, ...judgeSignal(runs) });
-  }
   const commits = list(await api.commits(number), `#${number} commits`);
   if (pr.commits > commits.length) throw new Error(`#${number}: ${pr.commits} commits, ${commits.length} listed`);
   const authors = new Set([author, ...commits.flatMap((c) => [c.author?.login, c.committer?.login === 'web-flow' ? null : c.committer?.login]).filter(Boolean)]);
-  const reviews = list(await api.reviews(number), `#${number} reviews`);
-  const roles = new Map();
-  for (const login of new Set(reviews.map((r) => r.user?.login).filter(Boolean))) roles.set(login, await api.role(login));
-  const approval = approvalOf({ reviews, head, roles, authors });
+  const verdicts = [];
+  for (const signal of config.signals) {
+    if (!signalApplies(signal, { author, files })) continue;
+    let query = `event=pull_request&head_sha=${head}`;
+    if (signal.by === 'title') {
+      // A run named after the head starts after the head was pushed: the runs since its commit, on one page.
+      const date = commits.find((c) => c.sha === head)?.commit?.committer?.date;
+      if (!/^\d{4}-\d{2}-\d{2}T[0-9:]{8}Z$/.test(date ?? '')) throw new Error(`#${number}: the date of its head commit could not be read`);
+      query = `event=workflow_run&created=${encodeURIComponent(`>=${date}`)}`;
+    }
+    const data = await api.runs(basename(signal.path), query);
+    const runs = list(data?.workflow_runs, `runs of ${signal.path}`).filter((run) => runIsFor(run, signal, head, repo, number));
+    verdicts.push({ path: signal.path, ...judgeSignal(runs) });
+  }
+  const approval = await readApproval({ api, number, head, authors });
   const manualHeld = files.find((f) => env.manual.test(f)) ?? null;
   let otherReady = null;
   if (config.queue && pr.draft) {
     const open = list(await api.openPulls(), 'open pull requests');
     otherReady = open.find((p) => p.number !== pr.number && !p.draft && p.base.ref === defaultBranch && p.head.repo?.full_name === repo)?.number ?? null;
   }
-  return { pr, verdicts, approval, manualHeld, otherReady };
+  return { pr, verdicts, approval, authors, manualHeld, otherReady };
 }
 
 async function deleteBranch({ api, pr, defaultBranch, log }) {
@@ -321,7 +351,9 @@ async function deleteBranch({ api, pr, defaultBranch, log }) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(ref) || ref.includes('..') || ref === defaultBranch) return log(`${plain(ref)} kept: not a plain branch name, or the default branch`);
   const open = list(await api.openPulls(), 'open pull requests');
   if (open.some((p) => p.head.ref === ref || p.base.ref === ref)) return log(`${ref} kept: an open pull request uses it`);
-  if ((await api.branch(ref)).protected !== false) return log(`${ref} kept: protected`);
+  const branch = await api.branch(ref);
+  if (branch === null) return log(`${ref}: already deleted`);
+  if (branch.protected !== false) return log(`${ref} kept: protected`);
   if ((await api.ref(ref)) !== pr.head.sha) return log(`${ref} kept: it moved since #${pr.number} was merged`);
   const res = await api.deleteBranch(ref);
   log(res.status === 204 ? `deleted ${ref}` : `::warning::could not delete ${ref} (HTTP ${res.status}): delete it by hand`);
@@ -339,7 +371,7 @@ async function closeLinked({ api, pr, log }) {
 }
 
 /** One pass on one pull request. Returns what it did; `merged` holds the merge commit when it merged. */
-export async function passOn({ api, number, config, env, defaultBranch, log, liftOnly = false }) {
+export async function passOn({ api, number, config, env, defaultBranch, log, liftOnly = false, onMerged = () => {} }) {
   const read = await gatherPull({ api, number, config, env, defaultBranch });
   const d = decide({ ...read, repo: api.repo, defaultBranch, declared: config.signals.length, method: liftOnly ? 'off' : env.method, queue: config.queue });
   log(`#${number}: ${d.state} — ${plain(d.why)}`);
@@ -358,6 +390,9 @@ export async function passOn({ api, number, config, env, defaultBranch, log, lif
   if (d.steps.includes('merge')) {
     const now = await again();
     if (!now || now.draft) { log(`#${number}: moved since it was read — its next pass decides`); return done; }
+    // A review submitted since the read (changes requested, a dismissal) counts: read it again, last thing.
+    const approval = await readApproval({ api, number, head, authors: read.authors });
+    if (!approval.ok) { log(`#${number}: ${plain(approval.why)} — not merged`); return done; }
     const res = await api.merge(number, head, env.method);
     if (res.status !== 200 || !SHA.test(res.data?.sha ?? '')) {
       const after = await api.pull(number);
@@ -367,8 +402,11 @@ export async function passOn({ api, number, config, env, defaultBranch, log, lif
     }
     log(`#${number}: merged at ${head.slice(0, 7)} as ${res.data.sha.slice(0, 7)}`);
     done = { ...done, state: 'merged', merged: res.data.sha };
-    await deleteBranch({ api, pr: read.pr, defaultBranch, log });
-    await closeLinked({ api, pr: read.pr, log });
+    onMerged(res.data.sha);
+    // What follows a merge never undoes it, nor stops the rest: a failure is a warning to finish by hand.
+    for (const [what, step] of [['delete the branch', deleteBranch], ['close the issues it names', closeLinked]]) {
+      try { await step({ api, pr: read.pr, defaultBranch, log }); } catch (e) { log(`::warning::#${number} merged, but could not ${what}: ${plain(e.message)} — do it by hand`); }
+    }
   }
   return done;
 }
@@ -393,6 +431,9 @@ export async function onMain({ api, event, config, defaultBranch, owner, log }) 
   const path = (run?.path ?? '').replace(/@.*$/, '');
   if (!config.postMergeDispatch.some((d) => d.path === path)) return log(`${plain(path)} is not a workflow pr-lifecycle starts after a merge — nothing to do`);
   if (run.head_branch !== defaultBranch || !['push', 'workflow_dispatch'].includes(run.event)) return log('not a run of the default branch — nothing to do');
+  // Runs end out of order: only the newest completed run on the default branch speaks for it.
+  const newest = list((await api.runs(basename(path), `branch=${encodeURIComponent(defaultBranch)}&status=completed`))?.workflow_runs ?? null, `runs of ${path}`, { capped: true })[0];
+  if (!newest || newest.id !== run.id) return log(`${path}: a newer run (${plain(newest?.html_url)}) speaks for ${defaultBranch} — nothing to do`);
   const title = `${path} is red on ${defaultBranch}`;
   const open = list(await api.openIssues(RED_LABEL), `open ${RED_LABEL} issues`).filter((i) => i.title === title && !i.pull_request);
   const link = run.html_url;
@@ -520,11 +561,10 @@ async function main(mode) {
     if (found.none) return log(`nothing to do: ${found.none}`);
     number = found.number;
   }
-  const done = await passOn({ api, number, config, env, defaultBranch, log });
-  if (done.merged) {
-    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `merged_sha=${done.merged}\n`);
-    await advanceQueue({ api, config, env, defaultBranch, log });
-  }
+  // The merge commit goes out as soon as it exists: whatever fails after it, the dispatch job still starts.
+  const onMerged = (sha) => { if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `merged_sha=${sha}\n`); };
+  const done = await passOn({ api, number, config, env, defaultBranch, log, onMerged });
+  if (done.merged) await advanceQueue({ api, config, env, defaultBranch, log });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

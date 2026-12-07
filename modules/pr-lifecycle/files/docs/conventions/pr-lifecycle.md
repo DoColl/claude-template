@@ -36,13 +36,13 @@ The rule is the workflow's. A merge by hand follows the ruleset: require a pull 
 
 ### Triggers
 
-`pr-lifecycle.yml` runs on `workflow_run` (the end of a signal, of the approval relay, or of a run on the default branch) and `workflow_dispatch` (a pass on one pull request, by hand). Both run the file as the default branch holds it, and the job checks out the default branch: a pull request cannot change what runs. A review does not start a workflow_run, so `pr-lifecycle-approval.yml`, a relay with no permission and one `echo`, runs on `pull_request_review` and its end starts a pass. It runs with the pull request's copy: a pull request may change it, which changes nothing, since pr-lifecycle uses only the pull request it names and reads it again.
+`pr-lifecycle.yml` runs on `workflow_run` (the end of a signal, of the approval relay, or of a run on the default branch) and `workflow_dispatch` (a pass on one pull request, by hand). `workflow_run` runs the file as the default branch holds it; a pass by hand runs the copy of the branch it is started on, so the pass job refuses one started on any other branch; and every job checks out the default branch: a pull request cannot change what runs. A review does not start a workflow_run, so `pr-lifecycle-approval.yml`, a relay with no permission and one `echo`, runs on `pull_request_review` and its end starts a pass. It runs with the pull request's copy: a pull request may change it, which changes nothing, since pr-lifecycle uses only the pull request it names and reads it again.
 
-One pass per head runs at a time, none cancelled: the second finds what the first did.
+One pass per head runs at a time: the second finds what the first did. A pass started by a run named after a head (`by: 'title'`) gets a group of its own: that run ran on the default branch's commit, shared by every pull request, and a group keeps one waiting run and cancels the one before.
 
 ### After the merge
 
-In the job that merged, and only after the merge call succeeded:
+In the job that merged, and only after the merge call succeeded. Just before it, the reviews are read again: a change request or a dismissal given since the first read holds the merge. Once merged, the merged commit is handed to the dispatch job at once, and a step below that fails is a warning to finish by hand, never an error that skips the others:
 
 - **The branch** is deleted where the repository deletes merged branches, when its name is plain, it is not the default branch, no open pull request uses it as head or base, it is not protected, and it still points at the merged head.
 - **The issues** the pull request closes (`Closes #n`) are closed, with a comment: a merge by the workflow token does not close them.
@@ -51,19 +51,24 @@ In the job that merged, and only after the merge call succeeded:
 
 ### A red default branch
 
-A run of a `postMergeDispatch` workflow on the default branch, from a push or a dispatch, that fails opens one issue, `<workflow> is red on <branch>`, labelled `main-red` and assigned to the repository owner, with the run's link and nothing else; the next green run closes it. GitHub emails a failure to whoever started the run, here the workflow token: nobody.
+A run of a `postMergeDispatch` workflow on the default branch, from a push or a dispatch, that fails opens one issue, `<workflow> is red on <branch>`, labelled `main-red` and assigned to the repository owner, with the run's link and nothing else; the next green run closes it. Runs end out of order: only the newest completed run of that workflow on the default branch opens or closes it. GitHub emails a failure to whoever started the run, here the workflow token: nobody.
 
 ## Limits
 
 - `contents: write` lets the job token push wherever no ruleset forbids it, and `pull-requests: write` and `issues: write` let it edit and comment. The script uses the calls of its `WRITES` list only, which its self-test holds; a pull request that edits the script, its test and the guard together defeats that, as for any guard on text. Review of those files covers it.
 - A pass costs a runner minute in a private repository: one per signal's end, per review, per run on the default branch.
+- **A title signal is as trustworthy as its run name.** A run counts for a head when its `run-name` holds that head's full commit. A workflow of your own given `by: 'title'` must put `github.event.workflow_run.head_sha` there and nothing a person writes (a branch name, a title), or it could name another pull request's head.
+- **Who wrote a commit cannot approve it.** An admin who clicks GitHub's "Update branch" authors the merge commit it makes, and their approval of the new head does not count: another admin approves, or the branch is updated from a clone by its author.
+- **One page.** The files, commits and reviews of a pull request, and the runs of a title signal since its head commit, are read on one page of 100: past that, every pass fails, red and named in its log, and the pull request is lifted and merged by hand.
+- `MANUAL_MERGE_RE` is read as `grep -E` reads it, case included; POSIX classes (`[[:digit:]]`) and word anchors are refused, since this script would read them otherwise.
+- `auto-merge` merges too: PL-5 is red while both are installed, `init --all` included, until a later release gives this module the unattended merge.
 - Not judged: commit statuses (the older API), checks of apps, a pull request opened ready while another is ready with the queue on (it stays ready).
 
 ## Guards
 
 `scripts/guards.d/39-pr-lifecycle.sh`:
 
-- **PL-1** — `pr-lifecycle.yml`: `workflow_run` and `workflow_dispatch` only; `permissions: {}` at the top; per job, pass — `contents`, `pull-requests`, `issues` write, `actions` read —, dispatch — `contents` read, `actions` write —, main — `contents` read, `issues` write; `actions/checkout` only, of the default branch, with `persist-credentials: false`; `node scripts/pr-lifecycle.mjs pass|dispatch|main` only; the pass job refuses a run from another repository; no secret.
+- **PL-1** — `pr-lifecycle.yml`: `workflow_run` and `workflow_dispatch` only; `permissions: {}` at the top; per job, pass — `contents`, `pull-requests`, `issues` write, `actions` read —, dispatch — `contents` read, `actions` write —, main — `contents` read, `issues` write, `actions` read; `actions/checkout` only, each with `ref:` the default branch and `persist-credentials: false`; `node scripts/pr-lifecycle.mjs pass|dispatch|main` only; the pass job refuses a run from another repository and a pass by hand on another branch; no secret.
 - **PL-2** — `pr-lifecycle-approval.yml`: `pull_request_review` only, no permission, action, secret or expression.
 - **PL-3** — the self-test: decisions, settings, and the list of every write the script can make.
 - **PL-4** — the settings against the workflows: signals and `postMergeDispatch` exist and are listened to, the latter have `workflow_dispatch`, every push workflow is placed.
