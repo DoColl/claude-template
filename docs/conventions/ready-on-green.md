@@ -65,7 +65,7 @@ What follows:
 
 ### A session still at work
 
-A session opens its pull request early, so that the other sessions see what it holds, and may still have work to do on it: a review running, a commit to come. Green CI on its first commit is not that work done, and a lifted draft reads as mergeable. A pull request was once merged while the session that wrote it was still reviewing it.
+A session runs its reviews before it opens its pull request: every push to an open pull request runs the workflows again, and costs. The label marks the pull requests a session is at work on, so that sessions working in parallel do not undo each other's changes; a pull request opened before the work is done — a container that may end first, a branch other sessions must see — carries it, and may still have work to come: a review running, a commit to come. Green CI on its first commit is not that work done, and a lifted draft reads as mergeable. A pull request was once merged while the session that wrote it was still reviewing it.
 
 Such a session labels its pull request `session-active` when it opens it, and the workflow leaves the draft alone whatever CI says, with a notice in its log. When its work is done — its last commit pushed, its own checks over —, the session removes the label. What follows depends on the CI workflow:
 

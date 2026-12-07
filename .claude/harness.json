@@ -188,7 +188,7 @@
     },
     "docs/conventions/ready-on-green.md": {
       "module": "ready-on-green",
-      "sha256": "2d35360ffd533e85e4648b18c769dffb8207a73f92b74147d4d6101ffe8197b5"
+      "sha256": "529d43adaf4d7e14c289918be6f6ca84a790f06d7f0736b9d5b7d2fccd417f67"
     },
     "scripts/guards.d/41-ready-on-green.sh": {
       "module": "ready-on-green",
@@ -220,11 +220,11 @@
     },
     ".github/workflows/eco-design.yml": {
       "module": "eco-design",
-      "sha256": "d9e7824012cbb9d7fec2d3c70c50fd79de55e9141bd6accf1a4055c059e418f4"
+      "sha256": "219ad2d947bbeadd27ea85860ddcc0cdf326ab7b9262096534b6ec7878d7a1f7"
     },
     "docs/conventions/eco-design.md": {
       "module": "eco-design",
-      "sha256": "fb0cff3931e4b804568d2b9a6eef921241c8f90bfbc8dedb5fe1e5304dceeb36"
+      "sha256": "fbc642231d33f4777a08f9d5027c13aa5e8164e4b850c7bbb1b043221d1da1f8"
     },
     "scripts/eco-design-audit.mjs": {
       "module": "eco-design",

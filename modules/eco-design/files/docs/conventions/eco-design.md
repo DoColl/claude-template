@@ -27,6 +27,8 @@ On every pull request, `eco-design.yml`:
 
 A manual run (`workflow_dispatch`) audits every tracked file of the branch instead: the inventory of the debt already there. It fails on nothing.
 
+A draft labelled `session-active` — a session still at work on it — is not audited on each push: the job is skipped. It runs once when the label comes off, or when the draft is lifted by hand. Taking another label off runs nothing. The reviews of a change are best run before its pull request is opened, so that what it pushes is audited once.
+
 The job holds `contents: read` and no secret: the audit is third-party code running on files a pull request wrote.
 
 ### What counts as new
