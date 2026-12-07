@@ -37,6 +37,12 @@ const STALE_PR_HOURS = 48;
 const HOLD_LABEL = 'session-active';
 const STALE_HOLD_HOURS = 48;
 const STALE_ALERT_DAYS = 7;
+// A workflow run still queued or running after this long is stuck: GitHub
+// does not end it, and a run in a concurrency group holds the next one back.
+const STUCK_RUN_MINUTES = 30;
+// The issue pr-lifecycle opens while a workflow it starts after a merge is red
+// on the default branch.
+const RED_LABEL = 'main-red';
 const DEADLINE_SOON_DAYS = 7;
 
 // A path pattern of a workflow trigger, in the subset the digest reads: ASCII
@@ -131,15 +137,17 @@ export function readTestRe(autoMergeYml) {
 }
 
 /**
- * { gateRe, docsRe, testRe, autoMerge }: read from auto-merge.yml when that
- * workflow is installed (and it throws if the file lost a declaration),
- * built-in otherwise.
+ * { gateRe, docsRe, testRe, autoMerge, lifecycle }: read from auto-merge.yml
+ * when that workflow is installed (and it throws if the file lost a
+ * declaration), built-in otherwise. `lifecycle`: pr-lifecycle.yml is
+ * installed, which lifts drafts and merges on an admin's approval.
  */
 export function loadRules(dir = join(ROOT, '.github/workflows')) {
   const file = join(dir, 'auto-merge.yml');
-  if (!existsSync(file)) return { gateRe: new RegExp(DEFAULT_GATE_RE, 'i'), docsRe: new RegExp(DEFAULT_DOCS_RE), testRe: null, autoMerge: false };
+  const lifecycle = existsSync(join(dir, 'pr-lifecycle.yml'));
+  if (!existsSync(file)) return { gateRe: new RegExp(DEFAULT_GATE_RE, 'i'), docsRe: new RegExp(DEFAULT_DOCS_RE), testRe: null, autoMerge: false, lifecycle };
   const yml = readFileSync(file, 'utf8');
-  return { gateRe: readGateRe(yml), docsRe: new RegExp(DEFAULT_DOCS_RE), testRe: readTestRe(yml), autoMerge: true };
+  return { gateRe: readGateRe(yml), docsRe: new RegExp(DEFAULT_DOCS_RE), testRe: readTestRe(yml), autoMerge: true, lifecycle };
 }
 
 /** One path pattern of a workflow trigger as a regular expression source. */
@@ -362,7 +370,7 @@ export function freezeLines(register, now, lags = new Map()) {
  * `autoMerge`: auto-merge.yml is installed (green PRs are expected to merge on
  * their own). `hasCi`: a CI workflow exists (a run is expected on every PR).
  */
-export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, hasCi = true, ciFilters = true }, now) {
+export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, lifecycle = false, hasCi = true, ciFilters = true }, now) {
   const ageH = (now - new Date(pr.createdAt)) / HOUR;
   const { files } = pr;
   // A CI workflow that still filters its triggers skips docs-only PRs: no run
@@ -395,6 +403,14 @@ export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, aut
 
   // Green, or no CI by design, from here: only stale PRs are worth a line.
   if (ageH < STALE_PR_HOURS) return null;
+  // pr-lifecycle lifts a draft once every signal is green, and merges on an
+  // admin's approval of the head, whatever the paths: a stale one is held by
+  // a signal, a person or a refused merge, and its last run says which.
+  if (lifecycle && !autoMerge) {
+    return pr.draft
+      ? 'still a draft: a signal is not green, or a person lifts it — see the last `pr-lifecycle.yml` run'
+      : 'ready: waits for an admin\'s approval of its head, or GitHub refused the merge — see the last `pr-lifecycle.yml` run, merge by hand';
+  }
   if (gated) return 'merge by hand (Claude instruction files)';
   if (!hasCi) return 'no CI workflow to wait for: merge it or close it';
   // Without auto-merge.yml nothing merges on its own: a green PR simply waits.
@@ -419,8 +435,20 @@ export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, aut
   return 'CI green but not merged: check `auto-merge.yml`';
 }
 
+/** The lines of the runs still queued or running past STUCK_RUN_MINUTES, oldest first. */
+export function stuckLines(runs, now, repo) {
+  return (runs ?? [])
+    .filter((r) => r.status !== 'completed' && (now - new Date(r.createdAt)) / 60000 >= STUCK_RUN_MINUTES)
+    .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+    .map((r) => {
+      const h = Math.floor((now - new Date(r.createdAt)) / HOUR);
+      const age = h >= 1 ? `${h} h` : `${Math.floor((now - new Date(r.createdAt)) / 60000)} min`;
+      return `- [ ] \`${safeText(r.name, 60)}\` ${r.status} for ${age} — ${r.url} (if cancelling does not end it: \`gh api -X POST repos/${repo}/actions/runs/${r.id}/force-cancel\`)`;
+    });
+}
+
 /** Pure: data in, { count, markdown } out. */
-export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, hasCi = true, ciFilters = true, freezes = null, lags = new Map() }) {
+export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, lifecycle = false, hasCi = true, ciFilters = true, freezes = null, lags = new Map(), stuck = [], redIssues = [], repo = 'OWNER/REPO' }) {
   const sections = [];
   let count = 0;
   const section = (title, lines) => {
@@ -432,7 +460,7 @@ export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, ga
   const ageD = (d) => Math.floor((now - new Date(d)) / DAY);
 
   section('Pull requests', prs.flatMap((pr) => {
-    const why = prReason(pr, { gateRe, docsRe, testRe, ciAlso, autoMerge, hasCi, ciFilters }, now);
+    const why = prReason(pr, { gateRe, docsRe, testRe, ciAlso, autoMerge, lifecycle, hasCi, ciFilters }, now);
     return why ? [item(pr.number, pr.title, `— ${why} (${ageD(pr.createdAt)} d)`)] : [];
   }));
 
@@ -440,6 +468,8 @@ export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, ga
   if (mainCi?.conclusion && mainCi.conclusion !== 'success') {
     runLines.push(`- [ ] latest CI run on \`${DEFAULT_BRANCH}\`: **${mainCi.conclusion}** — ${mainCi.url}`);
   }
+  // The issues pr-lifecycle opened: each names a workflow red on the default branch.
+  for (const i of redIssues) runLines.push(item(i.number, i.title, `(open for ${ageD(i.createdAt)} d)`));
   for (const { workflow, maxAgeDays, lastRun, createdAt } of schedules) {
     const age = lastRun && ageD(lastRun.createdAt);
     // A workflow GitHub first saw less than its slack ago may not have reached
@@ -454,6 +484,7 @@ export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, ga
     if (msg) runLines.push(`- [ ] \`${workflow}\`: ${msg}`);
   }
   section('Scheduled runs', runLines);
+  section(`Runs not finished after ${STUCK_RUN_MINUTES} min`, stuckLines(stuck, now, repo));
 
   section(`Dependabot alerts untriaged for ${STALE_ALERT_DAYS} days`, alerts
     .filter((a) => ageD(a.createdAt) >= STALE_ALERT_DAYS)
@@ -567,6 +598,16 @@ async function collectPr(gh, p, ciFile) {
   };
 }
 
+/** Every run of the repository still queued or running (a page each: past 100, the oldest are what matters, and they come last). */
+async function unfinishedRuns(gh) {
+  const out = [];
+  for (const status of ['queued', 'in_progress', 'waiting', 'pending', 'requested']) {
+    const { data } = await gh.call('GET', `/actions/runs?status=${status}&per_page=100`);
+    for (const r of data.workflow_runs ?? []) out.push({ id: r.id, name: r.name ?? r.path ?? '', status: r.status, createdAt: r.created_at, url: r.html_url });
+  }
+  return out;
+}
+
 /** Latest completed CI run of the default branch itself: not a pull_request run from a fork branch of the same name. */
 async function mainCiRun(gh, repo, ciFile) {
   const { data } = await gh.call('GET', `/actions/workflows/${ciFile}/runs?branch=${encodeURIComponent(DEFAULT_BRANCH)}&status=completed&per_page=20`);
@@ -636,13 +677,15 @@ async function collect(gh, repo, now) {
   const ciFile = ciWorkflowFile(CI_WORKFLOW); // null: no workflow carries that name
   const watched = scheduledWorkflows().filter((w) => w !== SELF);
 
-  const [prs, alertIssues, deadlineIssues, lastRuns, mainCi, created] = await Promise.all([
+  const [prs, alertIssues, deadlineIssues, lastRuns, mainCi, created, stuck, redIssues] = await Promise.all([
     gh.all('/pulls?state=open&per_page=100').then((open) => mapLimit(open, 4, (p) => collectPr(gh, p, ciFile))),
     openIssues(gh, 'dependabot-alert'),
     openIssues(gh, DEADLINE_LABEL),
     mapLimit(watched, 4, (w) => latestRun(gh, w, 'event=schedule')),
     ciFile ? mainCiRun(gh, repo, ciFile) : null,
     mapLimit(watched, 4, (w) => workflowCreated(gh, w)),
+    unfinishedRuns(gh),
+    rules.lifecycle ? openIssues(gh, RED_LABEL) : [],
   ]);
 
   const freezes = loadFreezes();
@@ -658,6 +701,9 @@ async function collect(gh, repo, now) {
       workflow, maxAgeDays: MAX_AGE_DAYS[workflow] ?? DEFAULT_MAX_AGE_DAYS, lastRun: lastRuns[k], createdAt: created[k],
     })),
     mainCi,
+    stuck,
+    redIssues: redIssues.map((i) => ({ number: i.number, title: i.title, createdAt: i.created_at })),
+    repo,
     ...rules,
     ciAlso: ciAlsoOrWarn(),
     ciFilters: loadCiFilters(),

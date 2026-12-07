@@ -218,7 +218,7 @@
     },
     "docs/conventions/weekly-digest.md": {
       "module": "weekly-digest",
-      "sha256": "4aa36946831b742be760ee4afa91a8aac5f9c7321dd0d73febe07dea434acc20"
+      "sha256": "6e476a139c00959571cc05c21fea78bcdcb49ea0d46df93b94ca24ec458154a0"
     },
     "scripts/guards.d/42-weekly-digest.sh": {
       "module": "weekly-digest",
@@ -230,11 +230,11 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "e061cfbc52bef9eb1a1cee57228d47324647fca5062e61cec88f8b68af6de62c"
+      "sha256": "91e9eda4d155a0c3b57e9c4f8f58637832b0410f585e4c5e5aa310b9b57f4a5a"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "a448fda09d035bf46639092ee89f0c0922c6e96e325aadee1b263a6dab4a3a8c"
+      "sha256": "cb109144bcd58585f0a58690577dd265abe1f4039ff6ed633b2c9f2673e29f8e"
     },
     ".claude/rules/openspec.md": {
       "module": "openspec",

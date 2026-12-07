@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildDigest, prReason, parseDeadline, safeText, readGateRe, readTestRe, hasSchedule,
-  scheduledWorkflows, loadRules, workflowName, ciWorkflowFile, checkConfig, readCiAlso, ciAlsoRe, loadCiAlso, readCiFilters,
+  scheduledWorkflows, stuckLines, loadRules, workflowName, ciWorkflowFile, checkConfig, readCiAlso, ciAlsoRe, loadCiAlso, readCiFilters,
   DEFAULT_DOCS_RE, MAX_AGE_DAYS, SELF, DEFAULT_BRANCH, CI_WORKFLOW,
   loadFreezes, freezeLines, lockedMajor, latestMajor, freezeDir, FREEZES,
 } from './weekly-digest.mjs';
@@ -86,6 +86,9 @@ test('the project\'s PROJECT_GATE_RE is read with the kit\'s pattern', () => {
 test('rules: built-in without auto-merge.yml, read from it when installed, loud when it lost a declaration', () => inTmp((dir) => {
   const builtin = loadRules(dir);
   assert.equal(builtin.autoMerge, false);
+  assert.equal(builtin.lifecycle, false);
+  writeFileSync(join(dir, 'pr-lifecycle.yml'), 'name: PR lifecycle\n');
+  assert.equal(loadRules(dir).lifecycle, true, 'pr-lifecycle.yml is installed');
   isDocs(builtin.docsRe);
   isGate(builtin.gateRe);
   assert.ok(builtin.gateRe.test('.githooks/pre-push'));
@@ -307,6 +310,28 @@ test('PR reasons without auto-merge.yml: a green PR simply waits for a merge', (
   }
 });
 
+test('PR reasons with pr-lifecycle: a stale green pull request is a draft a signal holds, or a ready one waiting for an approval', () => {
+  const lc = { ...res, autoMerge: false, lifecycle: true };
+  assert.match(prReason(pr({ draft: true }), lc, now), /still a draft.*pr-lifecycle\.yml/);
+  assert.match(prReason(pr({ draft: false }), lc, now), /approval of its head.*merge by hand/);
+  assert.match(prReason(pr({ draft: false, files: ['CLAUDE.md'] }), lc, now), /approval of its head/, 'no hand merge for instruction files: an approval merges them');
+  assert.equal(prReason(pr({ createdAt: daysAgo(1) }), lc, now), null, 'not stale yet');
+  assert.match(prReason(pr({ ci: { status: 'completed', conclusion: 'failure' } }), lc, now), /failure/, 'red CI is said as before');
+  assert.match(prReason(pr({}), { ...lc, autoMerge: true }, now), /auto-merge/, 'beside auto-merge, its reasons stand');
+});
+
+test('runs not finished: listed past 30 minutes, oldest first, with the force-cancel call', () => {
+  const runs = [
+    { id: 1, name: 'CI', status: 'in_progress', createdAt: new Date(now - 3 * 3600e3).toISOString(), url: 'u1' },
+    { id: 2, name: 'Security', status: 'queued', createdAt: new Date(now - 40 * 60e3).toISOString(), url: 'u2' },
+    { id: 3, name: 'Weekly digest', status: 'in_progress', createdAt: new Date(now - 60e3).toISOString(), url: 'u3' },
+  ];
+  const lines = stuckLines(runs, now, 'acme/app');
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /`CI` in_progress for 3 h — u1 .*repos\/acme\/app\/actions\/runs\/1\/force-cancel/);
+  assert.match(lines[1], /`Security` queued for 40 min/);
+});
+
 test('PR reasons without a CI workflow: no run is expected, age and conflicts only', () => {
   const noCi = { ...res, hasCi: false };
   assert.equal(prReason(pr({ ci: null, createdAt: daysAgo(1) }), noCi, now), null);
@@ -375,6 +400,13 @@ test('digest: empty, then one item per section', () => {
   assert.match(d.markdown, /skipped cron/);
   assert.match(d.markdown, /#8 no date — label `deadline` without a `Due: YYYY-MM-DD` line/);
   assert.doesNotMatch(d.markdown, /No workflow named/);
+
+  // pr-lifecycle's red issues and the stuck runs are items too.
+  const more = buildDigest({ ...base, lifecycle: true, redIssues: [{ number: 21, title: '.github/workflows/ci.yml is red on main', createdAt: daysAgo(1) }],
+    stuck: [{ id: 4, name: 'CI', status: 'queued', createdAt: daysAgo(1), url: 'u' }], repo: 'acme/app' });
+  assert.equal(more.count, 2);
+  assert.match(more.markdown, /#21 \.github\/workflows\/ci\.yml is red on main \(open for 1 d\)/);
+  assert.match(more.markdown, /### Runs not finished after 30 min \(1\)/);
 
   // Without a CI workflow the digest says what it could not look at; no line is added to the count.
   const blind = buildDigest({ ...full, hasCi: false, mainCi: null });
