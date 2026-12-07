@@ -211,13 +211,16 @@ jobs:
       # A pull request that changes what the kit guarantees carries its OpenSpec
       # change, synced and archived (openspec/config.yaml says when one is
       # required; the change is archived before session-active comes off).
-      # What counts: a guard a module ships, a workflow a module ships except
-      # a change of `uses:` pins alone, bin/harness.mjs, bin/release.mjs, a
-      # module added or removed; never a guard's own dependency pins. Then, for
-      # every change the pull request archives: its id is the slug of a
-      # changelog fragment it adds, its tasks are all checked, and every spec
-      # it carries a delta for changes in openspec/specs/ in the same pull
-      # request. A change left in flight under openspec/changes/ fails too.
+      # What counts: a script, hook or workflow a module ships, lib/,
+      # bin/harness.mjs, bin/release.mjs, a module added or removed. Tests do
+      # not count, nor pins: an npm lockfile, a package.json whose changed
+      # lines are dependency versions, a workflow whose changed lines are
+      # `uses:` pins of the same actions. A pin bumped by hand inside a script
+      # counts: its change declares skip_specs. Then, for every change the
+      # pull request archives: its id is the slug of a changelog fragment it
+      # adds, its tasks are all checked, and every spec it carries a delta for
+      # changes in openspec/specs/ in the same pull request. An archived
+      # change is never edited, and none is left in flight.
       # The same merge commit as the step above, no value of the event in the
       # script, names printed indented. test/install.test.mjs runs this script
       # on a table of pull requests.
@@ -231,16 +234,21 @@ jobs:
           fi
           changed() { git diff --no-renames --name-only 'HEAD^1' HEAD "$@"; }
           indent() { sed 's/^/  /'; }
-          # 0 when every changed line of the file is a `uses:` line and the
-          # actions named are the same on both sides: a pin bump.
+          # 0 when every changed line of the file is a pin and the same things
+          # are pinned on both sides: `uses:` lines naming the same actions
+          # (workflows), `"name": "<version>"` lines naming the same packages
+          # (package.json).
           pins_only() {
-            git diff --no-renames -U0 'HEAD^1' HEAD -- "$1" | awk '
+            git diff --no-renames -U0 'HEAD^1' HEAD -- "$2" | awk -v kind="$1" '
               /^@@/ { hunk = 1; next }
               !hunk || !/^[+-]/ { next }
               {
                 line = substr($0, 2)
-                if (line !~ /^[[:space:]]*(- )?uses:[[:space:]]/) { other = 1; next }
-                sub(/^[[:space:]]*(- )?uses:[[:space:]]*/, "", line); sub(/@.*/, "", line)
+                if (kind == "uses" && line ~ /^[[:space:]]*(- )?uses:[[:space:]]/) {
+                  sub(/^[[:space:]]*(- )?uses:[[:space:]]*/, "", line); sub(/@.*/, "", line)
+                } else if (kind == "npm" && line ~ /^[[:space:]]*"[^"]+":[[:space:]]*"[~^]?[0-9][^"]*",?[[:space:]]*$/) {
+                  sub(/^[[:space:]]*"/, "", line); sub(/".*/, "", line)
+                } else { other = 1; next }
                 n[line] += (substr($0, 1, 1) == "+") ? 1 : -1; seen = 1
               }
               END {
@@ -252,22 +260,29 @@ jobs:
           guaranteed=""
           while IFS= read -r f; do
             case "$f" in
-              modules/*/files/scripts/guards.d/*/package.json | modules/*/files/scripts/guards.d/*/package-lock.json) ;;
-              modules/*/files/scripts/guards.d/*) guaranteed+="$f"$'\n' ;;
-              modules/*/files/.github/workflows/*) pins_only "$f" || guaranteed+="$f"$'\n' ;;
-              bin/harness.mjs | bin/release.mjs) guaranteed+="$f"$'\n' ;;
+              modules/*/files/*.test.mjs | modules/*/files/*/package-lock.json) ;;
+              modules/*/files/*/package.json) pins_only npm "$f" || guaranteed+="$f"$'\n' ;;
+              modules/*/files/.github/workflows/*) pins_only uses "$f" || guaranteed+="$f"$'\n' ;;
+              modules/*/files/scripts/* | modules/*/files/.claude/hooks/* | modules/*/files/.githooks/*) guaranteed+="$f"$'\n' ;;
+              lib/* | bin/harness.mjs | bin/release.mjs) guaranteed+="$f"$'\n' ;;
             esac
           done < <(changed)
           while IFS= read -r f; do
             [[ "$f" =~ ^modules/[^/]+/module\.json$ ]] && guaranteed+="$f"$'\n'
           done < <(changed --diff-filter=AD)
           archived=$(changed --diff-filter=A -- openspec/changes/archive | sed -E -n 's#^openspec/changes/archive/([^/]+)/.+#\1#p' | sort -u)
-          in_flight=$(changed --diff-filter=AM -- openspec/changes | grep -v '^openspec/changes/archive/' || true)
+          in_flight=$(git ls-tree -r --name-only HEAD -- openspec/changes | grep -v '^openspec/changes/archive/' || true)
+          rewritten=$(changed --diff-filter=MD -- openspec/changes/archive)
           fragments=$(changed --diff-filter=A -- changes | sed -E -n 's#^changes/([^/]+)\.md$#\1#p')
           specs=$(changed -- openspec/specs)
           if [ -n "$in_flight" ]; then
             echo "::error::A change is left in flight under openspec/changes/: sync its deltas into openspec/specs/, then archive it (openspec archive), in this pull request."
             printf '%s\n' "$in_flight" | indent
+            errors=1
+          fi
+          if [ -n "$rewritten" ]; then
+            echo "::error::An archived change is edited or removed: an archive records what was decided, a new change revises it."
+            printf '%s\n' "$rewritten" | indent
             errors=1
           fi
           if [ -n "$guaranteed" ]; then
@@ -294,7 +309,10 @@ jobs:
               printf '%s\n' "$fragments" | indent
               errors=1
             fi
-            if git cat-file -e "HEAD:$dir/tasks.md" 2>/dev/null && git show "HEAD:$dir/tasks.md" | grep -E -q '^[[:space:]]*[-*] \[ \]'; then
+            # Read whole first: grep -q stopping early would break the pipe
+            # and, under pipefail, pass a change with tasks left.
+            tasks=$(git show "HEAD:$dir/tasks.md" 2>/dev/null || true)
+            if grep -E -q '^[[:space:]]*[-*] \[ \]' <<< "$tasks"; then
               echo "::error::An archived change has unchecked tasks in its tasks.md: finish them, or remove the ones it no longer needs, before archiving."
               errors=1
             fi

@@ -696,13 +696,17 @@ test("CI: a pull request that changes what the kit guarantees archives its OpenS
   const script = step[1].replace(/^ {10}/gm, "");
   assert.doesNotMatch(script, /\$\{\{/, "no expression in the script");
   const workflow = "on: push\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@1111 # v1\n        with:\n          persist-credentials: false\n      - run: echo a\n";
-  const pr = (change) => {
+  const npm = '{\n  "private": true,\n  "scripts": { "x": "y" },\n  "dependencies": {\n    "tool": "1.2.3"\n  }\n}\n';
+  const pr = (change, base = () => {}) => {
     const dir = tmp("harness-ci-openspec-");
     const git = (...args) => { const r = run(dir, "git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args]); assert.equal(r.status, 0, output(r)); };
     write(dir, "modules/x/module.json", "{}\n"); write(dir, "modules/x/files/scripts/guards.d/10-x.sh", "a\n");
     write(dir, "modules/x/files/scripts/guards.d/10-x/package-lock.json", "{}\n"); write(dir, "modules/x/files/.github/workflows/w.yml", workflow);
     write(dir, "bin/harness.mjs", "a\n"); write(dir, "bin/record-tool-output.mjs", "a\n"); write(dir, "docs/a.md", "a\n");
     write(dir, "openspec/specs/s/c/spec.md", "a\n"); write(dir, "openspec/changes/archive/2026-01-01-old/tasks.md", "- [ ] left\n");
+    write(dir, "lib/a.mjs", "a\n"); write(dir, "modules/x/files/scripts/y.mjs", "a\n"); write(dir, "modules/x/files/scripts/y.test.mjs", "a\n");
+    write(dir, "modules/x/files/.claude/hooks/h.mjs", "a\n"); write(dir, "modules/x/files/scripts/guards.d/10-x/package.json", npm);
+    base(dir);
     git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "base");
     git("checkout", "-qb", "topic"); change(dir); git("add", "-A"); git("commit", "-qm", "the pull request");
     git("checkout", "-q", "main"); write(dir, "docs/b.md", "b\n"); git("add", "-A"); git("commit", "-qm", "main moves");
@@ -725,6 +729,8 @@ test("CI: a pull request that changes what the kit guarantees archives its OpenS
     ["a guard and its change, synced and archived", 0, (d) => { guard(d); archive(d); }],
     ["a guard and a change with skip_specs and no delta", 0, (d) => { guard(d); archive(d, { delta: false }); }],
     ["a shipped workflow's pin bumped", 0, swap("@1111 # v1", "@2222 # v2")],
+    ["a guard's dependency version bumped", 0, (d) => write(d, "modules/x/files/scripts/guards.d/10-x/package.json", npm.replace("1.2.3", "1.3.0"))],
+    ["a module's script test", 0, (d) => write(d, "modules/x/files/scripts/y.test.mjs", "b\n")],
     ["a guard's dependency pins", 0, (d) => write(d, "modules/x/files/scripts/guards.d/10-x/package-lock.json", "{\"b\":1}\n")],
     ["a module.json edited", 0, (d) => write(d, "modules/x/module.json", "{\"a\":1}\n")],
     ["a script of bin/ that is not a command", 0, (d) => write(d, "bin/record-tool-output.mjs", "b\n")],
@@ -736,6 +742,13 @@ test("CI: a pull request that changes what the kit guarantees archives its OpenS
     ["a shipped workflow's pin bumped and a step changed", 1, (d) => write(d, "modules/x/files/.github/workflows/w.yml", workflow.replace("@1111 # v1", "@2222 # v2").replace("echo a", "echo b"))],
     ["a shipped workflow's action swapped behind a pin", 1, swap("actions/checkout@1111 # v1", "other/checkout@2222 # v2")],
     ["a shipped workflow's step added next to a pin bump", 1, swap("@1111 # v1\n", "@2222 # v2\n      - uses: other/x@3333 # v1\n")],
+    ["a guard's dependency swapped", 1, (d) => write(d, "modules/x/files/scripts/guards.d/10-x/package.json", npm.replace('"tool": "1.2.3"', '"other": "1.2.3"'))],
+    ["a guard's package.json script changed", 1, (d) => write(d, "modules/x/files/scripts/guards.d/10-x/package.json", npm.replace('"x": "y"', '"x": "z"'))],
+    ["a module's script outside guards.d", 1, (d) => write(d, "modules/x/files/scripts/y.mjs", "b\n")],
+    ["a module's hook", 1, (d) => write(d, "modules/x/files/.claude/hooks/h.mjs", "b\n")],
+    ["lib/ without a change", 1, (d) => write(d, "lib/a.mjs", "b\n")],
+    ["an archived change edited", 1, (d) => write(d, "openspec/changes/archive/2026-01-01-old/tasks.md", "- [x] left\n")],
+    ["a change archived with an unchecked task early in a long tasks.md", 1, (d) => { guard(d); archive(d, { tasks: "- [ ] one\n" + "- [x] done\n".repeat(20000) }); }],
     ["bin/harness.mjs without a change", 1, (d) => write(d, "bin/harness.mjs", "b\n")],
     ["a module added without a change", 1, (d) => write(d, "modules/y/module.json", "{}\n")],
     ["a module removed without a change", 1, (d) => fs.unlinkSync(path.join(d, "modules/x/module.json"))],
@@ -749,6 +762,8 @@ test("CI: a pull request that changes what the kit guarantees archives its OpenS
   const none = "This pull request changes what the kit guarantees and archives no OpenSpec change";
   const expected = {
     "a change left in flight": "A change is left in flight", "a change in flight, alone": "A change is left in flight",
+    "an archived change edited": "An archived change is edited or removed",
+    "a change archived with an unchecked task early in a long tasks.md": "An archived change has unchecked tasks",
     "a change archived without a date": "An archived change's directory is not named",
     "a change whose id is not the fragment's slug": "An archived change's id is not the slug",
     "a change archived with an unchecked task": "An archived change has unchecked tasks",
@@ -760,6 +775,8 @@ test("CI: a pull request that changes what the kit guarantees archives its OpenS
     assert.equal(r.status, status, `${what}:\n${output(r)}`);
     if (status) assert.match(r.stdout, new RegExp(`^::error::${expected[what]}`, "m"), what);
   }
+  const onMain = pr((d) => write(d, "docs/a.md", "b\n"), (d) => write(d, "openspec/changes/stale/proposal.md", "## Why\n"));
+  assert.equal(onMain.status, 1, output(onMain)); assert.match(onMain.stdout, /^::error::A change is left in flight/m, "a change left in flight on the default branch fails every pull request until archived");
   assert.match(pr((d) => write(d, "modules/x/files/scripts/guards.d/::warning::x.sh", "x\n")).stdout, /^ {2}modules\/x\/files\/scripts\/guards\.d\/::warning::x\.sh$/m, "a file name is printed indented, never where the runner reads a command");
   assert.match(pr((d) => { guard(d); archive(d, { id: "::warning::x" }); }).stdout, /^ {2}2026-12-07-::warning::x$/m, "a change's name is printed indented");
   const single = tmp("harness-ci-openspec-");
