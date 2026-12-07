@@ -2,32 +2,32 @@
 # RR-1..3 — the pull request description carries a current review record,
 # a required pass skipped there carries a derogation, and the clone can start
 # the passes (docs/conventions/review-tiers.md § Details and § Checks).
-#   RR-1  the description has a `## Review record` section, and that section
-#         names the head the pull request has now: a hexadecimal token of seven
-#         characters or more that is a prefix of the head commit. A record
-#         that is missing, or that names an earlier head, is a record to
-#         write or to renew. It shows that a statement was made; it does not
-#         prove the passes were good. It fails too when another line reads
-#         as that heading (two spaces, another level, closing hashes...), or
-#         when markup above the heading is left open: the section read would
-#         not be the one the owner sees.
-#   RR-2  in that section, every pass written as not run is either one the
-#         tier does not ask for or covered by the owner's derogation, in a
-#         strict form that is refused rather than interpreted when it is
-#         written any other way:
+#   RR-1  the description shows one `## Review record` heading (outside
+#         fences and comments), and the record names the head the pull
+#         request has now: a hexadecimal token of seven characters or more
+#         that is a prefix of the head commit. A record that is missing, or
+#         that names an earlier head, is a record to write or to renew. It
+#         shows that a statement was made; it does not prove the passes were
+#         good. It fails too when another heading shows the same title (two
+#         spaces, another level, an entity, bold...), or when markup above
+#         the heading is left open: the record read would not be the one the
+#         owner sees.
+#   RR-2  the record is the last section, from its heading to the end of the
+#         description, in plain text only: ASCII letters, digits, spaces,
+#         plain punctuation and the dash, from column 0, with no markup at
+#         all. Anything else fails: a guard that interprets Markdown can
+#         always be shown a form it reads otherwise than the owner does. In
+#         it, every pass written as not run is either one the tier does not
+#         ask for or covered by the owner's derogation, in a strict form:
 #           - <pass>: not run                          a skipped pass
 #           - <pass>: not run — not required: <why>    one the tier does not ask for
 #           Derogation: <pass> — <reason> — review by YYYY-MM-DD
 #         each a block of its own (a list item, or a line after a blank
 #         line); a derogation is one line, and its pass name holds no skip
-#         words.
-#         Any other text with the skip words (not run, skipped, omitted...)
-#         counts as a skipped pass no derogation can cover. A derogation or
-#         a "not required" counts only when the whole section is plain text
-#         (no markup, no indented line) and nothing above the heading is left
-#         open: then what the guard reads is what the owner reads. The date
-#         is a day that exists, at most a year ahead; one already past is a
-#         note, never a failure (a gate does not turn red on a calendar
+#         words. Any other text with the skip words (not run, skipped,
+#         omitted...) counts as a skipped pass no derogation can cover. The
+#         date is a day that exists, at most a year ahead; one already past
+#         is a note, never a failure (a gate does not turn red on a calendar
 #         date). Which passes a tier asks for is the project's chain, not
 #         something a guard can read, and the guard cannot tell who wrote a
 #         derogation: only the owner grants one.
@@ -86,24 +86,19 @@ case "$head" in *[!0-9a-f]* | "") fail "RR-1: PR_HEAD_SHA is not a commit hash";
 # code is not special-cased: a heading shown inside a fence ends the section.
 # CRLF is one line end, and a lone CR another (as for a Markdown reader).
 unix_lines() { awk '{ sub(/\r$/, ""); gsub(/\r/, "\n"); print }'; }
-section=$(printf '%s\n' "$body" | unix_lines | awk '
-  /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/ { on = 1; next }
-  # A heading as GitHub reads one (a space, a tab or nothing after the #)
-  # ends the section only when it shows a plain title: an empty one is a rule.
-  on && /^ ? ? ?##?([ \t]|$)/ {
-    h = $0; sub(/^ *##?/, "", h)
-    while (match(h, /<!--/)) { r = substr(h, RSTART + 4); q = index(r, "-->"); if (!q) break; h = substr(h, 1, RSTART - 1) substr(r, q + 3) }
-    sub(/[ \t]+#*[ \t]*$/, "", h); sub(/^#+$/, "", h)
-    # Plain text only, with a letter or digit: an entity, a tag or a link
-    # may show nothing, and then the lines below still read as the record.
-    if (h ~ /[A-Za-z0-9]/ && h !~ /[^A-Za-z0-9 \t.,:;!?()\/*_+=%@-]/) exit
-  }
-  on { print }')
 # What a reader sees of a line, for matching words: one-line comments, tags
 # and the backslash, emphasis and code marks removed, entities decoded (a
 # letter or digit as itself, anything else a space), invisible characters
 # dropped. Lowercase input.
 STRIP_AWK='
+BEGIN {
+  words = "(not[ -]run|not (yet |been )+run|(did|does|was|were|has|have|had|is|are) ?n.?.?.?t (been |yet )*run|skipped|skipping|not performed|not executed|omitted)"
+  skip = "(^|[^a-z])" words "([^a-z]|$)"
+}
+function nskip(x,   n) { n = 0; while (match(x, skip)) { n++; x = substr(x, RSTART + RLENGTH) } return n }
+# The skip words in a line however it is written: as is, as a reader sees
+# it, and with every character but letters and spaces dropped.
+function anyskip(x,   y) { if (nskip(x) || nskip(strip(x))) return 1; y = strip(x); gsub(/[^a-z ]/, "", y); return nskip(y) > 0 }
 function hexval(h,   v, i) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; return v }
 function ent(n) { if (n == 173 || n == 847 || (n >= 8203 && n <= 8207) || (n >= 8234 && n <= 8238) || (n >= 8288 && n <= 8297) || (n >= 65024 && n <= 65039) || n == 65279) return ""
   return (n >= 48 && n <= 57) || (n >= 97 && n <= 122) || (n >= 65 && n <= 90) ? tolower(sprintf("%c", n)) : " " }
@@ -124,7 +119,7 @@ function strip(s,   r, p, o) {
 # sees them: the exact headings shown, the headings that read as one once
 # marks, spaces and case are dropped (another level, two spaces, a no-break
 # space, closing hashes, an entity, bold, a setext title, a letter from
-# another alphabet), whether the first exact heading is hidden, and whether
+# another alphabet), the line of the first exact heading shown, and whether
 # markup above it is left open (math, a block-level tag such as a folded
 # block, a processing instruction, a stray -->). A comment or fence closed
 # above the heading is fine, and so is inline text such as Map<K, V>.
@@ -135,13 +130,16 @@ heads=$(printf '%s\n' "$body" | unix_lines | awk "$STRIP_AWK"'
     # Tags that hide or fold what follows until they close.
     hide = "^(details|pre|script|style|textarea|plaintext|xmp|noscript|template|iframe|noembed|noframes|object|svg|math|select|title)$" }
   { raw = $0; l = tolower(raw); exact = (raw ~ /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/)
-    if (inf) { f = l; sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])*/, "", f); run = f; sub(/[ \t]*$/, "", run); if (run != "" && length(run) >= flen && run !~ ("[^" inf "]")) inf = ""; if (exact && !seen) { seen = 1; hidden = 1 } prev = ""; next }
-    if (inc) { if (exact && !seen) { seen = 1; hidden = 1 } p = index(l, "-->"); prev = ""; if (!p) next; inc = 0; l = substr(l, p + 3) }
-    if (exact) { vis++; if (!seen) { seen = 1; bad = open() } }
-    # Any line that shows the title counts, behind a quote, a list marker,
-    # hashes or an HTML heading tag.
+    if (inf) { f = l; sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])*/, "", f); run = f; sub(/[ \t]*$/, "", run); if (run != "" && length(run) >= flen && run !~ ("[^" inf "]")) inf = ""; prev = ""; next }
+    if (inc) { p = index(l, "-->"); prev = ""; if (!p) next; inc = 0; l = substr(l, p + 3) }
+    if (exact) { vis++; if (!at) { at = NR; bad = open() } }
+    # A skipped pass is written in the record only: skip words above it
+    # could be a record of their own, shown to the owner under another title.
+    if (!at && anyskip(l)) above++
+    # A heading that shows the title counts, behind a quote or a list
+    # marker: hashes, an HTML heading tag, a line in bold, a setext title.
     h = l; sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])*/, "", h)
-    if (looks(h)) loose++
+    if ((h ~ /^#/ || h ~ /^<h[1-6]/ || h ~ /^(\*\*|__)/) && looks(h)) loose++
     else if (h ~ /^(=+|-+)[ \t]*$/ && prev != "" && looks(prev)) loose++
     prev = (h ~ /^#/) ? "" : h
     # State for the lines below: a comment left open, a fence, math, tags.
@@ -155,6 +153,9 @@ heads=$(printf '%s\n' "$body" | unix_lines | awk "$STRIP_AWK"'
     # character at least as long. Indented code opens none.
     f = l; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
     if (l !~ /^(    |\t)/ && (f ~ /^```/ || f ~ /^~~~/)) {
+      # A fence in a quote or a list item ends with its container, which
+      # this reader does not follow: above the record, it is refused.
+      if (f != l && !at) nested = 1
       c = substr(f, 1, 1); run = f; sub("[^" c "].*$", "", run); rest = substr(f, length(run) + 1)
       if (c == "~" || index(rest, "`") == 0) { inf = c; flen = length(run); next }
     }
@@ -168,12 +169,16 @@ heads=$(printf '%s\n' "$body" | unix_lines | awk "$STRIP_AWK"'
       depth[name] += close_ ? -1 : 1
     }
   }
-  function open(   k) { if (stray || dollars % 2) return 1; for (k in depth) if (depth[k] > 0) return 1; return 0 }
+  function open(   k) { if (stray || nested || dollars % 2) return 1; for (k in depth) if (depth[k] > 0) return 1; return 0 }
   # A fence or a comment still open at the end may have hidden a heading the
   # reader sees (a quote or a list item ends it there): refused too.
-  END { print vis + 0, loose + 0, hidden + 0, (seen && !hidden) ? (bad || inf != "" || inc) + 0 : 0 }')
+  END { print vis + 0, loose + 0, at + 0, at ? (bad || inf != "" || inc) + 0 : 0, above + 0 }')
 set -- $heads
-found=$1 loose=$2 hidden=$3 before=$4
+found=$1 loose=$2 at=$3 before=$4 above=$5
+# The record: every line after the heading the reader sees, to the end of the
+# description. It is the last section, so nothing below can change it.
+section=""
+[ "$at" -gt 0 ] && section=$(printf '%s\n' "$body" | unix_lines | awk -v at="$at" 'NR > at')
 
 report() { # report <id> <problem>: a note, or a failure under enforce
   if [ "${REVIEW_RECORD:-}" = enforce ]; then
@@ -187,12 +192,12 @@ report() { # report <id> <problem>: a note, or a failure under enforce
 problem=""
 if [ "$found" -eq 0 ]; then
   problem="the description shows no \`## Review record\` section"
-elif [ "$hidden" -eq 1 ]; then
-  problem="the first \`## Review record\` heading is inside a comment or a fence: the record read would not be the one shown"
 elif [ "$found" -gt 1 ] || [ "$loose" -ne "$found" ]; then
   problem="the description has $loose line(s) that read as a review record heading, $found of them exactly \`## Review record\`: keep one, written exactly so"
+elif [ "$above" -gt 0 ]; then
+  problem="$above line(s) above \`## Review record\` say a pass was not run: a skipped pass is written in the record only, which is the last section"
 elif [ "$before" -eq 1 ]; then
-  problem="the text above \`## Review record\` holds markup left open (math, a tag that hides what follows such as a folded block, a processing instruction), or a fence or a comment is left open below it, that may hide the record: put the record first, or keep the text above it plain"
+  problem="the text above \`## Review record\` holds markup left open (math, a tag that hides what follows such as a folded block, a processing instruction, a fence in a quote or a list item), or a fence or a comment is left open below it, that may hide the record: keep the text above it plain"
 else
   named=""
   for tok in $(printf '%s\n' "$section" | tr 'A-F' 'a-f' | grep -o -E '[0-9a-f]{7,40}' || true); do
@@ -221,23 +226,20 @@ if [ "$found" -gt 0 ]; then
       last = (m == 2) ? 28 + leap(y) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
       return dd <= last
     }
-    function nskip(x,   n) { n = 0; while (match(x, skip)) { n++; x = substr(x, RSTART + RLENGTH) } return n }
     BEGIN {
-      words = "(not[ -]run|not (yet |been )+run|(did|does|was|were|has|have|had|is|are) ?n.?.?.?t (been |yet )*run|skipped|skipping|not performed|not executed|omitted)"
-      skip = "(^|[^a-z])" words "([^a-z]|$)"
       pass = "[a-z0-9/_.][a-z0-9/_.-]*( [a-z0-9/_.-]+)*"
       day = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
       ahead = (substr(today, 1, 4) + 1) substr(today, 5) # a year ahead, as a string
-      plain = (before != 1); nb = 0; cur = 0
+      plain = 1; nb = 0; cur = 0
     }
     {
       l = $0
-      gsub("\302\240|\342\200[\200-\212]|\342\200\257|\342\201\237|\343\200\200|\341\232\200", " ", l) # Unicode spaces
       if (l ~ /^[ \t]*$/) { cur = 0; next }
-      # Plain: from column 0, no heading, quote or table, and only letters,
-      # digits, spaces and punctuation that hides nothing.
-      t = l; gsub(/—|–|‘|’|“|”/, "", t)
-      if (l ~ /^[ \t#>|]/ || t ~ /[^a-z0-9 .,:;!?\047"()\/*_+=%@`-]/ || index(l, "``")) plain = 0
+      # Plain: from column 0, no heading, rule, quote or table, and only
+      # ASCII letters, digits, spaces, punctuation that hides nothing and
+      # the dash. Anything else fails: there is no markup to interpret.
+      t = l; gsub(/—|–/, "", t)
+      if (l ~ /^[ \t#>|=]/ || l ~ /^[-+*][-+* \t]*$/ || t ~ /[^a-z0-9 .,:;!?\047"()\/+=%@#-]/) plain = 0
       # Blocks: a blank line ends one; any other line goes on with the block
       # above, as it does for the reader.
       # Any list marker starts a block, as it does for the reader.
@@ -245,7 +247,6 @@ if [ "$found" -gt 0 ]; then
     }
     END {
       s = 0; d = 0; bad = 0
-      for (b = 1; b <= nb; b++) { bt = blk[b]; if (gsub(/`/, "", bt) % 2) plain = 0 }
       for (b = 1; b <= nb; b++) {
         x = blk[b]; gsub(/[ \t]+/, " ", x); sub(/ $/, "", x)
         # Skip words a mark, a tag or an entity breaks up still read as such.
@@ -289,7 +290,9 @@ if [ "$found" -gt 0 ]; then
   set -- $counts
   skipped=$1 covered=$2 undated=$3 far=$4 lapsed=$5 bad=$6 plain=$7
   missing=$((skipped - covered - undated - far))
-  if [ "$skipped" -eq 0 ] && [ "$bad" -eq 0 ]; then
+  if [ "$plain" -eq 0 ]; then
+    report RR-2 "the record is not plain text: from its heading to the end of the description, it holds only letters, digits, spaces, plain punctuation (. , : ; ! ? ' \" ( ) / + = % @ # -) and the dash —, from column 0, with no heading, rule, quote, table, code, link, emphasis or HTML. It is the last section"
+  elif [ "$skipped" -eq 0 ] && [ "$bad" -eq 0 ]; then
     ok "RR-2: no pass marked not run without a reason the tier gives"
   elif [ "$covered" -eq "$skipped" ] && [ "$bad" -eq 0 ]; then
     ok "RR-2: $skipped pass(es) not run, each with a dated Derogation: line naming it"
@@ -300,7 +303,6 @@ if [ "$found" -gt 0 ]; then
     [ "$undated" -eq 0 ] || problem="${problem:+$problem; }$undated derogation(s) with a review date that is not a day"
     [ "$far" -eq 0 ] || problem="${problem:+$problem; }$far derogation(s) with a review date more than a year ahead"
     [ "$bad" -eq 0 ] || problem="${problem:+$problem; }$bad \`Derogation:\` block(s) not in the strict form"
-    [ "$plain" -eq 1 ] || problem="${problem:+$problem; }the record holds markup, an indented line or open markup above it, so no derogation or \"not required\" counts"
     report RR-2 "$problem: write \`- <pass>: not run\`, \`- <pass>: not run — not required: <why>\` or \`Derogation: <pass> — <reason> — review by YYYY-MM-DD\`, each a block of its own, in a plain-text record"
   fi
 fi

@@ -64,7 +64,7 @@ The gate checks itself only in the obvious way: with no guard to run, it fails r
 
 - **CF-1** — no tracked text file holds a line that starts with a git conflict marker (`scripts/guards.d/10-conflict-markers.sh`, § Conflict markers).
 - **RR-1** (advisory) — the pull request description has a `## Review record` section that names the head the pull request has now; skipped unless a description is given (`scripts/guards.d/12-review-record.sh`, `docs/conventions/review-tiers.md` § Checks).
-- **RR-2** (advisory) — in that section, a pass marked "not run" says "not required" on its line or has a `Derogation:` line that names it, with a reason and a review date, all in a strict form: a pass the tier requires is skipped only by the owner (same guard, same page).
+- **RR-2** (advisory) — the record is the last section of the description, in plain ASCII text with no markup; in it, a pass marked "not run" says "not required" on its line or has a `Derogation:` line that names it, with a reason and a review date, all in a strict form: a pass the tier requires is skipped only by the owner (same guard, same page).
 - **RR-3** (a note) — outside GitHub Actions, a clone with an `origin` remote has an `origin/HEAD` that resolves, which `/security-review` needs (same guard, same page).
 - **HD-1** (advisory) — the kit-owned files that differ from the hash recorded in `.claude/harness.json` (`scripts/guards.d/91-harness-drift.sh`).
 
