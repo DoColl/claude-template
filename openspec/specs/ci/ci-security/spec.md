@@ -1,0 +1,62 @@
+# ci-security Specification
+
+## Purpose
+Every change is scanned in CI by one workflow, `.github/workflows/security.yml`, in two tiers, with scanners and actions pinned so that what runs is what was reviewed. Module `ci-security`.
+
+## Requirements
+
+### Requirement: An enforcing tier blocks merges
+`security.yml` SHALL run, on every call, gitleaks over the full history with `.gitleaks.toml`, then `./scripts/security-checks.sh` without `--offline`; it SHALL have no `push` trigger of its own, CI calling it.
+Enforced by: `test/engine.test.mjs` "every gitleaks scan…" (the config named) and "CI runs on every pull request…" (no push trigger); the rest is the workflow's structure, not tested.
+
+#### Scenario: a secret in an old commit
+- **WHEN** a commit anywhere in the history holds a secret gitleaks detects
+- **THEN** the enforcing job fails
+
+### Requirement: An advisory tier only logs
+Semgrep, Trivy and a Syft SBOM SHALL run only when the workflow runs on its own (weekly schedule, manual dispatch), never when CI calls it, and SHALL never fail the check.
+Enforced by: no test; the workflow's structure (`if: github.workflow == 'Security'`, status kept or `continue-on-error`).
+
+#### Scenario: a Semgrep finding
+- **WHEN** the advisory run finds an issue
+- **THEN** it is in the log and the run stays green
+
+### Requirement: Every action is pinned to a commit
+Every non-local `uses:` under `.github/` SHALL name a 40-character SHA or a sha256 digest (GA-1).
+Enforced by: GA-1 (`scripts/guards.d/30-github-actions.sh`, grep only).
+
+#### Scenario: a tag
+- **WHEN** a workflow uses `actions/checkout@v4`
+- **THEN** GA-1 fails
+
+### Requirement: zizmor reports nothing on the workflows
+zizmor at the pinned version SHALL report nothing on `.github/workflows/` at any severity (GA-2); it SHALL run only from an archive matching its pinned sha256, and SHALL fail in CI when it cannot run.
+Enforced by: GA-2; `test/install.test.mjs` "ci-security: GA-2 runs zizmor only from an archive that matches its pinned sha256"; `test/engine.test.mjs` "ci-security: zizmor is pinned by sha256…", "ci-security: zizmor is installed and pinned nowhere but the GA-2 guard".
+
+#### Scenario: tampered archive
+- **WHEN** the downloaded zizmor archive does not match its sha256
+- **THEN** GA-2 fails, on any machine
+
+#### Scenario: offline laptop without a cached archive
+- **WHEN** GA-2 runs with `--offline` and no cached archive
+- **THEN** it skips; with `CI` set, it fails
+
+### Requirement: Outside text cannot forge annotations
+A workflow step that prints text it does not control SHALL turn workflow commands off around it with a random token, and back on before its own annotation, on the failure path too.
+Enforced by: `test/engine.test.mjs` "steps that print outside text turn workflow commands off…".
+
+#### Scenario: a report holding `::error::`
+- **WHEN** a scanner report contains a line that looks like a workflow command
+- **THEN** the runner prints it as text
+
+### Requirement: Every ignored dependency has a dated freeze
+Each `ignore` entry of `.github/dependabot.yml` SHALL have a freeze in `scripts/dependency-freezes.json` with a reason and a review date within the bound, and each freeze an ignore entry (DF-2); the register's reader SHALL refuse shapes it does not read (DF-1); a lapsed review date SHALL be a note.
+Enforced by: DF-1 (`node --test scripts/dependency-freezes.test.mjs`), DF-2 (`scripts/guards.d/30-dependency-freezes.sh`).
+
+#### Scenario: an ignore without a freeze
+- **WHEN** `dependabot.yml` ignores a dependency that has no freeze
+- **THEN** DF-2 fails
+
+#### Scenario: a freeze past its date
+- **WHEN** a freeze's review date has passed
+- **THEN** the gate prints a note and stays green
