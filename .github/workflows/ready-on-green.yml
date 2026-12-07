@@ -66,6 +66,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MERGE_METHOD: merge
         run: |
           set -euo pipefail
           if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -93,19 +94,22 @@ jobs:
             echo "::notice::PR #${PR} comes from ${HEAD_REF}, a branch a CI Claude session wrote — its draft is lifted by hand."
             exit 0
           fi
-          if [ "$DRAFT" != "true" ]; then
-            echo "PR #${PR} is not a draft — nothing to do"
-            exit 0
-          fi
           # A session still at work on its pull request — a review running, a
           # commit to come — says so with this label: green CI on one commit
           # is not its work done. It removes the label and lifts the draft
           # itself when it is.
           if [ "$HELD" = "true" ]; then
-            echo "::notice::PR #${PR} carries the session-active label: a session is still at work on it — its draft stays."
+            echo "::notice::PR #${PR} carries the session-active label: a session is still at work on it — left as it is."
+            exit 0
+          fi
+          # A pull request opened ready (a dependency bot's, a person's) has
+          # no draft to lift: it is only taken on to turn auto-merge on.
+          if [ "$DRAFT" != "true" ] && [ "$MERGE_METHOD" = "off" ]; then
+            echo "PR #${PR} is not a draft — nothing to do"
             exit 0
           fi
           echo "pr=$PR" >> "$GITHUB_OUTPUT"
+          echo "draft=$DRAFT" >> "$GITHUB_OUTPUT"
 
       # CI is one workflow among those a pull request runs; its code owners
       # are asked for a review the moment the draft is lifted. Every check
@@ -159,6 +163,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.find-pr.outputs.pr }}
+          DRAFT: ${{ steps.find-pr.outputs.draft }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
@@ -167,8 +172,11 @@ jobs:
             echo "::notice::PR #${PR}: head moved since the validated SHA — left as is, its own run decides."
             exit 0
           fi
-          if gh pr ready "$PR"; then
-            echo "lifted=true" >> "$GITHUB_OUTPUT"
+          if [ "$DRAFT" != "true" ]; then
+            echo "PR #${PR} is not a draft: every check is green on its head."
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif gh pr ready "$PR"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::PR #${PR}: could not mark it ready — lift draft by hand."
           fi
@@ -180,7 +188,7 @@ jobs:
       # pushed, and require status checks; anywhere else it would merge
       # unread, and it is left off.
       - name: Merge on approval (GitHub's auto-merge, never a merge here)
-        if: steps.ready.outputs.lifted == 'true' && 'merge' != 'off'
+        if: steps.ready.outputs.ready == 'true' && 'merge' != 'off'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.find-pr.outputs.pr }}

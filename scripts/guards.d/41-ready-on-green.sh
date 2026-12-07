@@ -88,7 +88,7 @@ for cond in \
   n=$(grep -cF "$cond" "$W" || true)
   [ "$n" = "$jobs" ] || missing="$missing [$cond]"
 done
-ready=$(grep -cE '^\s+(if )?gh pr ready ' "$W" || true)
+ready=$(grep -cE '^\s+((el)?if )?gh pr ready ' "$W" || true)
 compared=$(grep -cF 'if [ "$HEAD" != "$HEAD_SHA" ]; then' "$W" || true)
 if [ "$jobs" -ge 1 ] && [ -z "$missing" ] && [ "$ready" -ge 1 ] && [ "$ready" = "$compared" ]; then
   ok "RG-3: the $jobs job(s) take green pull_request runs of this repository only, and lift a draft only on the validated head"
@@ -180,7 +180,7 @@ else
   held_path_at=$(grep -nF 'if [ "$rc" -gt 1 ] || [ -n "$HELD" ]; then' "$W" | head -n 1 | cut -d: -f1)
   merge_if=$(awk '/^      - name: /{n=$0} /^        if: /&&n~/Merge on approval/{print; exit}' "$W" | sed -E 's/^ +//')
   rules_at=$(grep -nF 'if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ] || [ "$BYPASS" != "false" ]; then' "$W" | head -n 1 | cut -d: -f1)
-  if [[ "$merge_if" =~ ^if:\ steps\.ready\.outputs\.lifted\ ==\ \'true\'\ \&\&\ \'(off|merge|squash|rebase)\'\ !=\ \'off\'$ ]] && [ -n "$rules_at" ] && [ "$rules_at" -lt "$mut_at" ] \
+  if [[ "$merge_if" =~ ^if:\ steps\.ready\.outputs\.ready\ ==\ \'true\'\ \&\&\ \'(off|merge|squash|rebase)\'\ !=\ \'off\'$ ]] && [ -n "$rules_at" ] && [ "$rules_at" -lt "$mut_at" ] \
      && grep -qF 'expectedHeadOid: $oid' "$W" && grep -qF -- '-f oid="$HEAD_SHA"' "$W" \
      && [ -n "$held_path_at" ] && [ "$held_path_at" -lt "$mut_at" ]; then
     ok "RG-7: auto-merge is turned on after the draft is lifted, at the validated head, where the rules require an approval"

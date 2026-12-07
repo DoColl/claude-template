@@ -1475,12 +1475,12 @@ test("ready-on-green: which draft green CI lifts, and which keep theirs — sess
   write(dir, "bin/gh", "#!/usr/bin/env bash\n# Stands in for `gh pr list … --jq FILTER`: the filter runs on the table.\nwhile [ $# -gt 0 ]; do case \"$1\" in --jq) filter=$2; shift 2 ;; *) shift ;; esac; done\nexec jq -c \"$filter\" \"$PRS\"\n", 0o755);
   const sha = "a".repeat(40);
   const pr = (number, extra = {}) => ({ number, headRefOid: sha, headRefName: `feature-${number}`, isDraft: true, labels: [], ...extra });
-  const lift = (prs) => {
+  const lift = (prs, method = "off") => {
     write(dir, "prs.json", JSON.stringify(prs)); write(dir, "output", "");
-    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, PRS: path.join(dir, "prs.json"), HEAD_SHA: sha, DEFAULT_BRANCH: "main", GITHUB_OUTPUT: path.join(dir, "output"), GH_TOKEN: "unused" };
+    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, PRS: path.join(dir, "prs.json"), HEAD_SHA: sha, DEFAULT_BRANCH: "main", GITHUB_OUTPUT: path.join(dir, "output"), GH_TOKEN: "unused", MERGE_METHOD: method };
     const r = run(dir, "bash", ["-c", script], { env });
     assert.equal(r.status, 0, output(r));
-    return { picked: /^pr=(\d+)$/m.exec(read(dir, "output"))?.[1] ?? null, log: r.stdout };
+    return { picked: /^pr=(\d+)$/m.exec(read(dir, "output"))?.[1] ?? null, draft: /^draft=(\w+)$/m.exec(read(dir, "output"))?.[1] ?? null, log: r.stdout };
   };
   const cases = [
     ["a draft, CI green", [pr(7)], "7"],
@@ -1494,7 +1494,16 @@ test("ready-on-green: which draft green CI lifts, and which keep theirs — sess
     ["no open pull request", [], null],
   ];
   for (const [what, prs, expected] of cases) assert.equal(lift(prs).picked, expected, what);
-  assert.match(lift([pr(7, { labels: [{ name: "session-active" }] })]).log, /^::notice::PR #7 carries the session-active label: a session is still at work on it — its draft stays\.$/m);
+  // With MERGE_ON_APPROVAL on, a pull request opened ready (a dependency bot's) is taken on too, to turn auto-merge on;
+  // the rest stays as without it.
+  for (const [what, prs, expected] of cases) {
+    const ready = what === "not a draft";
+    const got = lift(prs, "merge");
+    assert.equal(got.picked, ready ? "7" : expected, `${what}, merge on approval`);
+    if (got.picked) assert.equal(got.draft, ready ? "false" : "true", what);
+  }
+  assert.equal(lift([pr(7, { isDraft: false, labels: [{ name: "session-active" }] })], "merge").picked, null, "a ready pull request labelled session-active: left as it is");
+  assert.match(lift([pr(7, { labels: [{ name: "session-active" }] })]).log, /^::notice::PR #7 carries the session-active label: a session is still at work on it — left as it is\.$/m);
 });
 
 // ready-on-green: a step of the workflow, as the runner runs it, its expressions given as environment values.
@@ -1646,7 +1655,7 @@ test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-
     ["the lift after no head comparison", "RG-3", once(shipped, "          if [ \"$HEAD\" != \"$HEAD_SHA\" ]; then\n            echo \"::notice::PR #${PR}: head moved since the validated SHA — left as is, its own run decides.\"\n            exit 0\n          fi\n", "")],
     ["the lift on the pull request found, not on the checks", "RG-6", once(shipped, "        if: steps.checks.outputs.done == 'true'", "        if: steps.find-pr.outputs.pr != ''")],
     ["done written before the failed checks are read", "RG-6", once(shipped, "            FAILED=$(jq", "            echo \"done=true\" >> \"$GITHUB_OUTPUT\"\n            FAILED=$(jq")],
-    ["auto-merge on a draft never lifted", "RG-7", once(shipped, "        if: steps.ready.outputs.lifted == 'true' && ", "        if: steps.checks.outputs.done == 'true' && ")],
+    ["auto-merge on a draft never lifted", "RG-7", once(shipped, "        if: steps.ready.outputs.ready == 'true' && ", "        if: steps.checks.outputs.done == 'true' && ")],
     ["auto-merge without the rules check", "RG-7", once(shipped, "if [ \"$REVIEWED\" != \"true\" ] || [ \"$STALE\" != \"true\" ] || [ \"$CHECKS\" -lt 1 ] || [ \"$BYPASS\" != \"false\" ]; then", "if false; then")],
     ["auto-merge whatever the paths", "RG-7", once(shipped, "if [ \"$rc\" -gt 1 ] || [ -n \"$HELD\" ]; then", "if false; then")],
     ["auto-merge whatever the lift", "RG-7", once(shipped, "!= 'off'\n", "!= 'off' || always()\n")],
