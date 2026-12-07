@@ -687,6 +687,88 @@ test("CI: a pull request that changes modules/, lib/ or bin/ adds a changelog fr
   assert.equal(lone.status, 1); assert.match(lone.stdout, /::error::HEAD is not the merge commit of a pull request/, "anything but a merge commit is refused, not passed");
 });
 
+// The CI check of the kit's own pull requests (.github/workflows/ci.yml): one that changes what the kit guarantees
+// carries its OpenSpec change, synced and archived in the same pull request. The step's script runs here as on the
+// runner, on the merge commit of a pull request — the allows, and the nearby forms that must stay red.
+test("CI: a pull request that changes what the kit guarantees archives its OpenSpec change, synced", () => {
+  const step = /\n      - name: OpenSpec change[^\n]*\n(?: {8}(?!run: \|)[^\n]*\n)* {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/.exec(read(KIT_ROOT, ".github/workflows/ci.yml"));
+  assert.ok(step, "the step is in ci.yml");
+  const script = step[1].replace(/^ {10}/gm, "");
+  assert.doesNotMatch(script, /\$\{\{/, "no expression in the script");
+  const workflow = "on: push\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@1111 # v1\n        with:\n          persist-credentials: false\n      - run: echo a\n";
+  const pr = (change) => {
+    const dir = tmp("harness-ci-openspec-");
+    const git = (...args) => { const r = run(dir, "git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args]); assert.equal(r.status, 0, output(r)); };
+    write(dir, "modules/x/module.json", "{}\n"); write(dir, "modules/x/files/scripts/guards.d/10-x.sh", "a\n");
+    write(dir, "modules/x/files/scripts/guards.d/10-x/package-lock.json", "{}\n"); write(dir, "modules/x/files/.github/workflows/w.yml", workflow);
+    write(dir, "bin/harness.mjs", "a\n"); write(dir, "bin/record-tool-output.mjs", "a\n"); write(dir, "docs/a.md", "a\n");
+    write(dir, "openspec/specs/s/c/spec.md", "a\n"); write(dir, "openspec/changes/archive/2026-01-01-old/tasks.md", "- [ ] left\n");
+    git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "base");
+    git("checkout", "-qb", "topic"); change(dir); git("add", "-A"); git("commit", "-qm", "the pull request");
+    git("checkout", "-q", "main"); write(dir, "docs/b.md", "b\n"); git("add", "-A"); git("commit", "-qm", "main moves");
+    git("merge", "-q", "--no-ff", "-m", "merge", "topic");
+    return run(dir, "bash", ["-c", script]);
+  };
+  // A change archived as openspec archive leaves it: tasks, a delta for s/c unless skip, the spec synced unless told not.
+  const archive = (d, { id = "fix", date = "2026-12-07", tasks = "- [x] done\n", delta = true, sync = delta, fragment = id } = {}) => {
+    const dir = `openspec/changes/archive/${date ? `${date}-` : ""}${id}`;
+    write(d, `${dir}/proposal.md`, "## Why\n"); write(d, `${dir}/tasks.md`, tasks);
+    write(d, `${dir}/.openspec.yaml`, delta ? "schema: spec-driven\n" : "schema: spec-driven\nskip_specs: true\n");
+    if (delta) write(d, `${dir}/specs/s/c/spec.md`, "## ADDED Requirements\n");
+    if (sync) write(d, "openspec/specs/s/c/spec.md", "b\n");
+    if (fragment) write(d, `changes/${fragment}.md`, "bump: patch\n");
+  };
+  const guard = (d) => write(d, "modules/x/files/scripts/guards.d/10-x.sh", "b\n");
+  const swap = (from, to) => (d) => write(d, "modules/x/files/.github/workflows/w.yml", workflow.replace(from, to));
+  const cases = [
+    ["documentation only", 0, (d) => write(d, "docs/a.md", "b\n")],
+    ["a guard and its change, synced and archived", 0, (d) => { guard(d); archive(d); }],
+    ["a guard and a change with skip_specs and no delta", 0, (d) => { guard(d); archive(d, { delta: false }); }],
+    ["a shipped workflow's pin bumped", 0, swap("@1111 # v1", "@2222 # v2")],
+    ["a guard's dependency pins", 0, (d) => write(d, "modules/x/files/scripts/guards.d/10-x/package-lock.json", "{\"b\":1}\n")],
+    ["a module.json edited", 0, (d) => write(d, "modules/x/module.json", "{\"a\":1}\n")],
+    ["a script of bin/ that is not a command", 0, (d) => write(d, "bin/record-tool-output.mjs", "b\n")],
+    ["a spec synced with no code change", 0, (d) => archive(d, { fragment: null })],
+    ["a guard without a change", 1, guard],
+    ["a guard deleted without a change", 1, (d) => fs.unlinkSync(path.join(d, "modules/x/files/scripts/guards.d/10-x.sh"))],
+    ["a guard added without a change", 1, (d) => write(d, "modules/x/files/scripts/guards.d/20-y.sh", "a\n")],
+    ["a shipped workflow's step changed", 1, swap("echo a", "echo b")],
+    ["a shipped workflow's pin bumped and a step changed", 1, (d) => write(d, "modules/x/files/.github/workflows/w.yml", workflow.replace("@1111 # v1", "@2222 # v2").replace("echo a", "echo b"))],
+    ["a shipped workflow's action swapped behind a pin", 1, swap("actions/checkout@1111 # v1", "other/checkout@2222 # v2")],
+    ["a shipped workflow's step added next to a pin bump", 1, swap("@1111 # v1\n", "@2222 # v2\n      - uses: other/x@3333 # v1\n")],
+    ["bin/harness.mjs without a change", 1, (d) => write(d, "bin/harness.mjs", "b\n")],
+    ["a module added without a change", 1, (d) => write(d, "modules/y/module.json", "{}\n")],
+    ["a module removed without a change", 1, (d) => fs.unlinkSync(path.join(d, "modules/x/module.json"))],
+    ["a change left in flight", 1, (d) => { guard(d); write(d, "openspec/changes/fix/proposal.md", "## Why\n"); write(d, "changes/fix.md", "x\n"); }],
+    ["a change in flight, alone", 1, (d) => write(d, "openspec/changes/next/proposal.md", "## Why\n")],
+    ["a change archived without a date", 1, (d) => { guard(d); archive(d, { date: "" }); }],
+    ["a change whose id is not the fragment's slug", 1, (d) => { guard(d); archive(d, { fragment: "other" }); }],
+    ["a change archived with an unchecked task", 1, (d) => { guard(d); archive(d, { tasks: "- [x] one\n  - [ ] two\n" }); }],
+    ["a change archived with its delta never synced (--skip-specs)", 1, (d) => { guard(d); archive(d, { sync: false }); }],
+  ];
+  const none = "This pull request changes what the kit guarantees and archives no OpenSpec change";
+  const expected = {
+    "a change left in flight": "A change is left in flight", "a change in flight, alone": "A change is left in flight",
+    "a change archived without a date": "An archived change's directory is not named",
+    "a change whose id is not the fragment's slug": "An archived change's id is not the slug",
+    "a change archived with an unchecked task": "An archived change has unchecked tasks",
+    "a change archived with its delta never synced (--skip-specs)": "An archived change carries a delta for a spec this pull request does not change",
+  };
+  for (const [what, status] of cases) if (status) expected[what] ??= none;
+  for (const [what, status, change] of cases) {
+    const r = pr(change);
+    assert.equal(r.status, status, `${what}:\n${output(r)}`);
+    if (status) assert.match(r.stdout, new RegExp(`^::error::${expected[what]}`, "m"), what);
+  }
+  assert.match(pr((d) => write(d, "modules/x/files/scripts/guards.d/::warning::x.sh", "x\n")).stdout, /^ {2}modules\/x\/files\/scripts\/guards\.d\/::warning::x\.sh$/m, "a file name is printed indented, never where the runner reads a command");
+  assert.match(pr((d) => { guard(d); archive(d, { id: "::warning::x" }); }).stdout, /^ {2}2026-12-07-::warning::x$/m, "a change's name is printed indented");
+  const single = tmp("harness-ci-openspec-");
+  write(single, "a.txt", "a\n");
+  for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "one"]]) assert.equal(run(single, "git", args).status, 0);
+  const lone = run(single, "bash", ["-c", script]);
+  assert.equal(lone.status, 1); assert.match(lone.stdout, /::error::HEAD is not the merge commit of a pull request/, "anything but a merge commit is refused, not passed");
+});
+
 // The kit's CI runs on every pull request and skips its test job when nothing the tests read changed
 // (.github/workflows/ci.yml, job `changes`). The step's script runs here as on the runner, on a table of changes: 'false'
 // only for documentation the tests do not read, from a diff it could read; 'true' for anything else, including what
@@ -721,6 +803,7 @@ test("CI: the changes job skips the tests only for documentation they do not rea
     ["the findings catalogue at the root", "true", "pull_request", pr((d) => write(d, "SECURITY_REVIEW.md", "b\n"))],
     ["a Markdown file a module ships", "true", "pull_request", pr((d) => write(d, "modules/x/files/docs/x.md", "b\n"))],
     ["a changelog fragment", "true", "pull_request", pr((d) => write(d, "changes/x.md", "b\n"))],
+    ["an archived OpenSpec change, which the CI checks", "true", "pull_request", pr((d) => write(d, "openspec/changes/archive/2026-01-01-x/proposal.md", "b\n"))],
     ["CLAUDE.md, which the gate checks", "true", "pull_request", pr((d) => write(d, "CLAUDE.md", "b\n"))],
     ["an agent definition", "true", "pull_request", pr((d) => write(d, ".claude/agents/x.md", "b\n"))],
     ["code moved into docs/", "true", "pull_request", pr((d) => fs.renameSync(path.join(d, "lib/a.mjs"), path.join(d, "docs/a.mjs.md")))],
