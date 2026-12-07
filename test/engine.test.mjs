@@ -705,3 +705,44 @@ test("every exported read* of a module script fails closed in its self-test, or 
   }
   assert.ok(readers >= 5, "the scan found the kit's readers");
 });
+
+// ── OpenSpec: every guard check is a feature ────────────────────────────────
+// The kit's specs (openspec/specs/) state its features; each requirement ends with an `Enforced by:` line naming the
+// guard checks that prove it. A check no requirement names is a guarantee nobody wrote down.
+// A guard's IDs: those it prints (`XX-N:`, its prefixes), and those its header defines (`#   XX-N  …`, indented,
+// with one of those prefixes), since some guards build the printed ID at run time (`fail "AM-$1: …"`).
+const guardIds = (text) => {
+  const printed = [...text.matchAll(/\b([A-Z]{2,3})-(\d+):/g)];
+  const prefixes = new Set(printed.map((m) => m[1]));
+  const defined = [...text.matchAll(/^#\s{2,}([A-Z]{2,3})-(\d+)\s/gm)].filter((m) => prefixes.has(m[1]));
+  return new Set([...printed, ...defined].map((m) => `${m[1]}-${m[2]}`));
+};
+// IDs an `Enforced by:` line names, ranges included (`RG-1..8`, `SS-1..SS-3`).
+const enforcedIds = (text) => {
+  const ids = new Set();
+  for (const line of text.split("\n").filter((l) => l.startsWith("Enforced by:")))
+    for (const m of line.matchAll(/\b([A-Z]{2,3})-(\d+)(?:\.\.(?:\1-)?(\d+))?\b/g))
+      for (let i = Number(m[2]); i <= Number(m[3] ?? m[2]); i++) ids.add(`${m[1]}-${i}`);
+  return ids;
+};
+
+test("guardIds and enforcedIds read IDs as the specs and guards write them", () => {
+  const guard = '# AM-1, AM-4 — invariants\n#   AM-4  marking ready\n# AM-2 and AM-3 are unused\n#   SHA-1  a hash\nok "AM-1: x"\n';
+  assert.deepEqual([...guardIds(guard)].sort(), ["AM-1", "AM-4"], "a header definition counts, a mention or a foreign prefix does not");
+  assert.deepEqual([...enforcedIds("Enforced by: RG-1..3, SS-1..SS-2; AV-2.\nRG-9 in prose")].sort(), ["AV-2", "RG-1", "RG-2", "RG-3", "SS-1", "SS-2"]);
+});
+
+test("every guard check of every module is named by a requirement of openspec/specs/", () => {
+  const specs = path.join(KIT_ROOT, "openspec", "specs");
+  if (!fs.existsSync(specs)) return;
+  const cited = new Set();
+  for (const f of walk(specs).filter((p) => p.endsWith("spec.md"))) for (const id of enforcedIds(read(specs, f))) cited.add(id);
+  const missing = [];
+  for (const id of kit.modules.keys()) {
+    const dir = path.join(KIT_ROOT, "modules", id, "files", "scripts", "guards.d");
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".sh")))
+      for (const g of guardIds(read(dir, f))) if (!cited.has(g)) missing.push(`${g} (${id}/${f})`);
+  }
+  assert.deepEqual(missing, [], "add each to the `Enforced by:` line of the requirement it proves");
+});

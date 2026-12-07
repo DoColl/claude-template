@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# RG-1..5 — the workflow that lifts a draft on green CI
+# RG-1..8 — the workflow that lifts a draft on green CI
 # (docs/conventions/ready-on-green.md). It runs with a write token on an
 # event a pull request causes, so what it can do is pinned here:
 #   RG-1  its only trigger is workflow_run. A pull_request trigger would run
 #         the file as the pull request writes it, with the same token.
-#   RG-2  it never checks the repository out, never merges, approves,
-#         comments or pushes, and holds the two permissions lifting a draft
-#         needs with the job token: pull-requests: write and contents: write,
-#         and checks: read to read the checks on the head.
+#   RG-2  it never checks the repository out, never approves, comments or
+#         pushes, and holds the two permissions lifting a draft needs with
+#         the job token: pull-requests: write and contents: write, and
+#         checks: read to read the checks on the head.
 #         contents: write would let a step push: the same check refuses any
 #         call but `gh pr list`, `gh pr view`, `gh pr ready`, reads
-#         (`gh api --method GET`) and one GraphQL mutation,
-#         enablePullRequestAutoMerge, which leaves the merge to GitHub's rules.
+#         (`gh api --method GET`), one branch deletion (RG-8) and two GraphQL
+#         mutations: enablePullRequestAutoMerge, which leaves the merge to
+#         GitHub's rules, and mergePullRequest, the one merge of RG-7.
 #   RG-3  every job refuses a run that is not a green pull_request run of
 #         this repository, and a branch a CI Claude session wrote; the draft
 #         is lifted only after the head is read again and compared.
@@ -36,15 +37,16 @@
 #         validated head (expectedHeadOid), and only after the default
 #         branch's rules were read to require an approval of every pull
 #         request, dismissed on push, status checks, and no bypass, and
-#         no path of MANUAL_MERGE_RE is touched. It merges itself only
-#         where GitHub refused auto-merge because the pull request already
-#         meets those rules (approved while a draft), at the validated head.
+#         no path of MANUAL_MERGE_RE is touched: without those rules
+#         GitHub's auto-merge merges on green alone, unread. It merges
+#         itself only where GitHub refused auto-merge because the pull
+#         request already meets those rules (approved while a draft), at
+#         the validated head.
 #   RG-8  a branch is deleted only where the repository deletes merged
 #         branches, merged by github-actions (GitHub deletes the others), from
 #         this repository, with a plain name that is not the default branch,
 #         used by no open pull request as its head or its base, not
-#         protected, and still at the commit merged. Without those rules
-#         GitHub's auto-merge merges on green alone, unread.
+#         protected, and still at the commit merged.
 . "$(dirname "$0")/_lib.sh"
 
 W=.github/workflows/ready-on-green.yml
