@@ -42,7 +42,8 @@
 #   RG-8  a branch is deleted only where the repository deletes merged
 #         branches, merged by github-actions (GitHub deletes the others), from
 #         this repository, with a plain name that is not the default branch,
-#         used by no open pull request, and still at the commit merged. Without those rules
+#         used by no open pull request as its head or its base, not
+#         protected, and still at the commit merged. Without those rules
 #         GitHub's auto-merge merges on green alone, unread.
 . "$(dirname "$0")/_lib.sh"
 
@@ -190,7 +191,8 @@ else
   merge_at=$(at 'mergePullRequest(')
   clean_at=$(at "if ! grep -qF 'is in clean status' <<< \"\$OUT\"; then")
   exit_at=""
-  [ -n "$clean_at" ] && exit_at=$(grep -nvE '^\s*#' "$W" | awk -F: -v from="$clean_at" '$1 > from && $0 ~ /^[0-9]+:[[:space:]]+exit 0[[:space:]]*$/ { print $1; exit }')
+  # The exit that ends the clean-status check: within its first three lines.
+  [ -n "$clean_at" ] && exit_at=$(grep -nvE '^\s*#' "$W" | awk -F: -v from="$clean_at" '$1 > from && $1 <= from + 3 && $0 ~ /^[0-9]+:[[:space:]]+exit 0[[:space:]]*$/ { print $1; exit }')
   held_path_at=$(at 'if [ "$rc" -gt 1 ] || [ -n "$HELD" ]; then')
   merge_if=$(awk '/^      - name: /{n=$0} /^        if: /&&n~/Merge on approval/{print; exit}' "$W" | sed -E 's/^ +//')
   rules_at=$(at 'if [ "$REVIEWED" != "true" ] || [ "$STALE" != "true" ] || [ "$CHECKS" -lt 1 ] || [ "$BYPASS" != "false" ]; then')
@@ -214,8 +216,10 @@ else
   for m in 'if [ "$(gh api --method GET "repos/${GH_REPO}" --jq .delete_branch_on_merge)" != "true" ]; then' \
            '[ "$BY" = "github-actions[bot]" ] && [ "$REPO" = "$GH_REPO" ] || continue' \
            '[[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ && "$REF" != *..* && "$REF" != "$DEFAULT_BRANCH" ]] || continue' \
+           "OPEN=\$(gh api --method GET --paginate \"repos/\${GH_REPO}/pulls?state=open&per_page=100\" --jq '.[] | .head.ref, .base.ref')" \
            'grep -qxF -- "$REF" <<< "$OPEN" && continue' \
-           'if [ "$NOW" != "$SHA" ]; then'; do
+           '[ "$(gh api --method GET "repos/${GH_REPO}/branches/${REF}" --jq .protected 2>/dev/null)" = "false" ] || continue' \
+           '[ "$NOW" = "$SHA" ] || { echo "::notice::${REF} moved since PR #${N} was merged — kept."; continue; }'; do
     l=$(at "$m"); { [ -n "$l" ] && [ "$l" -lt "$del_at" ]; } || missing="$missing [$m]"
   done
   if [ -z "$missing" ]; then

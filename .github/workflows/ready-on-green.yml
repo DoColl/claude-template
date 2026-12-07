@@ -296,7 +296,9 @@ jobs:
             echo "The repository does not delete merged branches — none deleted here."
             exit 0
           fi
-          OPEN=$(gh api --method GET "repos/${GH_REPO}/pulls?state=open&per_page=100" --jq '.[] | .head.ref')
+          # Every branch an open pull request uses, as its head or as its base
+          # (a stacked pull request would be closed with it).
+          OPEN=$(gh api --method GET --paginate "repos/${GH_REPO}/pulls?state=open&per_page=100" --jq '.[] | .head.ref, .base.ref')
           for N in $(gh api --method GET "repos/${GH_REPO}/pulls?state=closed&base=${DEFAULT_BRANCH}&sort=updated&direction=desc&per_page=30" --jq '.[] | select(.merged_at != null) | .number'); do
             [[ "$N" =~ ^[0-9]+$ ]] || continue
             IFS=$'\t' read -r BY REF SHA REPO <<< "$(gh api --method GET "repos/${GH_REPO}/pulls/${N}" --jq '[.merged_by.login // "", .head.ref, .head.sha, .head.repo.full_name // ""] | @tsv')"
@@ -305,11 +307,10 @@ jobs:
             # default branch, never one an open pull request still uses.
             [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ && "$REF" != *..* && "$REF" != "$DEFAULT_BRANCH" ]] || continue
             grep -qxF -- "$REF" <<< "$OPEN" && continue
+            # A protected branch (a release line, say) is never deleted here.
+            [ "$(gh api --method GET "repos/${GH_REPO}/branches/${REF}" --jq .protected 2>/dev/null)" = "false" ] || continue
             NOW=$(gh api --method GET "repos/${GH_REPO}/git/ref/heads/${REF}" --jq .object.sha 2>/dev/null) || continue
-            if [ "$NOW" != "$SHA" ]; then
-              echo "::notice::${REF} moved since PR #${N} was merged — kept."
-              continue
-            fi
+            [ "$NOW" = "$SHA" ] || { echo "::notice::${REF} moved since PR #${N} was merged — kept."; continue; }
             gh api --method DELETE "repos/${GH_REPO}/git/refs/heads/${REF}" >/dev/null \
               && echo "PR #${N}: deleted ${REF}, merged at ${SHA:0:7}." \
               || echo "::warning::PR #${N}: could not delete ${REF} — delete it by hand."
