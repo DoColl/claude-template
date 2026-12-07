@@ -59,8 +59,9 @@ A run of a `postMergeDispatch` workflow on the default branch, from a push or a 
 - A pass costs a runner minute in a private repository: one per signal's end, per review, per run on the default branch.
 - **A title signal is as trustworthy as its run name.** A run counts for a head when its `run-name` holds that head's full commit. A workflow of your own given `by: 'title'` must put `github.event.workflow_run.head_sha` there and nothing a person writes (a branch name, a title), or it could name another pull request's head.
 - **Who wrote a commit cannot approve it.** An admin who clicks GitHub's "Update branch" authors the merge commit it makes, and their approval of the new head does not count: another admin approves, or the branch is updated from a clone by its author.
+- **A head shared by two open pull requests** (the same commit into two bases) is held: GitHub ties each run to both, so a run cannot say which it tested. A person lifts and merges them.
 - **One page.** The files, commits and reviews of a pull request, and the runs of a title signal since its head commit, are read on one page of 100: past that, every pass fails, red and named in its log, and the pull request is lifted and merged by hand.
-- `MANUAL_MERGE_RE` is read as `grep -E` reads it, case included; POSIX classes (`[[:digit:]]`) and word anchors are refused, since this script would read them otherwise.
+- `MANUAL_MERGE_RE` is read as the merge gates read theirs, `grep -iE`, case ignored; POSIX classes (`[[:digit:]]`) and word anchors are refused, since this script would read them otherwise.
 - `auto-merge` merges too: PL-5 is red while both are installed, `init --all` included, until a later release gives this module the unattended merge.
 - Not judged: commit statuses (the older API), checks of apps, a pull request opened ready while another is ready with the queue on (it stays ready).
 

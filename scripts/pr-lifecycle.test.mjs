@@ -20,9 +20,9 @@ const MERGED = 'c'.repeat(40);
 const BASE = { signals: [{ path: '.github/workflows/ci.yml' }] };
 const ENV = checkEnv({ MERGE_METHOD: 'squash', MANUAL_MERGE_RE: '^kit\\.json$' });
 
-test('MANUAL_MERGE_RE is read as grep -E reads it', () => {
+test('MANUAL_MERGE_RE is read as grep -iE reads it', () => {
   assert.throws(() => checkEnv({ MERGE_METHOD: 'off', MANUAL_MERGE_RE: '^release/[[:digit:]]+' }), /POSIX classes/);
-  assert.ok(!checkEnv({ MERGE_METHOD: 'off', MANUAL_MERGE_RE: '^KIT\\.json$' }).manual.test('kit.json'), 'case counts');
+  assert.ok(checkEnv({ MERGE_METHOD: 'off', MANUAL_MERGE_RE: '^\\.claude/' }).manual.test('.Claude/settings.json'), 'case ignored, as the merge gates read theirs');
 });
 
 test('the project settings are read whole', () => {
@@ -59,17 +59,18 @@ test('path patterns, and the signals a pull request expects', () => {
   assert.equal(signalApplies(s, { author: 'dependabot[bot]', files: ['frontend/a.ts'] }), false);
 });
 
-const run = (over = {}) => ({ path: '.github/workflows/ci.yml', event: 'pull_request', head_sha: HEAD, head_repository: { full_name: REPO }, run_number: 1, run_attempt: 1, status: 'completed', conclusion: 'success', html_url: 'u', ...over });
+const run = (over = {}) => ({ path: '.github/workflows/ci.yml', event: 'pull_request', head_sha: HEAD, head_repository: { full_name: REPO }, run_number: 1, run_attempt: 1, status: 'completed', conclusion: 'success', html_url: 'u', pull_requests: [{ number: 7 }], ...over });
 
 test('a signal is judged on its last run on the head; skipped and cancelled are never green', () => {
   const ci = checkConfig(BASE).signals[0];
-  assert.ok(runIsFor(run(), ci, HEAD, REPO));
-  assert.ok(!runIsFor(run({ head_sha: OTHER }), ci, HEAD, REPO), 'another head');
-  assert.ok(!runIsFor(run({ head_repository: { full_name: 'fork/app' } }), ci, HEAD, REPO), 'a fork');
-  assert.ok(!runIsFor(run({ event: 'push' }), ci, HEAD, REPO), 'a push run');
-  assert.ok(!runIsFor(run({ path: '.github/workflows/other.yml' }), ci, HEAD, REPO), 'another workflow');
-  assert.ok(runIsFor(run({ pull_requests: [{ number: 7 }] }), ci, HEAD, REPO, 7));
-  assert.ok(!runIsFor(run({ pull_requests: [{ number: 8 }] }), ci, HEAD, REPO, 7), 'the same head, another pull request into another base');
+  assert.ok(runIsFor(run(), ci, HEAD, REPO, 7));
+  assert.ok(!runIsFor(run({ head_sha: OTHER }), ci, HEAD, REPO, 7), 'another head');
+  assert.ok(!runIsFor(run({ head_repository: { full_name: 'fork/app' } }), ci, HEAD, REPO, 7), 'a fork');
+  assert.ok(!runIsFor(run({ event: 'push' }), ci, HEAD, REPO, 7), 'a push run');
+  assert.ok(!runIsFor(run({ path: '.github/workflows/other.yml' }), ci, HEAD, REPO, 7), 'another workflow');
+  assert.ok(runIsFor(run(), ci, HEAD, REPO, 7));
+  assert.ok(!runIsFor(run({ pull_requests: [{ number: 8 }] }), ci, HEAD, REPO, 7), 'a run GitHub ties to another pull request');
+  assert.ok(!runIsFor(run({ pull_requests: [] }), ci, HEAD, REPO, 7), 'a run tied to none');
   const review = checkConfig({ signals: [{ path: '.github/workflows/claude-review.yml', by: 'title' }] }).signals[0];
   assert.ok(runIsFor(run({ path: review.path, event: 'workflow_run', head_sha: OTHER, display_title: `Claude review of ${HEAD}` }), review, HEAD, REPO));
   assert.ok(!runIsFor(run({ path: review.path, event: 'workflow_run', display_title: 'Claude review, nothing to review' }), review, HEAD, REPO));
@@ -227,10 +228,16 @@ test('a title signal reads the runs since its head commit, on one page', async (
   const cfg = { signals: [{ path: '.github/workflows/claude-review.yml', by: 'title' }] };
   const state = { pulls: { 7: pull() }, runs: [run({ path: '.github/workflows/claude-review.yml', event: 'workflow_run', head_sha: OTHER, display_title: `Claude review of ${HEAD}` })] };
   assert.deepEqual((await pass(state, { config: cfg })).writes, [['ready', 'PR_7']]);
-  assert.ok(state.queries.some((q) => q === `event=workflow_run&created=${encodeURIComponent('>=2026-01-02T03:04:05Z')}`), state.queries.join(' '));
+  assert.ok(state.queries.some((q) => q === `event=workflow_run&created=${encodeURIComponent('>=2026-01-01T03:04:05Z')}`), `a day before the head commit: ${state.queries.join(' ')}`);
   state.runs = Array.from({ length: 100 }, (_, i) => run({ path: '.github/workflows/claude-review.yml', event: 'workflow_run', run_number: i, display_title: 'x' }));
   state.pulls[7].draft = true;
   await assert.rejects(pass(state, { config: cfg }), /100 or more/);
+});
+
+test('a head two open pull requests share is held for a person', async () => {
+  const r = await pass({ pulls: { 7: pull({ draft: false }), 8: pull({ number: 8, node_id: 'PR_8', base: { ref: 'release' } }) }, runs: [run({ pull_requests: [{ number: 7 }, { number: 8 }] })], reviews: { 7: [review('owner', 'APPROVED')] } });
+  assert.deepEqual(r.writes, []);
+  assert.ok(r.lines.some((l) => /#8 has the same head/.test(l)));
 });
 
 test('the branch stays when the repository keeps branches, another pull request uses it, or it moved', async () => {
@@ -272,7 +279,7 @@ test('findPull: the pull request a run names, by head or by title, one only', as
 test('the default branch: red opens one issue, green closes it', async () => {
   const cfg = checkConfig({ ...BASE, postMergeDispatch: [{ path: '.github/workflows/ci.yml' }] });
   const ev = (over) => ({ workflow_run: { id: 5, path: '.github/workflows/ci.yml', head_branch: 'main', event: 'push', conclusion: 'failure', html_url: 'https://x/run', ...over } });
-  const runs = [run({ id: 5, head_branch: 'main', run_number: 5 })];
+  const runs = [run({ id: 5, event: 'push', head_branch: 'main', run_number: 5 })];
   let api = fakeApi({ pulls: {}, runs });
   await onMain({ api, event: ev(), config: cfg, defaultBranch: 'main', owner: 'owner', log: () => {} });
   assert.equal(api.writes[0][0], 'openIssue');
@@ -284,9 +291,12 @@ test('the default branch: red opens one issue, green closes it', async () => {
   assert.deepEqual(api.writes, [], 'one issue while it is open');
   await onMain({ api, event: ev({ conclusion: 'success' }), config: cfg, defaultBranch: 'main', owner: null, log: () => {} });
   assert.deepEqual(api.writes.map((x) => x[0]), ['comment', 'closeIssue']);
-  api = fakeApi({ pulls: {}, runs: [...runs, run({ id: 6, head_branch: 'main', run_number: 6 })] });
+  api = fakeApi({ pulls: {}, runs: [...runs, run({ id: 6, event: 'push', head_branch: 'main', run_number: 6 })] });
   await onMain({ api, event: ev(), config: cfg, defaultBranch: 'main', owner: null, log: () => {} });
   assert.deepEqual(api.writes, [], 'a newer run speaks for the branch');
+  api = fakeApi({ pulls: {}, runs: [...runs, run({ id: 7, head_branch: 'main', run_number: 7, head_repository: { full_name: 'fork/app' } })] });
+  await onMain({ api, event: ev(), config: cfg, defaultBranch: 'main', owner: null, log: () => {} });
+  assert.equal(api.writes[0]?.[0], 'openIssue', "a fork's pull request from its own main does not speak for this one");
   api = fakeApi({ pulls: {}, runs });
   await onMain({ api, event: ev({ path: '.github/workflows/release.yml' }), config: cfg, defaultBranch: 'main', owner: null, log: () => {} });
   await onMain({ api, event: ev({ head_branch: 'feature' }), config: cfg, defaultBranch: 'main', owner: null, log: () => {} });

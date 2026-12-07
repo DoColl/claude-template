@@ -85,9 +85,9 @@ export function checkEnv(env) {
   if (!MERGE_METHODS.includes(method)) throw new Error(`MERGE_METHOD must be one of ${MERGE_METHODS.join(', ')} (got ${JSON.stringify(method)})`);
   let manual = null;
   const source = env.MANUAL_MERGE_RE ?? '^$';
-  // Read as `grep -E` reads it, case and all; a POSIX class would mean something else here.
+  // Read as the merge gates read their patterns, `grep -iE`: case ignored; a POSIX class would mean something else here.
   if (/\[\[:|\\[<>]/.test(source)) throw new Error('MANUAL_MERGE_RE: write [0-9]-style ranges, not POSIX classes or word anchors');
-  try { manual = new RegExp(source); } catch { throw new Error('MANUAL_MERGE_RE is not a regular expression this script can use'); }
+  try { manual = new RegExp(source, 'i'); } catch { throw new Error('MANUAL_MERGE_RE is not a regular expression this script can use'); }
   return { method, manual };
 }
 
@@ -119,9 +119,9 @@ export function runIsFor(run, signal, head, repo, number) {
   if ((run.path ?? '').replace(/@.*$/, '') !== signal.path) return false;
   if (signal.by === 'title') return run.event === 'workflow_run' && run.head_repository?.full_name === repo && new RegExp(`(^|[^0-9a-f])${head}([^0-9a-f]|$)`).test(run.display_title ?? '');
   if (run.event !== 'pull_request' || run.head_sha !== head || run.head_repository?.full_name !== repo) return false;
-  // The same head may be another pull request's too, into another base: a run GitHub ties to others only is theirs.
-  const prs = run.pull_requests ?? [];
-  return !prs.length || prs.some((p) => p.number === number);
+  // A run GitHub does not tie to this pull request is not its. (A head shared with another pull request is held
+  // before any run is judged: GitHub lists every pull request with that head on each run.)
+  return (run.pull_requests ?? []).some((p) => p.number === number);
 }
 
 /**
@@ -322,6 +322,8 @@ export async function gatherPull({ api, number, config, env, defaultBranch }) {
   if (pr.commits > commits.length) throw new Error(`#${number}: ${pr.commits} commits, ${commits.length} listed`);
   const authors = new Set([author, ...commits.flatMap((c) => [c.author?.login, c.committer?.login === 'web-flow' ? null : c.committer?.login]).filter(Boolean)]);
   const verdicts = [];
+  const sharing = list(await api.pullsForCommit(head), 'pull requests of the head').filter((p) => p.number !== pr.number && p.state === 'open' && p.head?.sha === head);
+  if (sharing.length) verdicts.push({ path: '(head)', verdict: 'blocked', why: `#${sharing.map((p) => p.number).join(', #')} has the same head, and a run cannot tell them apart: a person lifts and merges it` });
   for (const signal of config.signals) {
     if (!signalApplies(signal, { author, files })) continue;
     let query = `event=pull_request&head_sha=${head}`;
@@ -329,7 +331,9 @@ export async function gatherPull({ api, number, config, env, defaultBranch }) {
       // A run named after the head starts after the head was pushed: the runs since its commit, on one page.
       const date = commits.find((c) => c.sha === head)?.commit?.committer?.date;
       if (!/^\d{4}-\d{2}-\d{2}T[0-9:]{8}Z$/.test(date ?? '')) throw new Error(`#${number}: the date of its head commit could not be read`);
-      query = `event=workflow_run&created=${encodeURIComponent(`>=${date}`)}`;
+      // A day's margin: a committer date is the committer's clock. The full commit in the run name binds the run.
+      const since = new Date(Date.parse(date) - 86400000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      query = `event=workflow_run&created=${encodeURIComponent(`>=${since}`)}`;
     }
     const data = await api.runs(basename(signal.path), query);
     const runs = list(data?.workflow_runs, `runs of ${signal.path}`).filter((run) => runIsFor(run, signal, head, repo, number));
@@ -432,7 +436,8 @@ export async function onMain({ api, event, config, defaultBranch, owner, log }) 
   if (!config.postMergeDispatch.some((d) => d.path === path)) return log(`${plain(path)} is not a workflow pr-lifecycle starts after a merge — nothing to do`);
   if (run.head_branch !== defaultBranch || !['push', 'workflow_dispatch'].includes(run.event)) return log('not a run of the default branch — nothing to do');
   // Runs end out of order: only the newest completed run on the default branch speaks for it.
-  const newest = list((await api.runs(basename(path), `branch=${encodeURIComponent(defaultBranch)}&status=completed`))?.workflow_runs ?? null, `runs of ${path}`, { capped: true })[0];
+  const newest = list((await api.runs(basename(path), `branch=${encodeURIComponent(defaultBranch)}&status=completed`))?.workflow_runs ?? null, `runs of ${path}`, { capped: true })
+    .find((r) => ['push', 'workflow_dispatch'].includes(r.event) && r.head_repository?.full_name === api.repo);
   if (!newest || newest.id !== run.id) return log(`${path}: a newer run (${plain(newest?.html_url)}) speaks for ${defaultBranch} — nothing to do`);
   const title = `${path} is red on ${defaultBranch}`;
   const open = list(await api.openIssues(RED_LABEL), `open ${RED_LABEL} issues`).filter((i) => i.title === title && !i.pull_request);
@@ -564,7 +569,9 @@ async function main(mode) {
   // The merge commit goes out as soon as it exists: whatever fails after it, the dispatch job still starts.
   const onMerged = (sha) => { if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `merged_sha=${sha}\n`); };
   const done = await passOn({ api, number, config, env, defaultBranch, log, onMerged });
-  if (done.merged) await advanceQueue({ api, config, env, defaultBranch, log });
+  if (done.merged) {
+    try { await advanceQueue({ api, config, env, defaultBranch, log }); } catch (e) { log(`::warning::the queue did not move: ${plain(e.message)} — the next pass moves it`); }
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

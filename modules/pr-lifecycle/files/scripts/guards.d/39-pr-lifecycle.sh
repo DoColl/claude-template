@@ -12,7 +12,8 @@
 #         and persist-credentials: false; its only commands are
 #         `node scripts/pr-lifecycle.mjs pass|dispatch|main`; the pass job
 #         refuses a run from another repository and a pass started by hand
-#         on another branch (which would run that branch's code).
+#         on another branch (which would run that branch's code); the
+#         dispatch job runs after any merge, even if the pass then failed.
 #   PL-2  pr-lifecycle-approval.yml, the relay, runs on pull_request_review
 #         alone, holds no permission, no action, no secret and no expression.
 #   PL-3  the self-test, scripts/pr-lifecycle.test.mjs: the decisions,
@@ -58,6 +59,7 @@ checkouts=$(code "$W" | grep -cE 'uses: actions/checkout@' || true)
 code "$W" | grep -qE '^\s+(repository|path):' && bad="$bad a checkout of another repository or into another path;"
 [ "$(code "$W" | grep -cxE '          ref: \$\{\{ github\.event\.repository\.default_branch \}\}' || true)" = "$checkouts" ] \
   && [ "$(code "$W" | grep -cE '^\s+ref:' || true)" = "$checkouts" ] || bad="$bad a checkout of a ref other than the default branch;"
+grep -qF "if: \${{ !cancelled() && needs.pass.outputs.merged_sha != '' }}" "$W" || bad="$bad a dispatch job that a failure after the merge would skip;"
 grep -qF "(github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||" "$W" || bad="$bad a pass started by hand not limited to the default branch;"
 runs=$(code "$W" | grep -E '^\s+(- )?run:' | sed -E 's/^\s+(- )?run:[[:space:]]*//' | sort | tr '\n' '|')
 [ "$runs" = "node scripts/pr-lifecycle.mjs dispatch|node scripts/pr-lifecycle.mjs main|node scripts/pr-lifecycle.mjs pass|" ] || bad="$bad commands other than node scripts/pr-lifecycle.mjs pass|dispatch|main ($runs);"

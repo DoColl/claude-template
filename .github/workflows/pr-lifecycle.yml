@@ -74,7 +74,8 @@ jobs:
     # Only after a merge this run made: a merge by the workflow token starts
     # no push run (docs/conventions/pr-lifecycle.md § After the merge).
     needs: pass
-    if: needs.pass.outputs.merged_sha != ''
+    # !cancelled(): a merge made is followed even when a later step of the pass failed.
+    if: ${{ !cancelled() && needs.pass.outputs.merged_sha != '' }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
