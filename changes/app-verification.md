@@ -1,5 +1,0 @@
-bump: minor
-
-- New module `app-verification`: a pull request that changes the client app (the paths of `APP_PATHS_RE`) is opened or marked ready only after the app ran on each target platform of `docs/runbook/device-run.md` with the end-to-end suite. A session without a simulator or an emulator runs it on a machine that has one, or records an open point and tells the owner; never a reading of the code instead. The review record gains a `Device run:` line, and guard AV-1..2 fails the gate until the line names a commit of the head's history after which the app did not change, or the owner's derogation covers it. Enforcing as soon as a client app is declared, not switched by `REVIEW_RECORD`.
-
-By hand: to adopt it, `node bin/harness.mjs add <dir> --modules app-verification --set APP_PATHS_RE=<pattern>`, then fill `docs/runbook/device-run.md` and add its row to `docs/runbook/README.md`. A gate step of the project's own (not `ci-security`'s `security.yml`) passes `PR_BODY`, `PR_HEAD_SHA` and the full history, as for RR-1.
