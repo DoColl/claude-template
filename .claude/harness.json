@@ -21,7 +21,9 @@
     "LIGHT_RUNNER": "ubuntu-slim",
     "MERGE_ON_APPROVAL": "merge",
     "MANUAL_MERGE_RE": "^kit\\.json$",
-    "EXTRA_SIGNAL_WORKFLOWS": ""
+    "EXTRA_SIGNAL_WORKFLOWS": "",
+    "PROJECT_GATE_RE": "^$",
+    "MAJOR_HOLD_RE": "."
   },
   "files": {
     ".claude/skills/retro/SKILL.md": {
@@ -190,15 +192,15 @@
     },
     ".github/workflows/pr-lifecycle.yml": {
       "module": "pr-lifecycle",
-      "sha256": "98514bf7f43d1954f872364138992d4ef96c29a73d20e15b99cc3e967d417307"
+      "sha256": "4e8c4058ba47929145c28c1155a5a558d699ba5344ece2684bb82b2b529f946d"
     },
     "docs/conventions/pr-lifecycle.md": {
       "module": "pr-lifecycle",
-      "sha256": "c7c73b278ae71377cef424d5ec90d490c9e1674bda5468c7e930aa9a76c02708"
+      "sha256": "ff5d4333f4ee76eb16c5b41fabf6ce763445169d333945061014e37354ed9753"
     },
     "scripts/guards.d/39-pr-lifecycle.sh": {
       "module": "pr-lifecycle",
-      "sha256": "527d8cd13ae8a055ecc5239592c35a95def15c790ce4d19b251db308f88ec45d"
+      "sha256": "e7f7a1fb1c36f5771ee6e87956aa6eb90b0e8625ab50598fc554d4f3e56812f9"
     },
     "scripts/pr-lifecycle.config.mjs": {
       "module": "pr-lifecycle",
@@ -206,11 +208,11 @@
     },
     "scripts/pr-lifecycle.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "132fa9d625f21f4dc35809648bc4c08ab126ef7933bece8e6fb639b001297ef3"
+      "sha256": "c5d4860ee8e4da95cb1c3f35d1e6a9297b2d46672e1a1e7c8028cc2840303424"
     },
     "scripts/pr-lifecycle.test.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "d2e482a5ff14d554b964b5e8892e8c9545d716deebc83bb53b1c6f9a0230c8b5"
+      "sha256": "1746f2fd400b6c312e59649824c7c582afb35e42217119bc8c0b8fb6e3d4c5b0"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",

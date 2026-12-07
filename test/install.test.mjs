@@ -16,9 +16,9 @@ import { buildPlan, applyPlan, buildRemoval, applyRemoval, summarize, readManife
 const kit = loadKit();
 const CLI = path.join(KIT_ROOT, "bin/harness.mjs");
 const ALL = listModules(kit).map((m) => m.id);
-// What can be installed together. pr-lifecycle replaces ready-on-green, and its guard PL-5 refuses auto-merge beside
-// it: until auto-merge is folded into it, the modules are tried together in two sets, one with each.
-const TOGETHER = everyModule(kit).filter((m) => m !== "auto-merge");
+// What can be installed together. pr-lifecycle replaces ready-on-green and auto-merge (`--all` leaves them out): until
+// those are retired, the modules are tried together in two sets, one with pr-lifecycle and one with them.
+const TOGETHER = everyModule(kit);
 const BEFORE = ALL.filter((m) => m !== "pr-lifecycle");
 const setOf = (id) => (TOGETHER.includes(id) ? TOGETHER : BEFORE);
 const tmp = (prefix = "harness-e2e-") => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1983,7 +1983,7 @@ test("ready-on-green: branches merged on approval are deleted, and only those", 
 
 // The guard of ready-on-green (41-ready-on-green.sh): broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-7 red;
 // the shipped one, and one without the auto-merge step, stay green.
-test("pr-lifecycle: broken copies of its workflows, settings the workflows contradict, or another merging workflow turn PL-1, PL-2, PL-4 or PL-5 red", () => {
+test("pr-lifecycle: broken copies of its workflows, settings the workflows contradict, or another merging workflow turn PL-1, PL-2, PL-4, PL-5 or PL-6 red", () => {
   if (!kit.modules.has("pr-lifecycle")) return;
   const pristine = tmp();
   install(pristine, ["pr-lifecycle", "ci-workflow"]);
@@ -1998,6 +1998,9 @@ test("pr-lifecycle: broken copies of its workflows, settings the workflows contr
   const r0 = guard({});
   assert.equal(r0.status, 0, `as shipped\n${output(r0)}`);
   const w = read(pristine, W), relay = read(pristine, R), config = read(pristine, C);
+  const laneOn = guard({ [C]: once(config, "    dependabot: false,", "    dependabot: true,"), ".github/dependabot.yml": "version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    schedule: { interval: weekly }\n" });
+  assert.equal(laneOn.status, 0, `the Dependabot lane on, version updates on direct dependencies\n${output(laneOn)}`);
+  assert.match(output(laneOn), /PL-6: \.github\/dependabot\.yml has 1 update entr\(ies\) and 0 cooldown/, "a missing cooldown is a note");
   for (const [what, id, files] of [
     ["a pull_request_target trigger", "PL-1", { [W]: once(w, "  workflow_dispatch:\n", "  pull_request_target:\n  workflow_dispatch:\n") }],
     ["a wider permission", "PL-1", { [W]: once(w, "      actions: read         # the runs of each signal", "      actions: write") }],
@@ -2011,6 +2014,8 @@ test("pr-lifecycle: broken copies of its workflows, settings the workflows contr
     ["a signal pr-lifecycle does not listen to", "PL-4", { ".github/workflows/e2e.yml": "name: E2E\non:\n  pull_request:\njobs: {}\n", [C]: once(config, "    // harness:rows pr-lifecycle-signals", "    { path: '.github/workflows/e2e.yml' },\n    // harness:rows pr-lifecycle-signals") }],
     ["a dispatched workflow without workflow_dispatch", "PL-4", { ".github/workflows/ci.yml": read(pristine, ".github/workflows/ci.yml").replace(/\n  workflow_dispatch:[^\n]*\n/, "\n") }],
     ["auto-merge beside it", "PL-5", { ".github/workflows/auto-merge.yml": "name: Auto-merge after CI\n" }],
+    ["the Dependabot lane with version updates on indirect dependencies", "PL-6", { [C]: once(config, "    dependabot: false,", "    dependabot: true,"), ".github/dependabot.yml": "version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    schedule: { interval: weekly }\n    cooldown: { default-days: 7 }\n    allow:\n      - dependency-type: all\n" }],
+    ["the Dependabot lane beside a dependabot.yaml", "PL-6", { [C]: once(config, "    dependabot: false,", "    dependabot: true,"), ".github/dependabot.yaml": "version: 2\n" }],
   ]) {
     const r = guard(files);
     assert.equal(r.status, 1, `${what}: the guard passes\n${output(r)}`);

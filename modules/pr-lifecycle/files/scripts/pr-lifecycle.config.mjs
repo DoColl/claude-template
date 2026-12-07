@@ -35,4 +35,19 @@ export default {
   // and the oldest is lifted when the ready one merges. Worth it when the
   // default branch requires branches to be up to date before merging.
   queue: false,
+
+  // Merges with no approval, once every signal is green (docs/conventions/
+  // pr-lifecycle.md § The unattended lane). Off as shipped. Never a file the
+  // gate runs or reads, nor one PROJECT_GATE_RE names; an admin's request for
+  // changes holds it; MERGE_ON_APPROVAL off or MANUAL_MERGE_RE hold it too.
+  //   dependabot: true — a Dependabot patch or minor (an Action's minor held),
+  //     every commit Dependabot's; an indirect dependency's major (a security
+  //     update) outside MAJOR_HOLD_RE.
+  //   paths: ['docs/**'] — a pull request whose every file matches one of
+  //     these (nothing under .github/; a branch a CI Claude session wrote is
+  //     never taken).
+  unattended: {
+    dependabot: false,
+    paths: [],
+  },
 };

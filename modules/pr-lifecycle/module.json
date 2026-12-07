@@ -1,14 +1,15 @@
 {
   "id": "pr-lifecycle",
   "title": "Pull request lifecycle",
-  "summary": "Lifts a draft once every signal is green on its head, merges it on the approval of a repository admin on that head, deletes its branch, closes the issues it names, starts the push workflows again after the merge, and opens an issue when the default branch goes red.",
+  "summary": "Lifts a draft once every signal is green on its head, merges it on an admin's approval of that head (or with none, once turned on, for a Dependabot patch or minor and named paths), deletes its branch, closes its issues, restarts the push workflows and flags a red default branch.",
   "phase": "pr-flow",
   "order": 39,
   "requires": [
     "core"
   ],
   "replaces": [
-    "ready-on-green"
+    "ready-on-green",
+    "auto-merge"
   ],
   "seed": [
     "scripts/pr-lifecycle.config.mjs"
@@ -38,12 +39,23 @@
       "prompt": "Names of your own workflows that pr-lifecycle listens to, as signals or as workflows started after a merge, each quoted and after a comma: , \"E2E\", \"Deploy\" (empty for none)",
       "default": "",
       "pattern": "(, \"[A-Za-z0-9][A-Za-z0-9 ._-]{0,40}\"){0,20}"
+    },
+    "PROJECT_GATE_RE": {
+      "prompt": "Paths of your own that are executed and never merge unattended (extended regular expression; ^$ adds none)",
+      "default": "^$",
+      "pattern": "[^'\\r\\n]{1,2000}"
+    },
+    "MAJOR_HOLD_RE": {
+      "prompt": "Paths where an indirect Dependabot major is held (extended regular expression; . holds everywhere)",
+      "default": ".",
+      "pattern": "[^'\\r\\n]{1,2000}"
     }
   },
   "postInstall": [
     "The workflows act once they are on the default branch. Open a draft pull request then, take the session-active label off, and watch the draft lifted when its signals are green; approve it and watch it merged (docs/conventions/pr-lifecycle.md § Status).",
     "Only the approval of an account with the admin role on the repository merges, given on the head, by someone who wrote none of it. Protect the default branch with a ruleset that requires a pull request and a code owner's review (a `*` line in CODEOWNERS), so that a merge by hand needs the same approval.",
     "MERGE_ON_APPROVAL (off as shipped; set with `update <dir> --set MERGE_ON_APPROVAL=merge|squash|rebase`) turns the merge on; MANUAL_MERGE_RE names what is always merged by hand, a release among them.",
+    "The unattended lane is off as shipped: scripts/pr-lifecycle.config.mjs turns it on (unattended.dependabot for Dependabot patches and minors, unattended.paths for paths that merge with no approval). It never takes a file the gate runs or reads, nor PROJECT_GATE_RE (`update <dir> --set PROJECT_GATE_RE=<pattern>`); MAJOR_HOLD_RE says where an indirect Dependabot major is held. A ruleset that requires a review refuses these merges: docs/conventions/pr-lifecycle.md § The unattended lane.",
     "Check scripts/pr-lifecycle.config.mjs: the signals a draft waits for (none, nothing is lifted or merged; ci-workflow adds its ci.yml, a CI of your own is added by hand), and every workflow that runs on push, started after a merge or skipped with a reason (PL-4 says which are missing). A workflow of your own named there must also be listened to: `update <dir> --set EXTRA_SIGNAL_WORKFLOWS=', \"Name\"'`.",
     "If the repository deletes merged branches, the job deletes the merged pull request's branch itself (a merge by the workflow token is not followed by GitHub's deletion). Turn GitHub's own auto-merge off in the repository's settings: this module merges, and nothing else should."
   ]
