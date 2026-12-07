@@ -14,6 +14,7 @@ context: |
   with an "Enforced by:" line naming the guard IDs (RR-2, AM-7...) and the
   tests that prove it. Every guard ID a module documents belongs to a
   requirement; an ID with nothing to enforce is stated as reserved.
+  test/engine.test.mjs fails when a guard's ID is on no "Enforced by:" line.
   Write specs in English, from the module's convention page (section Checks)
   and the tests, never from memory. Strangers read them: no names of people,
   organisations or infrastructure, no issue numbers or incident dates.
