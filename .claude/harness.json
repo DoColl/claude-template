@@ -7,7 +7,7 @@
     "core",
     "parallel-sessions",
     "ci-security",
-    "ready-on-green",
+    "pr-lifecycle",
     "weekly-digest",
     "openspec",
     "eco-design"
@@ -20,7 +20,8 @@
     "CI_WORKFLOW": "CI",
     "LIGHT_RUNNER": "ubuntu-slim",
     "MERGE_ON_APPROVAL": "merge",
-    "MANUAL_MERGE_RE": "^kit\\.json$"
+    "MANUAL_MERGE_RE": "^kit\\.json$",
+    "EXTRA_SIGNAL_WORKFLOWS": ""
   },
   "files": {
     ".claude/skills/retro/SKILL.md": {
@@ -183,17 +184,33 @@
       "module": "ci-security",
       "sha256": "f25eb8d55d8c7447704330137fe32b27692d4ce715b52795ed92ac3d398a6804"
     },
-    ".github/workflows/ready-on-green.yml": {
-      "module": "ready-on-green",
-      "sha256": "3e5a195d819d9ecd05d2bf7d21260642af7262514bd024e0e4216d2f3157ba1d"
+    ".github/workflows/pr-lifecycle-approval.yml": {
+      "module": "pr-lifecycle",
+      "sha256": "b0d27a6aa58327d4f82f3e486bf942360950aacdae7127886a6b383e9ba3483d"
     },
-    "docs/conventions/ready-on-green.md": {
-      "module": "ready-on-green",
-      "sha256": "529d43adaf4d7e14c289918be6f6ca84a790f06d7f0736b9d5b7d2fccd417f67"
+    ".github/workflows/pr-lifecycle.yml": {
+      "module": "pr-lifecycle",
+      "sha256": "98514bf7f43d1954f872364138992d4ef96c29a73d20e15b99cc3e967d417307"
     },
-    "scripts/guards.d/41-ready-on-green.sh": {
-      "module": "ready-on-green",
-      "sha256": "56f6f1210d9bb554e425cd07d33b051bfb550e22f25d3d32e341b747f5a49e9d"
+    "docs/conventions/pr-lifecycle.md": {
+      "module": "pr-lifecycle",
+      "sha256": "c7c73b278ae71377cef424d5ec90d490c9e1674bda5468c7e930aa9a76c02708"
+    },
+    "scripts/guards.d/39-pr-lifecycle.sh": {
+      "module": "pr-lifecycle",
+      "sha256": "527d8cd13ae8a055ecc5239592c35a95def15c790ce4d19b251db308f88ec45d"
+    },
+    "scripts/pr-lifecycle.config.mjs": {
+      "module": "pr-lifecycle",
+      "seed": true
+    },
+    "scripts/pr-lifecycle.mjs": {
+      "module": "pr-lifecycle",
+      "sha256": "f8159651b989bc60fbf092260de3ee82998349f10b2e57d187bd44ebc4eb85bc"
+    },
+    "scripts/pr-lifecycle.test.mjs": {
+      "module": "pr-lifecycle",
+      "sha256": "e73765c890659d61b33843895ae83aada1280d8207e6f8d12325bb85a08f0066"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",
@@ -213,7 +230,7 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "8ad7cc68bcfcbd90caeaa3bcf31e9611e989c5b966b3dd2b12c2cb3a7c64df4a"
+      "sha256": "e061cfbc52bef9eb1a1cee57228d47324647fca5062e61cec88f8b68af6de62c"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
@@ -269,10 +286,12 @@
     "ci-security:docs/conventions/README.md#conventions-index",
     "eco-design:CLAUDE.md#conventions",
     "eco-design:docs/conventions/README.md#conventions-index",
+    "eco-design:scripts/pr-lifecycle.config.mjs#pr-lifecycle-signals",
     "openspec:CLAUDE.md#conventions",
     "openspec:docs/conventions/README.md#conventions-index",
     "parallel-sessions:docs/conventions/README.md#conventions-index",
-    "ready-on-green:docs/conventions/README.md#conventions-index",
+    "pr-lifecycle:CLAUDE.md#conventions",
+    "pr-lifecycle:docs/conventions/README.md#conventions-index",
     "weekly-digest:CLAUDE.md#conventions",
     "weekly-digest:docs/conventions/README.md#conventions-index"
   ],

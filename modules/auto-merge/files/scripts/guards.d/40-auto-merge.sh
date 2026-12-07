@@ -155,6 +155,7 @@ else
            scripts/parallel-sessions.sh Scripts/Audit-Allowlist.JSON \
            scripts/eco-design-audit.mjs scripts/eco-design-audit.test.mjs \
            scripts/eco-design.config.json Scripts/Eco-Design.Config.JSON \
+           scripts/pr-lifecycle.mjs scripts/pr-lifecycle.test.mjs scripts/pr-lifecycle.config.mjs \
            scripts/fetch-pinned-release.sh .gitleaks.toml .gitleaksignore \
            .gitleaks.json .GITLEAKS.JSON zizmor.yml zizmor.yaml \
            .npmrc packages/api/.npmrc \

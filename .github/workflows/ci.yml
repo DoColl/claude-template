@@ -22,9 +22,9 @@ name: CI
 #
 # While a session is still at work on a pull request — a draft labelled
 # session-active — every job is skipped, and the run ends `skipped`, which
-# ready-on-green does not act on. Taking the label off runs CI once, in full,
-# and ready-on-green lifts the draft if it is green
-# (docs/conventions/ready-on-green.md § A CI workflow that holds its jobs).
+# pr-lifecycle reads as red, on a pull request it leaves alone anyway. Taking
+# the label off runs CI once, in full, and pr-lifecycle lifts the draft if it
+# is green (docs/conventions/pr-lifecycle.md § Signals).
 on:
   push:
     branches: [main]
@@ -56,7 +56,7 @@ concurrency:
 
 # Every job carries the same hold in its `if:`, and a test in
 # test/install.test.mjs holds each job to it: with one job left to run, a held
-# run would end `success` with the tests skipped, and ready-on-green could lift
+# run would end `success` with the tests skipped, and pr-lifecycle could lift
 # the draft on it if the label came off before it read the pull request.
 # Drafts only: GitHub does not merge a draft, while a skipped job counts as
 # passed for a required check. The test job adds the `changes` verdict.

@@ -9,13 +9,18 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { entries as changelogEntries, byHandBetween } from "../lib/changelog.mjs";
 import { nextVersion } from "../lib/release.mjs";
-import { loadKit, listModules, KIT_ROOT } from "../lib/kit.mjs";
+import { loadKit, listModules, everyModule, KIT_ROOT } from "../lib/kit.mjs";
 import { loadToolOutputs, replayToolOutput } from "../lib/tool-output.mjs";
 import { buildPlan, applyPlan, buildRemoval, applyRemoval, summarize, readManifest, drift, walk, MANIFEST } from "../lib/install.mjs";
 
 const kit = loadKit();
 const CLI = path.join(KIT_ROOT, "bin/harness.mjs");
 const ALL = listModules(kit).map((m) => m.id);
+// What can be installed together. pr-lifecycle replaces ready-on-green, and its guard PL-5 refuses auto-merge beside
+// it: until auto-merge is folded into it, the modules are tried together in two sets, one with each.
+const TOGETHER = everyModule(kit).filter((m) => m !== "auto-merge");
+const BEFORE = ALL.filter((m) => m !== "pr-lifecycle");
+const setOf = (id) => (TOGETHER.includes(id) ? TOGETHER : BEFORE);
 const tmp = (prefix = "harness-e2e-") => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 // Under `node --test`, NODE_TEST_CONTEXT is set, and a `node --test` started with it in its environment exits 0
 // whatever its tests do. The gate runs the modules' self-tests that way (AG-1, PL-1, WD-1…), so the guards clear it
@@ -102,10 +107,12 @@ for (const id of ALL) {
   });
 }
 
-test("all modules together: one gate, every fragment placed, CLAUDE.md well under its budget, idempotent", () => {
+for (const [label, SET] of [["", TOGETHER], [" (with auto-merge and ready-on-green)", BEFORE]]) test(`all modules together${label}: one gate, every fragment placed, CLAUDE.md well under its budget, idempotent`, () => {
   const dir = tmp();
-  const plan = install(dir, ALL);
-  assert.deepEqual(plan.fragments.filter((f) => f.status !== "insert").map((f) => `${f.key}: ${f.status}`), [], "every fragment finds its slot when everything is installed");
+  const plan = install(dir, SET);
+  // without pr-lifecycle, the rows other modules bring to its settings have no file to go into
+  const absent = (f) => !SET.includes("pr-lifecycle") && f.key.includes(":scripts/pr-lifecycle.config.mjs#") && f.status === "no-target";
+  assert.deepEqual(plan.fragments.filter((f) => f.status !== "insert" && !absent(f)).map((f) => `${f.key}: ${f.status}`), [], "every fragment finds its slot when everything is installed");
   const r = gate(dir);
   assert.equal(r.status, 0, output(r));
   const budget = Number(/harness:budget (\d+)/.exec(read(dir, "CLAUDE.md"))[1]);
@@ -135,7 +142,7 @@ for (const [id, rec] of recordings) {
   const incompatible = (kit.modules.get(id).incompatible ?? []).map((c) => c.module);
   test(`${id}: what ${rec.run.join(" ")} writes at the pin keeps the gate green next to every other module`, () => {
     const dir = tmp();
-    install(dir, ALL.filter((m) => !incompatible.includes(m)));
+    install(dir, TOGETHER.filter((m) => !incompatible.includes(m)));
     replayToolOutput(rec, dir);
     const r = gate(dir);
     assert.equal(r.status, 0, `the gate fails once ${rec.pin.package}@${rec.pin.version} has run (${rec.run.join(" ")}):\n${output(r)}`);
@@ -555,6 +562,7 @@ const tree = (dir) => Object.fromEntries(walk(dir).filter((rel) => !rel.startsWi
 for (const id of ALL.filter((m) => !kit.modules.get(m).required)) {
   test(`remove ${id}: an untouched project ends as if the module had never been installed`, () => {
     // with it go the modules that require it, named in the same run
+    const ALL = setOf(id);
     const going = ALL.filter((m) => { const seen = new Set(); const needs = (x) => x === id || (!seen.has(x) && (seen.add(x), (kit.modules.get(x).requires ?? []).some(needs))); return needs(m); });
     const dir = tmp(), fresh = tmp();
     install(dir, ALL);
@@ -1975,6 +1983,41 @@ test("ready-on-green: branches merged on approval are deleted, and only those", 
 
 // The guard of ready-on-green (41-ready-on-green.sh): broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-7 red;
 // the shipped one, and one without the auto-merge step, stay green.
+test("pr-lifecycle: broken copies of its workflows, settings the workflows contradict, or another merging workflow turn PL-1, PL-2, PL-4 or PL-5 red", () => {
+  if (!kit.modules.has("pr-lifecycle")) return;
+  const pristine = tmp();
+  install(pristine, ["pr-lifecycle", "ci-workflow"]);
+  const W = ".github/workflows/pr-lifecycle.yml", R = ".github/workflows/pr-lifecycle-approval.yml", C = "scripts/pr-lifecycle.config.mjs";
+  const once = (text, from, to) => { assert.equal(text.split(from).length, 2, `${JSON.stringify(from.slice(0, 60))}: once expected`); return text.replace(from, () => to); };
+  const guard = (files) => {
+    const dir = tmp();
+    fs.cpSync(pristine, dir, { recursive: true });
+    for (const [rel, text] of Object.entries(files)) write(dir, rel, text);
+    return run(dir, "bash", ["scripts/guards.d/39-pr-lifecycle.sh"], { env: { ...ENV, CI: "" } });
+  };
+  const r0 = guard({});
+  assert.equal(r0.status, 0, `as shipped\n${output(r0)}`);
+  const w = read(pristine, W), relay = read(pristine, R), config = read(pristine, C);
+  for (const [what, id, files] of [
+    ["a pull_request_target trigger", "PL-1", { [W]: once(w, "  workflow_dispatch:\n", "  pull_request_target:\n  workflow_dispatch:\n") }],
+    ["a wider permission", "PL-1", { [W]: once(w, "      actions: read         # the runs of each signal", "      actions: write") }],
+    ["a checkout of the pull request's head", "PL-1", { [W]: once(w, "      - name: Pass\n", "        with:\n          ref: ${{ github.event.workflow_run.head_sha }}\n      - name: Pass\n") }],
+    ["another action", "PL-1", { [W]: once(w, "      - name: Dispatch\n", "      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1\n      - name: Dispatch\n") }],
+    ["another command", "PL-1", { [W]: once(w, "        run: node scripts/pr-lifecycle.mjs main", "        run: gh pr merge --auto 1") }],
+    ["forks let in", "PL-1", { [W]: once(w, "      (github.event.workflow_run.head_repository.full_name == github.repository &&\n       ", "      (") }],
+    ["a relay with a permission", "PL-2", { [R]: once(relay, "    timeout-minutes: 1\n", "    timeout-minutes: 1\n    permissions:\n      contents: read\n") }],
+    ["a relay that prints the review", "PL-2", { [R]: once(relay, 'run: echo "A review', 'run: echo "${{ github.event.review.body }} A review') }],
+    ["a push workflow nobody placed", "PL-4", { ".github/workflows/deploy.yml": "name: Deploy\non:\n  push:\n    branches: [main]\njobs: {}\n" }],
+    ["a signal pr-lifecycle does not listen to", "PL-4", { ".github/workflows/e2e.yml": "name: E2E\non:\n  pull_request:\njobs: {}\n", [C]: once(config, "    // harness:rows pr-lifecycle-signals", "    { path: '.github/workflows/e2e.yml' },\n    // harness:rows pr-lifecycle-signals") }],
+    ["a dispatched workflow without workflow_dispatch", "PL-4", { ".github/workflows/ci.yml": read(pristine, ".github/workflows/ci.yml").replace(/\n  workflow_dispatch:[^\n]*\n/, "\n") }],
+    ["auto-merge beside it", "PL-5", { ".github/workflows/auto-merge.yml": "name: Auto-merge after CI\n" }],
+  ]) {
+    const r = guard(files);
+    assert.equal(r.status, 1, `${what}: the guard passes\n${output(r)}`);
+    assert.match(output(r), new RegExp(`FAIL  ${id}: `), `${what}: ${id} is the one that fails\n${output(r)}`);
+  }
+});
+
 test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6, RG-7 or RG-8 red; the shipped one stays green", () => {
   if (!kit.modules.has("ready-on-green")) return;
   const pristine = tmp();

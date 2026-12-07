@@ -1,0 +1,1 @@
+- **Pull request lifecycle**: `pr-lifecycle.yml` lifts a draft once every signal is green on its head and merges it on a repository admin's approval of that head; a pull request labelled `session-active` is neither lifted nor merged, and a merge by hand skips what it does after one. → `docs/conventions/pr-lifecycle.md`
