@@ -53,6 +53,7 @@
 # Advisory: a finding is a note and, on a runner, a warning annotation. Set
 # REVIEW_RECORD=enforce to turn it into a failure.
 . "$(dirname "$0")/_lib.sh"
+export LC_ALL=C # byte-wise matching in every awk: gawk under a UTF-8 locale refuses byte ranges
 
 # RR-3 runs first: on a laptop the rest is skipped.
 if [ -z "${GITHUB_ACTIONS:-}" ] && in_git && git remote get-url origin >/dev/null 2>&1; then
@@ -175,6 +176,8 @@ heads=$(printf '%s\n' "$body" | unix_lines | awk "$STRIP_AWK"'
   END { print vis + 0, loose + 0, at + 0, at ? (bad || inf != "" || inc) + 0 : 0, above + 0 }')
 set -- $heads
 found=$1 loose=$2 at=$3 before=$4 above=$5
+# An awk that fails prints nothing: fail closed rather than read blanks as zero.
+case "${found:-x}${loose:-x}${at:-x}${before:-x}${above:-x}" in *[!0-9]*) fail "RR-1: the description could not be read (awk failed)"; finish ;; esac
 # The record: every line after the heading the reader sees, to the end of the
 # description. It is the last section, so nothing below can change it.
 section=""
@@ -289,6 +292,7 @@ if [ "$found" -gt 0 ]; then
     }')
   set -- $counts
   skipped=$1 covered=$2 undated=$3 far=$4 lapsed=$5 bad=$6 plain=$7
+  case "${skipped:-x}${covered:-x}${undated:-x}${far:-x}${lapsed:-x}${bad:-x}${plain:-x}" in *[!0-9]*) fail "RR-2: the record could not be read (awk failed)"; finish ;; esac
   missing=$((skipped - covered - undated - far))
   if [ "$plain" -eq 0 ]; then
     report RR-2 "the record is not plain text: from its heading to the end of the description, it holds only letters, digits, spaces, plain punctuation (. , : ; ! ? ' \" ( ) / + = % @ # -) and the dash —, from column 0, with no heading, rule, quote, table, code, link, emphasis or HTML. It is the last section"
