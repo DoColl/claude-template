@@ -1,0 +1,46 @@
+# review-record Specification
+
+## Purpose
+A pull request says, in its description, which review passes ran on which head, and a required pass is skipped only by the owner. Module `core`; advisory until `REVIEW_RECORD=enforce`.
+
+## Requirements
+
+### Requirement: The description names the head it reviewed
+The guard SHALL note (under `REVIEW_RECORD=enforce`, fail) a description without exactly one visible `## Review record` heading, or whose record does not name a prefix of seven or more hexadecimal characters of the current head (RR-1); it SHALL skip outside a pull request run (neither `PR_BODY_FILE` nor `PR_HEAD_SHA` set).
+Enforced by: RR-1; `test/install.test.mjs` "RR-1..2: a pull request description…".
+
+#### Scenario: head moved
+- **WHEN** the record names an earlier commit than the pull request's head
+- **THEN** RR-1 reports it
+
+#### Scenario: look-alike heading
+- **WHEN** a second heading reads `## Review  record` or hides behind markup
+- **THEN** RR-1 reports it
+
+### Requirement: Broken inputs always fail
+The guard SHALL fail, whatever `REVIEW_RECORD` says, when `PR_BODY_FILE` names a missing file or `PR_HEAD_SHA` is not hexadecimal.
+Enforced by: RR-1; same test.
+
+#### Scenario: head that is not a commit
+- **WHEN** `PR_HEAD_SHA` holds a non-hexadecimal value
+- **THEN** the gate fails, advisory mode or not
+
+### Requirement: A skipped required pass needs the owner's dated derogation
+The record SHALL be the last section, in plain ASCII text with no markup (the em and en dashes allowed); a pass written `- <pass>: not run` SHALL be covered by `Derogation: <pass> — <reason> — review by YYYY-MM-DD` naming the same pass, unless written `- <pass>: not run — not required: <why>`; any other skip wording, or skip words above the record, SHALL be reported (RR-2). A past review date SHALL be a note only.
+Enforced by: RR-2; same test.
+
+#### Scenario: derogation for another pass
+- **WHEN** `/security-review` is marked not run and the only derogation names the device run
+- **THEN** RR-2 reports an uncovered skip
+
+#### Scenario: not required
+- **WHEN** a line reads `- /code-review: not run — not required: no script logic`
+- **THEN** RR-2 accepts it
+
+### Requirement: A clone that cannot start the security review is noted
+Outside GitHub Actions, the guard SHALL note a clone with an `origin` remote whose `origin/HEAD` does not resolve to a commit (RR-3), and never fail on it.
+Enforced by: RR-3; `test/install.test.mjs` "RR-3: a clone without origin/HEAD is noted outside GitHub Actions, never failed".
+
+#### Scenario: fresh container clone
+- **WHEN** a clone has `origin` but no `origin/HEAD`
+- **THEN** the gate prints a note and stays green, under `enforce` too
