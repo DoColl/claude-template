@@ -137,14 +137,29 @@ export function readTestRe(autoMergeYml) {
 }
 
 /**
+ * What pr-lifecycle.yml merges, from the two values its pass step renders:
+ * { method, manualRe }. Reads leniently: a value written another way is
+ * unread (null), and the digest then gives the reason that holds whatever it
+ * is; PL-1 and PL-3 refuse a broken copy of that workflow.
+ */
+export function readLifecycle(yml) {
+  const method = /^ {10}MERGE_METHOD: (off|merge|squash|rebase)$/m.exec(yml)?.[1] ?? null;
+  const src = /^ {10}MANUAL_MERGE_RE: '(.*)'$/m.exec(yml)?.[1];
+  let manualRe = null;
+  try { manualRe = src !== undefined && src !== '^$' ? new RegExp(src, 'i') : null; } catch { manualRe = null; }
+  return { method, manualRe };
+}
+
+/**
  * { gateRe, docsRe, testRe, autoMerge, lifecycle }: read from auto-merge.yml
  * when that workflow is installed (and it throws if the file lost a
- * declaration), built-in otherwise. `lifecycle`: pr-lifecycle.yml is
- * installed, which lifts drafts and merges on an admin's approval.
+ * declaration), built-in otherwise. `lifecycle`: what pr-lifecycle.yml, when
+ * installed, merges (readLifecycle); null without it.
  */
 export function loadRules(dir = join(ROOT, '.github/workflows')) {
   const file = join(dir, 'auto-merge.yml');
-  const lifecycle = existsSync(join(dir, 'pr-lifecycle.yml'));
+  const lc = join(dir, 'pr-lifecycle.yml');
+  const lifecycle = existsSync(lc) ? readLifecycle(readFileSync(lc, 'utf8')) : null;
   if (!existsSync(file)) return { gateRe: new RegExp(DEFAULT_GATE_RE, 'i'), docsRe: new RegExp(DEFAULT_DOCS_RE), testRe: null, autoMerge: false, lifecycle };
   const yml = readFileSync(file, 'utf8');
   return { gateRe: readGateRe(yml), docsRe: new RegExp(DEFAULT_DOCS_RE), testRe: readTestRe(yml), autoMerge: true, lifecycle };
@@ -370,7 +385,7 @@ export function freezeLines(register, now, lags = new Map()) {
  * `autoMerge`: auto-merge.yml is installed (green PRs are expected to merge on
  * their own). `hasCi`: a CI workflow exists (a run is expected on every PR).
  */
-export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, lifecycle = false, hasCi = true, ciFilters = true }, now) {
+export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, lifecycle = null, hasCi = true, ciFilters = true }, now) {
   const ageH = (now - new Date(pr.createdAt)) / HOUR;
   const { files } = pr;
   // A CI workflow that still filters its triggers skips docs-only PRs: no run
@@ -404,12 +419,17 @@ export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, aut
   // Green, or no CI by design, from here: only stale PRs are worth a line.
   if (ageH < STALE_PR_HOURS) return null;
   // pr-lifecycle lifts a draft once every signal is green, and merges on an
-  // admin's approval of the head, whatever the paths: a stale one is held by
-  // a signal, a person or a refused merge, and its last run says which.
+  // admin's approval of the head where its merge is on: what it leaves alone
+  // is a person's, the rest is held by a signal, an approval or a refused
+  // merge, and its last run says which.
   if (lifecycle && !autoMerge) {
-    return pr.draft
-      ? 'still a draft: a signal is not green, or a person lifts it — see the last `pr-lifecycle.yml` run'
-      : 'ready: waits for an admin\'s approval of its head, or GitHub refused the merge — see the last `pr-lifecycle.yml` run, merge by hand';
+    if (!hasCi) return 'no CI workflow to wait for: merge it or close it';
+    if (pr.fork) return 'from a fork: `pr-lifecycle.yml` leaves it to a person — merge it by hand or close it';
+    if (/^claude\/(issue|rework)-/.test(pr.headRef) && pr.draft) return 'a branch a CI Claude session wrote: lift its draft by hand';
+    if (pr.draft) return 'still a draft: a signal is not green — see the last `pr-lifecycle.yml` run';
+    if (lifecycle.method === 'off') return 'ready, and `pr-lifecycle.yml` does not merge here (MERGE_ON_APPROVAL off): merge it by hand';
+    if (lifecycle.manualRe && files.some((p) => lifecycle.manualRe.test(p))) return 'touches a path merged by hand (MANUAL_MERGE_RE): merge it by hand';
+    return 'ready: waits for an admin\'s approval of its head, or GitHub refused the merge — see the last `pr-lifecycle.yml` run';
   }
   if (gated) return 'merge by hand (Claude instruction files)';
   if (!hasCi) return 'no CI workflow to wait for: merge it or close it';
@@ -437,12 +457,16 @@ export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, aut
 
 /** The lines of the runs still queued or running past STUCK_RUN_MINUTES, oldest first. */
 export function stuckLines(runs, now, repo) {
+  // From when the run (or its re-run) started: a re-run keeps its first creation date.
+  const since = (r) => new Date(r.startedAt ?? r.createdAt);
+  const seen = new Set();
   return (runs ?? [])
-    .filter((r) => r.status !== 'completed' && (now - new Date(r.createdAt)) / 60000 >= STUCK_RUN_MINUTES)
-    .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+    .filter((r) => !seen.has(r.id) && seen.add(r.id))
+    .filter((r) => r.status !== 'completed' && (now - since(r)) / 60000 >= STUCK_RUN_MINUTES)
+    .sort((a, b) => since(a) - since(b))
     .map((r) => {
-      const h = Math.floor((now - new Date(r.createdAt)) / HOUR);
-      const age = h >= 1 ? `${h} h` : `${Math.floor((now - new Date(r.createdAt)) / 60000)} min`;
+      const h = Math.floor((now - since(r)) / HOUR);
+      const age = h >= 1 ? `${h} h` : `${Math.floor((now - since(r)) / 60000)} min`;
       return `- [ ] \`${safeText(r.name, 60)}\` ${r.status} for ${age} — ${r.url} (if cancelling does not end it: \`gh api -X POST repos/${repo}/actions/runs/${r.id}/force-cancel\`)`;
     });
 }
@@ -586,6 +610,7 @@ async function collectPr(gh, p, ciFile) {
     createdAt: p.created_at,
     author: p.user?.login ?? '',
     headRef: p.head.ref,
+    fork: p.head.repo?.full_name !== p.base.repo?.full_name,
     draft: Boolean(p.draft),
     labels: (p.labels ?? []).map((l) => l.name),
     updatedAt: p.updated_at,
@@ -598,12 +623,17 @@ async function collectPr(gh, p, ciFile) {
   };
 }
 
-/** Every run of the repository still queued or running (a page each: past 100, the oldest are what matters, and they come last). */
-async function unfinishedRuns(gh) {
+/**
+ * Every run of the repository still queued or running, created before the
+ * threshold (every page). `waiting` is left out: a run waiting for an
+ * environment's reviewer is not stuck.
+ */
+async function unfinishedRuns(gh, now) {
+  const before = new Date(now - STUCK_RUN_MINUTES * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const out = [];
-  for (const status of ['queued', 'in_progress', 'waiting', 'pending', 'requested']) {
-    const { data } = await gh.call('GET', `/actions/runs?status=${status}&per_page=100`);
-    for (const r of data.workflow_runs ?? []) out.push({ id: r.id, name: r.name ?? r.path ?? '', status: r.status, createdAt: r.created_at, url: r.html_url });
+  for (const status of ['queued', 'in_progress', 'pending', 'requested']) {
+    const runs = await gh.all(`/actions/runs?status=${status}&created=${encodeURIComponent(`<${before}`)}&per_page=100`, (d) => d.workflow_runs ?? []);
+    for (const r of runs) out.push({ id: r.id, name: r.name ?? r.path ?? '', status: r.status, createdAt: r.created_at, startedAt: r.run_started_at ?? null, url: r.html_url });
   }
   return out;
 }
@@ -684,7 +714,7 @@ async function collect(gh, repo, now) {
     mapLimit(watched, 4, (w) => latestRun(gh, w, 'event=schedule')),
     ciFile ? mainCiRun(gh, repo, ciFile) : null,
     mapLimit(watched, 4, (w) => workflowCreated(gh, w)),
-    unfinishedRuns(gh),
+    unfinishedRuns(gh, now),
     rules.lifecycle ? openIssues(gh, RED_LABEL) : [],
   ]);
 

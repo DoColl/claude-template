@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildDigest, prReason, parseDeadline, safeText, readGateRe, readTestRe, hasSchedule,
-  scheduledWorkflows, stuckLines, loadRules, workflowName, ciWorkflowFile, checkConfig, readCiAlso, ciAlsoRe, loadCiAlso, readCiFilters,
+  scheduledWorkflows, stuckLines, readLifecycle, loadRules, workflowName, ciWorkflowFile, checkConfig, readCiAlso, ciAlsoRe, loadCiAlso, readCiFilters,
   DEFAULT_DOCS_RE, MAX_AGE_DAYS, SELF, DEFAULT_BRANCH, CI_WORKFLOW,
   loadFreezes, freezeLines, lockedMajor, latestMajor, freezeDir, FREEZES,
 } from './weekly-digest.mjs';
@@ -86,9 +86,12 @@ test('the project\'s PROJECT_GATE_RE is read with the kit\'s pattern', () => {
 test('rules: built-in without auto-merge.yml, read from it when installed, loud when it lost a declaration', () => inTmp((dir) => {
   const builtin = loadRules(dir);
   assert.equal(builtin.autoMerge, false);
-  assert.equal(builtin.lifecycle, false);
-  writeFileSync(join(dir, 'pr-lifecycle.yml'), 'name: PR lifecycle\n');
-  assert.equal(loadRules(dir).lifecycle, true, 'pr-lifecycle.yml is installed');
+  assert.equal(builtin.lifecycle, null);
+  writeFileSync(join(dir, 'pr-lifecycle.yml'), "name: PR lifecycle\n        env:\n          MERGE_METHOD: squash\n          MANUAL_MERGE_RE: '^kit\\.json$'\n");
+  const lc = loadRules(dir).lifecycle;
+  assert.equal(lc.method, 'squash', 'pr-lifecycle.yml is installed and read');
+  assert.ok(lc.manualRe.test('KIT.json'));
+  assert.deepEqual(readLifecycle('name: x\n'), { method: null, manualRe: null }, 'unread, not guessed');
   isDocs(builtin.docsRe);
   isGate(builtin.gateRe);
   assert.ok(builtin.gateRe.test('.githooks/pre-push'));
@@ -311,18 +314,25 @@ test('PR reasons without auto-merge.yml: a green PR simply waits for a merge', (
 });
 
 test('PR reasons with pr-lifecycle: a stale green pull request is a draft a signal holds, or a ready one waiting for an approval', () => {
-  const lc = { ...res, autoMerge: false, lifecycle: true };
+  const lc = { ...res, autoMerge: false, lifecycle: { method: 'merge', manualRe: /^kit\.json$/i } };
   assert.match(prReason(pr({ draft: true }), lc, now), /still a draft.*pr-lifecycle\.yml/);
-  assert.match(prReason(pr({ draft: false }), lc, now), /approval of its head.*merge by hand/);
-  assert.match(prReason(pr({ draft: false, files: ['CLAUDE.md'] }), lc, now), /approval of its head/, 'no hand merge for instruction files: an approval merges them');
+  assert.match(prReason(pr({ draft: false }), lc, now), /approval of its head/);
+  assert.match(prReason(pr({ draft: false, files: ['CLAUDE.md'] }), lc, now), /approval of its head/, 'pr-lifecycle merges instruction files on an approval too');
+  assert.match(prReason(pr({ draft: false }), { ...lc, lifecycle: { method: 'off', manualRe: null } }, now), /MERGE_ON_APPROVAL off.*merge it by hand/, 'merge off: nothing an approval would do');
+  assert.match(prReason(pr({ draft: false, files: ['kit.json'] }), lc, now), /MANUAL_MERGE_RE/);
+  assert.match(prReason(pr({ draft: false, fork: true }), lc, now), /from a fork/);
+  assert.match(prReason(pr({ draft: true, headRef: 'claude/issue-4' }), lc, now), /lift its draft by hand/);
+  assert.match(prReason(pr({ draft: false }), { ...lc, hasCi: false }, now), /no CI workflow/);
   assert.equal(prReason(pr({ createdAt: daysAgo(1) }), lc, now), null, 'not stale yet');
   assert.match(prReason(pr({ ci: { status: 'completed', conclusion: 'failure' } }), lc, now), /failure/, 'red CI is said as before');
   assert.match(prReason(pr({}), { ...lc, autoMerge: true }, now), /auto-merge/, 'beside auto-merge, its reasons stand');
 });
 
-test('runs not finished: listed past 30 minutes, oldest first, with the force-cancel call', () => {
+test('runs not finished: listed past 30 minutes from their start, oldest first, once, with the force-cancel call', () => {
   const runs = [
     { id: 1, name: 'CI', status: 'in_progress', createdAt: new Date(now - 3 * 3600e3).toISOString(), url: 'u1' },
+    { id: 1, name: 'CI', status: 'in_progress', createdAt: new Date(now - 3 * 3600e3).toISOString(), url: 'u1' },
+    { id: 5, name: 'Re-run', status: 'in_progress', createdAt: new Date(now - 5 * 86400e3).toISOString(), startedAt: new Date(now - 120e3).toISOString(), url: 'u5' },
     { id: 2, name: 'Security', status: 'queued', createdAt: new Date(now - 40 * 60e3).toISOString(), url: 'u2' },
     { id: 3, name: 'Weekly digest', status: 'in_progress', createdAt: new Date(now - 60e3).toISOString(), url: 'u3' },
   ];
