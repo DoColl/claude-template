@@ -2477,7 +2477,7 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("* /security-review: not run", dero("/security-review")), false, "a starred skip is not the strict form"],
     [rec("- /security-review: not run", "", `Derogation: /security-review — the owner's reason — ${due}`), true, "a derogation on one line without a bullet"],
     // Skip words broken up by a mark, a tag or an entity still read as skip words.
-    ...["not *run*", "not&#32;run", "not <!-- x --> run", "ski*pp*ed", "n&#111;t run", "n&#x6f;t run", "not <b></b>run", "not\\ run", "not\u200b run"].map((w) =>
+    ...["not *run*", "not&#32;run", "not <!-- x --> run", "ski*pp*ed", "n&#111;t run", "n&#x6f;t run", "not <b></b>run", "not\\ run", "not\u200b run", "not [run](#)", "[not](#) run", "no&shy;t run", "sk&#8203;ipped", "no&#x200b;t run", "no\u034ft run", "no\u2066t run", "no\ufe0ft run", "not (run)"].map((w) =>
       [rec(`- /security-review: ${w}`), false, `skip words written ${JSON.stringify(w)}`]),
     [rec("- /security-review: not *run*", dero("/security-review")), false, "a broken-up skip is not the strict form"],
     [rec("- /security-review: *done*, see `notes`", "- /code-review: done &amp; clean"), true, "marks and entities without skip words"],
@@ -2504,6 +2504,9 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- /security-review: done") + "\nReview record\n=============\n", "a setext look-alike below"],
     ...["## Review&#32;record", "## Review record <!-- 2 -->", "## R\u0435view record", "> ## Review record", "* Review record"].map((h) => [
       `${rec("- /security-review: done")}\n${h}\n\n- /security-review: not run\n`, `a second visible ${JSON.stringify(h)}`]),
+    ...["```x```", "    ```", "> ```", "<!-->", "<!--->"].map((m) => [`${rec("- /security-review: done")}\n${m}\n\n## Review  record\n\n- /security-review: not run\n`, `a look-alike after ${JSON.stringify(m)}`]),
+    ...["<h2>Review record</h2>", "- ## Review record"].map((h) => [`${rec("- /security-review: done")}\n## Notes\n\n${h}\n\n- /security-review: not run\n`, `a second heading written ${JSON.stringify(h)}`]),
+    [`${rec("- /security-review: done")}\n> \`\`\`\n> text\n`, "a fence left open at the end"],
     ["Summary.\n\n<details>\n\n" + rec(), "a folded block left open above"],
     ["Summary: <plaintext>\n\n" + rec(), "a raw-text tag above"],
     ["$$\nx\n\n" + rec(), "math left open above"],
@@ -2523,6 +2526,9 @@ test("RR-1..2: a pull request description without a current review record, or wi
     ["<details>\n<summary>Log</summary>\n\ntext\n\n</details>\n\n" + rec(), "a folded block closed above"],
     ["- Review record: below.\n\n" + rec(), "a bullet that names the record"],
     [rec("- /security-review: done") + "\n## Notes\n\n```\n## Review record\n```\n", "a fenced example of the heading below"],
+    ["Uses `<details>`, `-->`, `$$`, `<!DOCTYPE html>` and `List<String>`; parse --> render, Option<int>.\n\n" + rec(), "code spans and prose with < and --> above"],
+    ["<picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"a.png\"><img src=\"b.png\"></picture>\n\n- <input type=\"checkbox\"> done\n\n" + rec(), "a picture block and a checkbox input above"],
+    [rec("- /security-review: done") + "\n## Notes\n\n````\n```\n## Review record\n```\n````\n", "a longer fence around an example"],
   ]) {
     const r = rr({ PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" });
     assert.equal(r.status, 0, `${why}\n${output(r)}`); assert.match(r.stdout, /ok +RR-1/, why);

@@ -105,15 +105,18 @@ section=$(printf '%s\n' "$body" | unix_lines | awk '
 # dropped. Lowercase input.
 STRIP_AWK='
 function hexval(h,   v, i) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; return v }
-function ent(n) { return (n >= 48 && n <= 57) || (n >= 97 && n <= 122) || (n >= 65 && n <= 90) ? tolower(sprintf("%c", n)) : " " }
+function ent(n) { if (n == 173 || n == 847 || (n >= 8203 && n <= 8207) || (n >= 8234 && n <= 8238) || (n >= 8288 && n <= 8297) || (n >= 65024 && n <= 65039) || n == 65279) return ""
+  return (n >= 48 && n <= 57) || (n >= 97 && n <= 122) || (n >= 65 && n <= 90) ? tolower(sprintf("%c", n)) : " " }
 function strip(s,   r, p, o) {
   while (match(s, /<!--/)) { r = substr(s, RSTART + 4); p = index(r, "-->"); if (!p) { s = substr(s, 1, RSTART - 1); break } s = substr(s, 1, RSTART - 1) " " substr(r, p + 3) }
   gsub(/<\/?[a-z][a-z0-9-]*([ \t\/][^>]*)?>/, "", s)
   o = ""; while (match(s, /&#[0-9]+;/)) { o = o substr(s, 1, RSTART - 1) ent(substr(s, RSTART + 2, RLENGTH - 3) + 0); s = substr(s, RSTART + RLENGTH) } s = o s
   o = ""; while (match(s, /&#x[0-9a-f]+;/)) { o = o substr(s, 1, RSTART - 1) ent(hexval(substr(s, RSTART + 3, RLENGTH - 4))); s = substr(s, RSTART + RLENGTH) } s = o s
-  gsub(/&[a-z][a-z0-9]*;/, " ", s)
-  gsub("\342\200[\213-\217]|\342\201[\240-\244]|\302\255|\357\273\277", "", s)
-  gsub(/[*_~`\\]/, "", s)
+  gsub(/&(shy|zwj|zwnj|lrm|rlm|nobr|wj);/, "", s); gsub(/&[a-z][a-z0-9]*;/, " ", s)
+  # Invisible characters: soft hyphen, joiners, marks, variation selectors.
+  gsub("\342\200[\213-\217]|\342\200[\252-\256]|\342\201[\240-\251]|\302\255|\315\217|\357\270[\200-\217]|\357\273\277", "", s)
+  # A link shows its text only; brackets and parentheses break no word.
+  gsub(/\]\([^)]*\)/, "", s); gsub(/[][()*_~`\\]/, "", s)
   gsub(/[ \t]+/, " ", s)
   return s
 }'
@@ -129,31 +132,46 @@ heads=$(printf '%s\n' "$body" | unix_lines | awk "$STRIP_AWK"'
   # A letter from another alphabet may stand for any letter of the title.
   function looks(s,   a) { a = strip(s); gsub(/[\300-\367][\200-\277]*/, "?", a); gsub(/[^a-z?]/, "", a); return a ~ alike }
   BEGIN { alike = "^(r|[?])(e|[?])(v|[?])(i|[?])(e|[?])(w|[?])(r|[?])(e|[?])(c|[?])(o|[?])(r|[?])(d|[?])$"
-    inline = "^(a|abbr|b|br|code|del|em|i|img|ins|kbd|mark|q|s|small|span|strong|sub|sup|wbr|p|hr)$" }
+    # Tags that hide or fold what follows until they close.
+    hide = "^(details|pre|script|style|textarea|plaintext|xmp|noscript|template|iframe|noembed|noframes|object|svg|math|select|title)$" }
   { raw = $0; l = tolower(raw); exact = (raw ~ /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/)
-    if (inf) { f = l; sub(/^[ \t]*/, "", f); if (f ~ ("^" inf "+[ \t]*$")) inf = ""; if (exact && !seen) { seen = 1; hidden = 1 } prev = ""; next }
+    if (inf) { f = l; sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])*/, "", f); run = f; sub(/[ \t]*$/, "", run); if (run != "" && length(run) >= flen && run !~ ("[^" inf "]")) inf = ""; if (exact && !seen) { seen = 1; hidden = 1 } prev = ""; next }
     if (inc) { if (exact && !seen) { seen = 1; hidden = 1 } p = index(l, "-->"); prev = ""; if (!p) next; inc = 0; l = substr(l, p + 3) }
     if (exact) { vis++; if (!seen) { seen = 1; bad = open() } }
-    h = l; sub(/^([ \t]*>)*[ \t]*/, "", h)
-    if ((h ~ /^#/ || h ~ /^[*_]/) && looks(h)) loose++
+    # Any line that shows the title counts, behind a quote, a list marker,
+    # hashes or an HTML heading tag.
+    h = l; sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])*/, "", h)
+    if (looks(h)) loose++
     else if (h ~ /^(=+|-+)[ \t]*$/ && prev != "" && looks(prev)) loose++
     prev = (h ~ /^#/) ? "" : h
     # State for the lines below: a comment left open, a fence, math, tags.
-    t = l; while (match(t, /<!--/)) { r = substr(t, RSTART + 4); p = index(r, "-->"); if (!p) { inc = 1; t = substr(t, 1, RSTART - 1); break } t = substr(t, 1, RSTART - 1) " " substr(r, p + 3) }
-    f = t; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
-    if (f ~ /^(```|~~~)/) { inf = substr(f, 1, 3); if (inf == "```") inf = "`"; else inf = "~"; next }
+    # Code spans first: what they hold is shown as text.
+    t = l; gsub(/``[^`]*``/, " ", t); gsub(/`[^`]*`/, " ", t)
+    # <!--> and <!---> are closed empty comments.
+    gsub(/<!---?>/, " ", t)
+    while (match(t, /<!--/)) { r = substr(t, RSTART + 4); p = index(r, "-->"); if (!p) { inc = 1; t = substr(t, 1, RSTART - 1); break } t = substr(t, 1, RSTART - 1) " " substr(r, p + 3) }
+    # A fence: three or more backticks (with no backtick after them) or
+    # tildes, indented less than four spaces; it closes on a run of the same
+    # character at least as long. Indented code opens none.
+    f = l; while (sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])+/, "", f)) ;
+    if (l !~ /^(    |\t)/ && (f ~ /^```/ || f ~ /^~~~/)) {
+      c = substr(f, 1, 1); run = f; sub("[^" c "].*$", "", run); rest = substr(f, length(run) + 1)
+      if (c == "~" || index(rest, "`") == 0) { inf = c; flen = length(run); next }
+    }
     d = t; dollars += gsub(/\$\$/, "", d)
-    if (index(t, "-->") || t ~ /<[?!]/) stray = 1
+    if (t ~ /<[?!]/) stray = 1
     while (match(t, /<\/?[a-z][a-z0-9-]*/)) {
       tag = substr(t, RSTART, RLENGTH); nx = substr(t, RSTART + RLENGTH, 1); t = substr(t, RSTART + RLENGTH)
       if (nx != "" && nx !~ /[ \t\/>]/) continue
       close_ = (substr(tag, 2, 1) == "/"); name = substr(tag, close_ ? 3 : 2)
-      if (name ~ inline) continue
+      if (name !~ hide) continue
       depth[name] += close_ ? -1 : 1
     }
   }
   function open(   k) { if (stray || dollars % 2) return 1; for (k in depth) if (depth[k] > 0) return 1; return 0 }
-  END { print vis + 0, loose + 0, hidden + 0, (seen && !hidden) ? bad + 0 : 0 }')
+  # A fence or a comment still open at the end may have hidden a heading the
+  # reader sees (a quote or a list item ends it there): refused too.
+  END { print vis + 0, loose + 0, hidden + 0, (seen && !hidden) ? (bad || inf != "" || inc) + 0 : 0 }')
 set -- $heads
 found=$1 loose=$2 hidden=$3 before=$4
 
@@ -174,7 +192,7 @@ elif [ "$hidden" -eq 1 ]; then
 elif [ "$found" -gt 1 ] || [ "$loose" -ne "$found" ]; then
   problem="the description has $loose line(s) that read as a review record heading, $found of them exactly \`## Review record\`: keep one, written exactly so"
 elif [ "$before" -eq 1 ]; then
-  problem="the text above \`## Review record\` holds markup left open (math, a block-level HTML tag such as a folded block, a processing instruction, a stray \`-->\`) that may hide the record: put the record first, or keep the text above it plain"
+  problem="the text above \`## Review record\` holds markup left open (math, a tag that hides what follows such as a folded block, a processing instruction), or a fence or a comment is left open below it, that may hide the record: put the record first, or keep the text above it plain"
 else
   named=""
   for tok in $(printf '%s\n' "$section" | tr 'A-F' 'a-f' | grep -o -E '[0-9a-f]{7,40}' || true); do
