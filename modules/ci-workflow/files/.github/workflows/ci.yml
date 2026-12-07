@@ -29,7 +29,7 @@ on:
     # `edited` on top of the default types: a pull request retargeted to the
     # default branch must be tested against it. Without it, the only run of a
     # commit can be one a pull request into another branch started, from that
-    # branch's copy of this file (auto-merge-policy.md, AM-9). It also fires on
+    # branch's copy of this file (ci-workflow.md). It also fires on
     # a title or description edit: the price of a re-run. `unlabeled` and
     # `ready_for_review`: the session-active label coming off, or a held draft
     # lifted by hand, runs the jobs the hold skipped.

@@ -16,7 +16,7 @@ Config: `.github/dependabot.yml`, weekly. The kit ships the `github-actions` eco
 - **`ignore` = the deliberate pins.** A major that is a migration to schedule, a set of packages that must move together through their own tool, a version coupled to something no pull-request check exercises. Each entry carries its reason as a comment, and a freeze in `scripts/dependency-freezes.json` with a date to look again (§ Freezes, DF-2). A pin without a reason is drift waiting to be rediscovered.
 - **`open-pull-requests-limit`**: past the limit Dependabot opens nothing, groups included. Set it above the number of groups the ecosystem can open in one week.
 - **Pull requests on `.github/workflows/**` may need a hand merge.** A merge made with `GITHUB_TOKEN` can be refused for workflow files unless the token has `workflows: write`, which nothing automated should hold. When an automated merge fails with a 403 while CI is green, merge by eye; nothing is broken.
-- **If merges are unattended** (the auto-merge module), its gate reads the update metadata of these pull requests. Read that module's convention page before adding a group, and never add an `allow:` key without it: widening what version updates cover changes what the gate believes about a pull request.
+- **If merges are unattended** (the unattended lane of the pr-lifecycle module), the lane reads the update metadata of these pull requests. Read that module's convention page before adding a group, and never add an `allow:` key without it: widening what version updates cover changes what the gate believes about a pull request.
 
 ### Freezes
 
@@ -72,7 +72,7 @@ Prefer a targeted update of the one package, then read the lockfile diff and ref
 - **GA-1** keeps the action pins in the form Dependabot maintains (`@<sha> # vX.Y.Z`).
 - **DF-1** — `node --test scripts/dependency-freezes.test.mjs`: the reader refuses the shapes it does not read, the register refuses a freeze with no reason, no date or a date past the bound (`scripts/guards.d/30-dependency-freezes.sh`).
 - **DF-2** — each `ignore` entry has its freeze in `scripts/dependency-freezes.json`, and each freeze an ignore entry; a lapsed review date is a note (§ Freezes). Needs Node: skipped without it on a laptop, failed in CI.
-- Beyond `ignore`, nothing checks the shape of `dependabot.yml` itself in this module. The auto-merge module adds its own guard on it.
+- Beyond `ignore`, nothing checks the shape of `dependabot.yml` itself in this module. The pr-lifecycle module adds its own guard on it (PL-6).
 
 ## History
 

@@ -381,7 +381,7 @@ test('the dispatch and main jobs run without the merge settings, which only the 
 
 // ── The unattended lane ─────────────────────────────────────────────────────
 
-// The auto-merge module's own table (AM-5), on commit bodies in the shapes Dependabot writes and on every shape that
+// The Dependabot table of the auto-merge module this one replaced, on commit bodies in the shapes Dependabot writes and on every shape that
 // must hold. MAJOR_HOLD_RE: ^mobile/.
 const AM5 = [
   ["merge", "security update, indirect, no update-type", "api/package-lock.json", "Bumps [@scope/server](https://github.com/example/server) from 2.0.12 to 2.1.6.\n---\nupdated-dependencies:\n- dependency-name: \"@scope/server\"\n  dependency-type: indirect\n..."],

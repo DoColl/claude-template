@@ -13,7 +13,7 @@ A project that installs the security workflow still has to write the workflow th
 A path filter on the triggers looks like the cheap way to spare the build on documentation. It breaks three things:
 
 - **Required checks.** Where a ruleset requires the CI checks, a pull request the workflow skips never gets them: a required check that never reports blocks the merge, and only a bypass lands the pull request. A ruleset cannot exempt paths from a required check.
-- **Unattended merges.** Where the `auto-merge` module is installed, a merge waits for a green CI run (AM-11); a pull request with no run waits forever.
+- **Merges.** Where the `pr-lifecycle` module is installed and this workflow is one of its signals, a pull request is lifted and merged only on a green run of it; a pull request with no run waits forever.
 - **The secret scan.** A token pasted into a runbook is a change to a Markdown file. Skipped by CI, it lands unscanned; the first scan is the next scheduled run.
 
 So the workflow runs on everything, and the decision moves from the trigger to the jobs. GitHub counts a job skipped by its `if:` as a passing required check, so a documentation-only pull request still gets every check a ruleset requires, and pays only for the jobs that ran: the security call and the `changes` job.
@@ -30,7 +30,7 @@ So the workflow runs on everything, and the decision moves from the trigger to t
 
 ### Retargeted pull requests
 
-The `pull_request` trigger lists `edited` on top of GitHub's default types (`opened`, `synchronize`, `reopened`). A pull request retargeted to the default branch is an `edited` event: without it, no run of this workflow would test it against the default branch, and the only run of its commit could be one that a pull request into another branch started, from that branch's copy of this file. The `auto-merge` module fails its gate (AM-9) on a CI workflow without it. The price: a title or description edit re-runs CI.
+The `pull_request` trigger lists `edited` on top of GitHub's default types (`opened`, `synchronize`, `reopened`). A pull request retargeted to the default branch is an `edited` event: without it, no run of this workflow would test it against the default branch, and the only run of its commit could be one that a pull request into another branch started, from that branch's copy of this file. The price: a title or description edit re-runs CI.
 
 ### The CI contract
 
@@ -44,7 +44,7 @@ A session still at work on a pull request keeps it a draft and labels it `sessio
 
 The skeleton ships all of it. A workflow without the `concurrency` block is safe too, only slower to drop an old head's run; CW-4 checks the block once it is there. The kit's own CI and the eco-design audit follow the same contract.
 
-With the `auto-merge` module, a held run ends `skipped`, which it reads as red for that commit: taking the label off without a new push leaves the pull request to a hand merge. Take the label off with the last push, or push once more.
+With the `pr-lifecycle` module, a held run whose jobs all skip is not read as a verdict: the label coming off runs the jobs, and their run decides.
 
 ## Checks
 

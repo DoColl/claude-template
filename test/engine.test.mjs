@@ -373,21 +373,20 @@ test("guard numbers are unique across modules", () => {
 });
 
 // CI runs on every pull request, documentation included: a pull request a path filter skips gets no run, so a
-// required check never reports and auto-merge, which only follows CI, never merges it — and its files are never
+// required check never reports and pr-lifecycle, which waits for its signals, never lifts it — and its files are never
 // scanned. The costly jobs skip on the `changes` verdict instead, whose documentation set is the one the weekly
 // digest uses for a CI workflow that still filters, and the one the kit's own CI uses.
 test("CI runs on every pull request with no path filter, and every merge waits for it", () => {
   const ci = read(kit.modules.get("ci-workflow").dir, "files/.github/workflows/ci.yml");
   const security = read(kit.modules.get("ci-security").dir, "files/.github/workflows/security.yml");
-  const autoMerge = read(kit.modules.get("auto-merge").dir, "files/.github/workflows/auto-merge.yml");
+  const lifecycle = read(kit.modules.get("pr-lifecycle").dir, "files/.github/workflows/pr-lifecycle.yml");
   const digest = read(kit.modules.get("weekly-digest").dir, "files/scripts/weekly-digest.mjs");
   const triggers = (text) => text.slice(text.indexOf("\non:\n"), text.indexOf("\npermissions:"));
   assert.doesNotMatch(triggers(ci), /\bpaths(-ignore)?:/, "ci.yml: no path filter");
   assert.match(triggers(ci), /\n  push:\n/, "ci.yml runs on push");
   assert.match(triggers(ci), /\n  pull_request:\n/, "ci.yml runs on pull_request");
   assert.doesNotMatch(triggers(security), /\n  push:/, "security.yml: CI calls it on every push, no trigger of its own");
-  assert.doesNotMatch(triggers(autoMerge), /\n  pull_request(_target)?:/, "auto-merge.yml: no merge without a CI run");
-  assert.doesNotMatch(autoMerge, /NON_DOCS|promote-docs/, "auto-merge.yml: no documentation fast path left");
+  assert.doesNotMatch(lifecycle.slice(lifecycle.indexOf("\non:\n"), lifecycle.indexOf("\npermissions:")), /\n  pull_request(_target)?:/, "pr-lifecycle.yml: never started by a pull request, only by the end of a signal");
   const docsOf = (text, what) => { const m = /^ +docs='([^']+)'$/m.exec(text); assert.ok(m, `${what}: docs='…' not found`); return m[1]; };
   const docs = docsOf(ci, "ci.yml");
   assert.equal(docs, "(\\.md$|^docs/|^LICENSE$|^\\.gitignore$)");
@@ -448,28 +447,30 @@ test("ci-security: zizmor is installed and pinned nowhere but the GA-2 guard", (
 
 // What the kit ships to be run or read — its scripts and what they read, hooks, instruction files, scanner configs —
 // decides what the gate, CI and every session do. A pull request that changes one is judged by a CI that runs or
-// reads the changed file, so the unattended merge holds it (CLAUDE_GATE_RE) and a rework never writes it
+// reads the changed file, so the unattended merge holds it (GATE_RE) and a rework never writes it
 // (REWORK_HOLD_RE), whichever module ships it — the next one too. The patterns run as the workflows run them,
 // through grep -i -E. A file left out on purpose is named below with its reason.
+// The unattended lane never takes a path under .github/ but for a Dependabot bump of an Action's pin there: these
+// workflows are held from it by that rule, not by the gate pattern.
 const NOT_HELD_BY_MERGE_GATE = new Map([
-  [".github/workflows/ci.yml", "a workflow that calls the gate: auto-merge-policy.md § Residual risks"],
-  [".github/workflows/security.yml", "a workflow that calls the gate: auto-merge-policy.md § Residual risks"],
-  [".github/workflows/weekly-digest.yml", "a workflow outside the kit's list: auto-merge-policy.md § Residual risks"],
-  [".github/workflows/ready-on-green.yml", "a workflow outside the kit's list, and never installed with auto-merge"],
-  [".github/workflows/pr-lifecycle.yml", "never installed with auto-merge (PL-5); pr-lifecycle's lane holds it (LANE_NEVER)"],
-  [".github/workflows/pr-lifecycle-approval.yml", "a relay with no permission, never installed with auto-merge (PL-5); pr-lifecycle's lane holds it (LANE_NEVER)"],
+  [".github/workflows/ci.yml", "a workflow that calls the gate: only a Dependabot pin bump reaches it unattended"],
+  [".github/workflows/security.yml", "a workflow that calls the gate: only a Dependabot pin bump reaches it unattended"],
+  [".github/workflows/weekly-digest.yml", "a workflow outside the kit's list: only a Dependabot pin bump reaches it unattended"],
+  [".github/workflows/pr-lifecycle.yml", "pr-lifecycle's lane holds it (LANE_NEVER)"],
+  [".github/workflows/pr-lifecycle-approval.yml", "a relay with no permission; pr-lifecycle's lane holds it (LANE_NEVER)"],
   [".github/workflows/eco-design.yml", "a workflow outside the kit's list, its shape pinned by ED-3; the code it fetches and runs is named in scripts/, which is held"],
-  [".github/dependabot.yml", "a file AM-5 checks, not one that configures a check"],
+  [".github/dependabot.yml", "pr-lifecycle's lane holds it (LANE_NEVER); PL-6 checks it"],
 ]);
 const NOT_HELD_BY_EITHER = new Map([
   [".worktreeinclude", "the ignored files Claude Code copies into a new worktree on the same machine: it runs nothing"],
 ]);
-const isPage = (rel) => /^docs\/(adr|runbook)\//.test(rel); // read, never executed: the docs path of auto-merge-policy.md
+const isPage = (rel) => /^docs\/(adr|runbook)\//.test(rel); // read, never executed
 
 test("the merge gate and the rework hold every file the kit ships to be run or read", () => {
   const pattern = (mod, file, name) => new RegExp(`^  ${name}: '(.*)'$`, "m").exec(read(kit.modules.get(mod).dir, "files", file))?.[1];
+  const lane = read(kit.modules.get("pr-lifecycle").dir, "files/scripts/pr-lifecycle.mjs");
   const patterns = {
-    CLAUDE_GATE_RE: pattern("auto-merge", ".github/workflows/auto-merge.yml", "CLAUDE_GATE_RE"),
+    GATE_RE: /^export const GATE_RE = '(.*)';$/m.exec(lane)?.[1].replaceAll("\\\\", "\\"),
     REWORK_HOLD_RE: pattern("claude-rework", ".github/workflows/claude-rework.yml", "REWORK_HOLD_RE"),
   };
   // grep -v lists the paths a pattern does not match, as the workflows' grep -i -E would read them.
@@ -483,19 +484,11 @@ test("the merge gate and the rework hold every file the kit ships to be run or r
   const owner = new Map(shipped.map(({ id, rel }) => [rel, id]));
   for (const [name, re] of Object.entries(patterns)) {
     assert.ok(re, `${name} is defined`);
-    const excused = name === "CLAUDE_GATE_RE" ? new Map([...NOT_HELD_BY_MERGE_GATE, ...NOT_HELD_BY_EITHER]) : NOT_HELD_BY_EITHER;
+    const excused = name === "GATE_RE" ? new Map([...NOT_HELD_BY_MERGE_GATE, ...NOT_HELD_BY_EITHER]) : NOT_HELD_BY_EITHER;
     const mustHold = shipped.map(({ rel }) => rel).filter((rel) => !isPage(rel) && !excused.has(rel));
-    assert.deepEqual(unheld(re, mustHold).map((rel) => `${owner.get(rel)}: ${rel}`), [], `${name} must hold these: add them to it (CLAUDE_GATE_RE in auto-merge.yml with its AM-1 rows and DEFAULT_GATE_RE in weekly-digest.mjs; REWORK_HOLD_RE in claude-rework.yml with REWORK_DIGEST), or name them here with the reason`);
+    assert.deepEqual(unheld(re, mustHold).map((rel) => `${owner.get(rel)}: ${rel}`), [], `${name} must hold these: add them to it (GATE_RE in pr-lifecycle.mjs and DEFAULT_GATE_RE in weekly-digest.mjs; REWORK_HOLD_RE in claude-rework.yml with REWORK_DIGEST), or name them here with the reason`);
     for (const rel of excused.keys()) assert.ok(owner.has(rel), `${rel} is excused from ${name} but no module ships it any more`);
   }
-  // AM-1 runs the kit's pattern on its own table in every project: each script the kit ships is a row there,
-  // and every path that table holds is one a rework never writes either.
-  const guard = read(kit.modules.get("auto-merge").dir, "files/scripts/guards.d/40-auto-merge.sh");
-  const holdRows = /# Must be gated:[^\n]*\n(?:\s*#[^\n]*\n)*\s*for p in ([\s\S]*?); do/.exec(guard)?.[1].split(/[\s\\]+/).filter(Boolean);
-  assert.ok(holdRows?.length > 30, "AM-1's table of held paths was found");
-  const scripts = shipped.map(({ rel }) => rel).filter((rel) => /^scripts\/[^/]+$/.test(rel));
-  assert.deepEqual(scripts.filter((rel) => !holdRows.includes(rel)), [], "each script the kit ships has a held row in AM-1's table (40-auto-merge.sh)");
-  assert.deepEqual(unheld(patterns.REWORK_HOLD_RE, holdRows), [], "REWORK_HOLD_RE holds every path AM-1 holds");
 });
 
 // gitleaks reads a .gitleaks.json before .gitleaks.toml when it picks its own config: a commit that adds one with an
@@ -511,20 +504,12 @@ test("every gitleaks scan the kit ships names .gitleaks.toml as its config", () 
   assert.ok(seen >= 2, "the scan found the security workflow's and the pre-commit hook's calls");
 });
 
-// Without auto-merge.yml the digest falls back to its own copy of the kit's gate pattern: one list, two files.
-test("the weekly digest's built-in gate pattern is the one auto-merge ships", () => {
-  const shipped = /^  CLAUDE_GATE_RE: '(.*)'$/m.exec(read(kit.modules.get("auto-merge").dir, "files/.github/workflows/auto-merge.yml"))[1];
-  const digest = read(kit.modules.get("weekly-digest").dir, "files/scripts/weekly-digest.mjs");
-  const builtin = /^export const DEFAULT_GATE_RE = '(.*)';$/m.exec(digest)[1].replaceAll("\\\\", "\\");
-  assert.equal(builtin, shipped);
-});
-
-// pr-lifecycle's unattended lane holds what auto-merge's gate holds: one list, two files, until auto-merge is retired.
-test("pr-lifecycle's gate pattern is the one auto-merge ships", () => {
-  const shipped = /^  CLAUDE_GATE_RE: '(.*)'$/m.exec(read(kit.modules.get("auto-merge").dir, "files/.github/workflows/auto-merge.yml"))[1];
+// The digest's built-in gate pattern is pr-lifecycle's: one list, two files.
+test("the weekly digest's built-in gate pattern is the one pr-lifecycle ships", () => {
   const lane = read(kit.modules.get("pr-lifecycle").dir, "files/scripts/pr-lifecycle.mjs");
-  const builtin = /^export const GATE_RE = '(.*)';$/m.exec(lane)[1].replaceAll("\\\\", "\\");
-  assert.equal(builtin, shipped);
+  const digest = read(kit.modules.get("weekly-digest").dir, "files/scripts/weekly-digest.mjs");
+  const of = (text, name) => new RegExp(`^export const ${name} = '(.*)';$`, "m").exec(text)[1];
+  assert.equal(of(digest, "DEFAULT_GATE_RE"), of(lane, "GATE_RE"));
 });
 
 // An older Node takes `node --test <directory>` for a module to run and fails; a newer one searches the

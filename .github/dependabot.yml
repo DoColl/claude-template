@@ -2,8 +2,8 @@
 #
 # Read this before changing `groups`: patch and minor stay in SEPARATE groups.
 # A minor group whose CI goes red must not hold the patches, and where merges
-# are unattended the two do not deserve the same trust. If the auto-merge
-# module is installed, its gate reads the update metadata of these pull
+# are unattended the two do not deserve the same trust. If the pr-lifecycle
+# module's unattended lane is on, it reads the update metadata of these pull
 # requests: read its convention page before adding a group or an `allow:` key.
 #
 # Blind spots to keep in mind: Dependabot does NOT update lockfile overrides

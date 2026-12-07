@@ -87,54 +87,13 @@ export const MAX_AGE_DAYS = SETTINGS.maxAgeDays;
 // Its absence is the signal (no run of the workflow on its scheduled day).
 export const SELF = 'weekly-digest.yml';
 
-// DEFAULT_GATE_RE is used only when auto-merge.yml is not installed
-// (loadRules): the paths that Claude Code or git EXECUTE rather than read.
-// With auto-merge.yml, its own declaration is read instead, so the digest and
-// the merge gate cannot drift. DEFAULT_DOCS_RE is the documentation set a CI
+// DEFAULT_GATE_RE: the paths that Claude Code or git EXECUTE rather than read,
+// the same list as GATE_RE in pr-lifecycle.mjs (a kit test holds them equal).
+// DEFAULT_DOCS_RE is the documentation set a CI
 // workflow that still filters its triggers skips (the kit's skeleton no longer
 // does: it runs on every pull request).
 export const DEFAULT_GATE_RE = '(^|/)\\.claude(/|$)|(^|/)\\.agents(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|dependency-freezes(\\.test)?\\.mjs|dependency-freezes\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json|pr-lifecycle(\\.test|\\.config)?\\.mjs)$|^security_review[^/]*\\.md$|^docs/conventions/';
 export const DEFAULT_DOCS_RE = '(\\.md$|^docs/|^LICENSE$|^\\.gitignore$)';
-
-/**
- * What auto-merge.yml never merges unattended (the AM-1 source of truth):
- * CLAUDE_GATE_RE, the kit's list, joined with PROJECT_GATE_RE, the project's
- * additions, when the workflow declares one.
- */
-export function readGateRe(autoMergeYml) {
-  const m = declaration(autoMergeYml, 'CLAUDE_GATE_RE');
-  if (m === null) throw new Error('CLAUDE_GATE_RE not found in auto-merge.yml');
-  const own = declaration(autoMergeYml, 'PROJECT_GATE_RE');
-  return new RegExp(own !== null ? `(?:${m})|(?:${own})` : m, 'i');
-}
-
-/**
- * The value of a workflow-level `env:` entry of auto-merge.yml, written
- * `  NAME: '<pattern>'`, or null when no line declares NAME. A line that
- * declares it any other way (other quotes, another indentation, twice) throws
- * with its line number: a pattern the digest skipped would drop paths from it.
- */
-export function declaration(yml, name) {
-  const lines = yml.split(/\r?\n/);
-  const keys = lines.flatMap((l, i) => (new RegExp(`^\\s*["']?${name}["']?\\s*:`).test(l) ? [i] : []));
-  if (!keys.length) return null;
-  const at = keys.find((i) => !new RegExp(`^ {2}${name}: '(.*)'$`).test(lines[i]));
-  if (keys.length > 1 || at !== undefined) {
-    throw new Error(`auto-merge.yml line ${(at ?? keys[1]) + 1}: ${name} declared another way than \`  ${name}: '<pattern>'\` once, which the digest does not read`);
-  }
-  return lines[keys[0]].match(new RegExp(`^ {2}${name}: '(.*)'$`))[1];
-}
-
-/**
- * The tests auto-merge.yml will not let a pull request weaken (TEST_HOLD_RE,
- * AM-8), or null: an auto-merge.yml installed before that pattern existed has
- * none, and `^$`, the shipped value, matches no path. A declaration written
- * another way throws (declaration).
- */
-export function readTestRe(autoMergeYml) {
-  const m = declaration(autoMergeYml, 'TEST_HOLD_RE');
-  return m !== null && m !== '^$' ? new RegExp(m, 'i') : null;
-}
 
 /**
  * What pr-lifecycle.yml merges, from the two values its pass step renders:
@@ -151,18 +110,13 @@ export function readLifecycle(yml) {
 }
 
 /**
- * { gateRe, docsRe, testRe, autoMerge, lifecycle }: read from auto-merge.yml
- * when that workflow is installed (and it throws if the file lost a
- * declaration), built-in otherwise. `lifecycle`: what pr-lifecycle.yml, when
- * installed, merges (readLifecycle); null without it.
+ * { gateRe, docsRe, lifecycle }: the built-in patterns, and what
+ * pr-lifecycle.yml, when installed, merges (readLifecycle); null without it.
  */
 export function loadRules(dir = join(ROOT, '.github/workflows')) {
-  const file = join(dir, 'auto-merge.yml');
   const lc = join(dir, 'pr-lifecycle.yml');
   const lifecycle = existsSync(lc) ? readLifecycle(readFileSync(lc, 'utf8')) : null;
-  if (!existsSync(file)) return { gateRe: new RegExp(DEFAULT_GATE_RE, 'i'), docsRe: new RegExp(DEFAULT_DOCS_RE), testRe: null, autoMerge: false, lifecycle };
-  const yml = readFileSync(file, 'utf8');
-  return { gateRe: readGateRe(yml), docsRe: new RegExp(DEFAULT_DOCS_RE), testRe: readTestRe(yml), autoMerge: true, lifecycle };
+  return { gateRe: new RegExp(DEFAULT_GATE_RE, 'i'), docsRe: new RegExp(DEFAULT_DOCS_RE), lifecycle };
 }
 
 /** One path pattern of a workflow trigger as a regular expression source. */
@@ -382,10 +336,11 @@ export function freezeLines(register, now, lags = new Map()) {
 
 /**
  * Why an open PR waits on the owner, or null when it is not (yet) the owner's move.
- * `autoMerge`: auto-merge.yml is installed (green PRs are expected to merge on
- * their own). `hasCi`: a CI workflow exists (a run is expected on every PR).
+ * `lifecycle`: what pr-lifecycle.yml merges, null when it is not installed
+ * (nothing merges on its own). `hasCi`: a CI workflow exists (a run is
+ * expected on every PR).
  */
-export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, lifecycle = null, hasCi = true, ciFilters = true }, now) {
+export function prReason(pr, { gateRe, docsRe, ciAlso = null, lifecycle = null, hasCi = true, ciFilters = true }, now) {
   const ageH = (now - new Date(pr.createdAt)) / HOUR;
   const { files } = pr;
   // A CI workflow that still filters its triggers skips docs-only PRs: no run
@@ -422,7 +377,7 @@ export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, aut
   // admin's approval of the head where its merge is on: what it leaves alone
   // is a person's, the rest is held by a signal, an approval or a refused
   // merge, and its last run says which.
-  if (lifecycle && !autoMerge) {
+  if (lifecycle) {
     if (!hasCi) return 'no CI workflow to wait for: merge it or close it';
     if (pr.fork) return 'from a fork: `pr-lifecycle.yml` leaves it to a person — merge it by hand or close it';
     if (/^claude\/(issue|rework)-/.test(pr.headRef) && pr.draft) return 'a branch a CI Claude session wrote: lift its draft by hand';
@@ -433,26 +388,8 @@ export function prReason(pr, { gateRe, docsRe, testRe = null, ciAlso = null, aut
   }
   if (gated) return 'merge by hand (Claude instruction files)';
   if (!hasCi) return 'no CI workflow to wait for: merge it or close it';
-  // Without auto-merge.yml nothing merges on its own: a green PR simply waits.
-  if (!autoMerge) return ci ? 'CI green, not merged: merge it or close it' : 'docs-only, no CI run expected: merge it or close it';
-  // auto-merge.yml only merges after a green CI run: a docs-only PR without
-  // one waits for nothing.
-  if (!ci) return 'docs-only, no CI run: `auto-merge.yml` waits for one — drop the CI workflow\'s path filter, or merge by hand';
-  // auto-merge.yml merges Dependabot patch and minor bumps; its verdict holds
-  // the rest (its run names why). An Action PR may also have hit the 403: from
-  // here only the run tells which.
-  const dependabot = pr.author === 'dependabot[bot]';
-  if (dependabot && pr.updateTypes.includes('semver-major')) return 'Dependabot major: merge by hand';
-  if (dependabot && files.some((p) => p.startsWith('.github/'))) {
-    return 'Dependabot on `.github/`: Action minor, held bump or 403 — see the `auto-merge.yml` run, merge by hand';
-  }
-  if (files.some((p) => p.startsWith('.github/workflows/'))) {
-    return 'touches `.github/workflows/`: merge by hand if auto-merge got a 403';
-  }
-  if (dependabot) return 'Dependabot bump held by `auto-merge.yml` (0.x, unreadable version…): see the run, merge by hand';
-  // Only paths are known here, not which lines went: the run says whether AM-8 held it.
-  if (testRe && files.some((p) => testRe.test(p))) return 'touches tests (`TEST_HOLD_RE`): held if it deleted or rewrote test lines — see the `auto-merge.yml` run, merge by hand';
-  return 'CI green but not merged: check `auto-merge.yml`';
+  // Without pr-lifecycle.yml nothing merges on its own: a green PR simply waits.
+  return ci ? 'CI green, not merged: merge it or close it' : 'docs-only, no CI run expected: merge it or close it';
 }
 
 /** The lines of the runs still queued or running past STUCK_RUN_MINUTES, oldest first. */
@@ -472,7 +409,7 @@ export function stuckLines(runs, now, repo) {
 }
 
 /** Pure: data in, { count, markdown } out. */
-export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, gateRe, docsRe, testRe = null, ciAlso = null, autoMerge = true, lifecycle = false, hasCi = true, ciFilters = true, freezes = null, lags = new Map(), stuck = [], redIssues = [], repo = 'OWNER/REPO' }) {
+export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, gateRe, docsRe, ciAlso = null, lifecycle = null, hasCi = true, ciFilters = true, freezes = null, lags = new Map(), stuck = [], redIssues = [], repo = 'OWNER/REPO' }) {
   const sections = [];
   let count = 0;
   const section = (title, lines) => {
@@ -484,7 +421,7 @@ export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, ga
   const ageD = (d) => Math.floor((now - new Date(d)) / DAY);
 
   section('Pull requests', prs.flatMap((pr) => {
-    const why = prReason(pr, { gateRe, docsRe, testRe, ciAlso, autoMerge, lifecycle, hasCi, ciFilters }, now);
+    const why = prReason(pr, { gateRe, docsRe, ciAlso, lifecycle, hasCi, ciFilters }, now);
     return why ? [item(pr.number, pr.title, `— ${why} (${ageD(pr.createdAt)} d)`)] : [];
   }));
 
@@ -614,12 +551,11 @@ async function collectPr(gh, p, ciFile) {
     draft: Boolean(p.draft),
     labels: (p.labels ?? []).map((l) => l.name),
     updatedAt: p.updated_at,
-    // Both sides of a rename, as auto-merge.yml counts them.
+    // Both sides of a rename, as pr-lifecycle counts them.
     files: listing.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename])),
     filesComplete: listing.length >= (detail.changed_files ?? 0),
     mergeableState: detail.mergeable_state,
     ci: run && { status: run.status, conclusion: run.conclusion },
-    updateTypes: [...(run?.message ?? '').matchAll(/update-type: version-update:(semver-[a-z]+)/g)].map((m) => m[1]),
   };
 }
 

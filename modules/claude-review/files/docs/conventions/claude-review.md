@@ -88,7 +88,7 @@ They stop a regression, not a deliberate edit by someone who can change the guar
 
 - CR-2 and CC-2 let the other Claude workflow in when its guard file exists; they do not check what the guard file contains. A stub would pass — and a stub is a change to `scripts/guards.d/`, which is never merged unattended.
 - "Pins aside" accepts any 40-character SHA for the same action, including a commit that exists only in a fork of it. GA-1 checks the form of a pin, not where the commit lives, and zizmor's check for that needs the network. The human merge of `claude*.yml` and of Dependabot's Action bumps is the control.
-- A CI run is known by its commit and its workflow name, not by the pull request that started it: `auto-merge-policy.md` § Residual risks says what a run from another pull request can and cannot do.
+- A CI run is known by its commit and its workflow name, not by the pull request that started it: two open pull requests with the same head commit share its runs, and a merge gate that reads them should hold such a head.
 
 ## History
 

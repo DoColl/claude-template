@@ -1,0 +1,7 @@
+bump: major
+
+- **Breaking**: the modules `auto-merge` and `ready-on-green` are retired, replaced by `pr-lifecycle` (shipped in the previous release). `kit.json` keeps a tombstone for each; a project's next `update` swaps them for `pr-lifecycle` and removes their files left untouched. What `auto-merge` merged on a green CI alone now waits for a repository admin's approval of the head, unless the project turns on `pr-lifecycle`'s unattended lane (Dependabot patches and minors, and the paths it names).
+- The weekly digest no longer reads a gate pattern, `TEST_HOLD_RE` or Dependabot reasons from `auto-merge.yml`: it keeps its own patterns, and without `pr-lifecycle` a green pull request is listed as waiting for a merge.
+- The quickstart of the README and of the `harness-init` skill installs `pr-lifecycle` with the CI skeleton.
+
+By hand: in a project that had `auto-merge` or `ready-on-green`, run `update` (with no `--modules`) and read its report. A copy of their workflows that the project edited is reported, not removed: delete it, PL-5 is red while it stands. To keep merging Dependabot bumps with no approval, turn on `unattended.dependabot` in `scripts/pr-lifecycle.config.mjs`, and list in `unattended.paths` what used to merge on green. `TEST_HOLD_RE` is not carried over. In the repository's settings, turn off "Allow auto-merge": `pr-lifecycle` merges, and nothing else should. A ruleset's "Require branches to be up to date" makes every merge wait for the others' updates: `pr-lifecycle` merges one ready pull request at a time.
