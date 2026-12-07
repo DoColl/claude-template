@@ -193,7 +193,7 @@
     },
     "scripts/guards.d/41-ready-on-green.sh": {
       "module": "ready-on-green",
-      "sha256": "53728903a3a8bbe5dccc35d0036cb61057f9dcce528033e264aeecda06402adb"
+      "sha256": "56f6f1210d9bb554e425cd07d33b051bfb550e22f25d3d32e341b747f5a49e9d"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",
