@@ -33,11 +33,15 @@
 #         written, alone or followed by `&&` (no `||`), or a run where one job
 #         ran and the others were held ends `success`; the pull_request types
 #         list `unlabeled` and `ready_for_review`, so the label coming off runs
-#         them; and a workflow-level `concurrency`, when there is one, puts a
-#         held run in a group of its own (ci-noop-<run id>) and cancels nothing
-#         on the default branch: a held run that joined the working group
-#         would cancel the run testing the head, or leave it waiting. A
-#         workflow that holds nothing is not concerned.
+#         them; a workflow-level `concurrency`, when there is one, shares a
+#         group only between a pull request's working runs and gives a held
+#         run, and any run on a branch, a group of its own (ci-run-<run id>):
+#         a run waiting in a group is cancelled by any newer run of it, so a
+#         held run there would cancel the run testing the head, and close
+#         merges would leave a commit untested; and no job has a
+#         `concurrency` of its own, which a held run would join too. A
+#         workflow that names session-active nowhere but in comments is not
+#         concerned.
 . "$(dirname "$0")/_lib.sh"
 cd "$(dirname "$0")/../.." || exit 1
 set -uo pipefail
@@ -91,7 +95,7 @@ fi
 # ─── CW-4 ───────────────────────────────────────────────────────────────
 # One line per job: its name, then `ok` when it has exactly one `if:` that is
 # the hold alone or the hold followed by `&&` (no `||`, which could undo it).
-if ! grep -qF "'session-active'" "$CIWF"; then
+if ! grep -vE '^[[:space:]]*#' "$CIWF" | grep -qF 'session-active'; then
   ok "CW-4: $CIWF holds no job for session-active — the CI contract does not apply"
 else
   before_cw4=$failures
@@ -104,7 +108,8 @@ else
     /^    if:/ {
       ifs++; c = $0; sub(/^    if:[[:space:]]*/, "", c); sub(/[[:space:]]+$/, "", c)
       alone = "${{ " held " }}"; first = "${{ " held " && "
-      if (c == alone || (index(c, first) == 1 && substr(c, length(c) - 2) == " }}" && index(c, "||") == 0)) good = 1
+      one = (gsub(/\$\{\{/, "&", c) == 1 && gsub(/\}\}/, "&", c) == 1)
+      if (one && (c == alone || (index(c, first) == 1 && substr(c, length(c) - 2) == " }}" && index(c, "||") == 0))) good = 1
     }
     END { close_job() }
   ' "$CIWF")
@@ -119,10 +124,13 @@ else
   # The workflow-level concurrency block, comments aside.
   conc=$(awk '/^concurrency:[[:space:]]*$/ { f = 1; print; next } f && /^[^[:space:]#]/ { exit } f' "$CIWF" | grep -vE '^[[:space:]]*(#|$)' || true)
   expected_conc=$(printf '%s\n' 'concurrency:' \
-    "  group: \${{ (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active')) && format('ci-noop-{0}', github.run_id) || format('ci-{0}', github.ref) }}" \
-    "  cancel-in-progress: \${{ github.ref != 'refs/heads/__HARNESS_DEFAULT_BRANCH__' }}")
-  if grep -qE '^concurrency:' "$CIWF" && [ "$conc" != "$expected_conc" ]; then
-    fail "CW-4: $CIWF holds jobs and its concurrency is not the contract's — a held run must take a group of its own (ci-noop-<run id>), and the default branch cancels nothing (ci-workflow.md § The CI contract)"
+    "  group: \${{ github.event_name == 'pull_request' && $HOLD && format('ci-{0}', github.ref) || format('ci-run-{0}', github.run_id) }}" \
+    "  cancel-in-progress: true")
+  if grep -qE "^[\"']?concurrency[\"']?[[:space:]]*:" "$CIWF" && [ "$conc" != "$expected_conc" ]; then
+    fail "CW-4: $CIWF holds jobs and its concurrency is not the contract's — only a pull request's working runs share a group; a held run and a run on a branch take ci-run-<run id> (ci-workflow.md § The CI contract)"
+  fi
+  if grep -qE "^    [\"']?concurrency[\"']?[[:space:]]*:" <<< "$(cut -f2- <<< "$jobs_tsv")"; then
+    fail "CW-4: a job of $CIWF holds a concurrency of its own — a held run would join that group too; keep concurrency at the workflow level"
   fi
   [ "$failures" = "$before_cw4" ] && ok "CW-4: $CIWF holds every job for session-active in a group of its own, and runs them once the label comes off"
 fi

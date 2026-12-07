@@ -4,7 +4,7 @@ A run that does nothing could cancel the run testing a pull request's head: a dr
 
 ## What Changes
 
-- One CI contract, owned by `ci-workflow`: every job holds a draft labelled `session-active` (drafts only), the label coming off runs them, a held run takes a concurrency group of its own (`ci-noop-<run id>`), other runs share the ref's group, and the default branch cancels nothing.
+- One CI contract, owned by `ci-workflow`: every job holds a draft labelled `session-active` (drafts only), the label coming off runs them, only a pull request's working runs share a concurrency group; a held run and any run on a branch take one of their own (`ci-run-<run id>`). `security.yml` does the same on the default branch.
 - The `ci-workflow` skeleton ships it, with `workflow_dispatch`; CW-2 and CW-3 accept the hold as written; CW-4 checks the contract once a workflow holds a job. A workflow without a `concurrency` block stays green.
 - The kit's own CI and the eco-design audit follow it; eco-design no longer skips a ready pull request.
 - A test evaluates the conditions and groups of the three workflows on a table of events.
@@ -19,4 +19,4 @@ A run that does nothing could cancel the run testing a pull request's head: a dr
 
 ## Impact
 
-`modules/ci-workflow` (seed, guard, page), `modules/eco-design` (workflow, page), the kit's `.github/workflows/ci.yml`, `test/install.test.mjs`. A project's `ci.yml` is a seed: it keeps its shape until the project takes the contract by hand (fragment's By hand).
+`modules/ci-workflow` (seed, guard, page), `modules/eco-design` (workflow, page), `modules/ci-security` (the concurrency group of `security.yml`), the kit's `.github/workflows/ci.yml`, `test/install.test.mjs`. A project's `ci.yml` is a seed: it keeps its shape until the project takes the contract by hand (fragment's By hand).

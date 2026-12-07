@@ -141,7 +141,7 @@
     },
     ".github/workflows/security.yml": {
       "module": "ci-security",
-      "sha256": "98a7d6583178b041f2931b44362bc351306f525f3dfa3208545e4329fbd48a8e"
+      "sha256": "793ee5ae663627de693d0c3ed27be6ae21428c6aff1e0315089510399736ac40"
     },
     ".github/zizmor.yml": {
       "module": "ci-security",
@@ -157,7 +157,7 @@
     },
     "docs/conventions/security-workflow.md": {
       "module": "ci-security",
-      "sha256": "ca97e8549d3d3253ab95e844ef7a06d0901ea3f658a490266a70dca8a51b190b"
+      "sha256": "33584e6a6f892409e232674bc539a71973cdde179fed96485c207aca6d9a7433"
     },
     "scripts/dependency-freezes.json": {
       "module": "ci-security",
@@ -241,7 +241,7 @@
     },
     ".github/workflows/eco-design.yml": {
       "module": "eco-design",
-      "sha256": "653c45c1eb0abc4f7b60ff906d9d6cfcb80b9e7b07f062879bf4aba36575bd14"
+      "sha256": "7f52429d985ab4b38085948d701e8e36e2ac7a4c9b0a5ae19ca7bc90a26bcdd0"
     },
     "docs/conventions/eco-design.md": {
       "module": "eco-design",

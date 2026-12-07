@@ -40,15 +40,15 @@ on:
 
 permissions: {}
 
-# The CI contract (CW-4): a held run skips every job in a group of its own,
-# so it never cancels, nor waits behind, a run that works — a waiting run is
-# cancelled by any newer run of its group, whatever cancel-in-progress says.
-# Every other run joins one group per ref, where a new head cancels the old
-# one's run; never on the default branch, where two close merges would cancel
-# the first one's run.
+# The CI contract (CW-4): only a pull request's working runs share a group,
+# where a new head cancels the old head's run. A held run (every job skipped)
+# and every run on a branch take a group of their own: a run waiting in a
+# group is cancelled by any newer run of that group, whatever
+# cancel-in-progress says, so a held run there would cancel the run testing
+# the head, and three close merges would leave the second one untested.
 concurrency:
-  group: ${{ (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active')) && format('ci-noop-{0}', github.run_id) || format('ci-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/__HARNESS_DEFAULT_BRANCH__' }}
+  group: ${{ github.event_name == 'pull_request' && !(github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active')) && format('ci-{0}', github.ref) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: true
 
 jobs:
   security:

@@ -912,9 +912,11 @@ const ghEval = (src, ctx) => {
 
 // The CI contract (docs/conventions/ci-workflow.md § The CI contract), evaluated on a table of events for the kit's
 // own CI, the ci-workflow skeleton and the eco-design audit: a draft labelled session-active is the one held run,
-// every job of it is skipped and it takes a group of its own; every other run does the work in the ref's group, where
-// a new head cancels the old one's run, except on the default branch.
-test("CI contract: a held run skips every job in a group of its own; any other run works in the ref's group, cancelling nothing on main", () => {
+// every job of it is skipped and it takes a group of its own; a pull request's working runs share the ref's group,
+// where a new head cancels the old one's run; a run on a branch (a push, a manual run) has a group of its own, since a
+// run waiting in a group is cancelled by any newer one. security.yml, which CI calls, keeps one group per run on the
+// default branch for the same reason.
+test("CI contract: a held run skips every job in a group of its own; only a pull request's working runs share a group", () => {
   const dir = tmp(); install(dir, ["ci-workflow", "eco-design"]);
   const workflows = [
     ["the kit's CI", read(KIT_ROOT, ".github/workflows/ci.yml"), "ci"],
@@ -948,10 +950,15 @@ test("CI contract: a held run skips every job in a group of its own; any other r
       const ctx = { github: ev, needs: { changes: { outputs: { code: "true" } } } };
       const group = ghEval(conc[1], ctx), cancel = ghEval(conc[2], ctx);
       if (prefix === "eco-design" && ev.event_name === "push") continue; // the audit runs on pull requests and by hand only
-      assert.equal(group, held ? `${prefix}-noop-42` : `${prefix}-${ev.ref}`, `${label}, ${what}: the group`);
+      const shared = !held && ev.event_name === "pull_request";
+      assert.equal(group, shared ? `${prefix}-${ev.ref}` : `${prefix}-run-42`, `${label}, ${what}: a pull request's working run shares the ref's group, any other run has its own`);
       for (const [job, cond] of ifs) assert.equal(Boolean(ghEval(cond, ctx)), !held, `${label}, ${what}: job ${job} ${held ? "is held" : "runs"}`);
-      if (prefix === "ci") assert.equal(cancel, ev.ref !== "refs/heads/main", `${label}, ${what}: cancel-in-progress, never on the default branch`);
+      assert.equal(cancel, true, `${label}, ${what}: a new head cancels the old head's run`);
     }
+  }
+  const security = /\nconcurrency:\n\s+group: ([^\n]+)\n/.exec(read(dir, ".github/workflows/security.yml"));
+  for (const [ref, group] of [["refs/heads/main", "security-CI-run-42"], ["refs/pull/7/merge", "security-CI-refs/pull/7/merge"]]) {
+    assert.equal(ghEval(security[1], { github: { workflow: "CI", ref, run_id: 42 } }), group, `security.yml called by CI on ${ref}`);
   }
   assert.equal(ghEval("${{ 'a' == 'A' && format('{0}-{1}', 'x', 7) || 'no' }}", {}), "x-7", "the evaluator: case-insensitive ==, && and || return an operand");
   assert.throws(() => ghEval("${{ fromJSON('x') }}", {}), /unknown function/, "the evaluator refuses what it cannot read");
@@ -2116,7 +2123,7 @@ test("headroom: the gate goes red when a committed file routes sessions through 
   green("a workflow naming the API key and NO_PROXY, with a shell continuation and a colour escape", { ".github/workflows/ci.yml": wf("    env:\n      ANTHROPIC_API_KEY: ${{ secrets.KEY }}\n      NO_PROXY: localhost\n") + "      - run: |\n          printf '\\x1b[32mok\\x1b[0m\\n'\n          curl -s \\\n            https://example.com\n" });
 });
 
-// The CI skeleton's guard (31-ci-workflow.sh): broken copies of ci.yml turn CW-1, CW-2 or CW-3 red; the shipped one and
+// The CI skeleton's guard (31-ci-workflow.sh): broken copies of ci.yml turn CW-1, CW-2, CW-3 or CW-4 red; the shipped one and
 // the shapes a project gives it stay green. Each red row sits next to a green one: a filter next to none, the security
 // job gated next to a project job gated, the script forced next to the script as shipped.
 test("ci-workflow: broken copies of ci.yml turn CW-1, CW-2, CW-3 or CW-4 red; the shipped one and a project's jobs stay green", async () => {
@@ -2183,7 +2190,10 @@ test("ci-workflow: broken copies of ci.yml turn CW-1, CW-2, CW-3 or CW-4 red; th
     ["a project job whose hold can be undone", "CW-4", shipped + `\n  test:\n    needs: [security, changes]\n    if: \${{ ${hold} && needs.changes.outputs.code != 'false' || always() }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n      - run: echo test\n`],
     ["the label coming off runs nothing", "CW-4", once(shipped, types, "    types: [opened, synchronize, reopened, edited]\n")],
     ["held runs in the working group", "CW-4", once(shipped, conc, "concurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true\n\n")],
-    ["the default branch cancels", "CW-4", once(shipped, "  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\n", "  cancel-in-progress: true\n")],
+    ["the default branch in one group", "CW-4", once(shipped, "format('ci-run-{0}', github.run_id)", "format('ci-{0}', github.ref)")],
+    ["the label written in double quotes, held runs in the working group", "CW-4", once(shipped, conc, "concurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true\n\n").split("'session-active'").join('"session-active"')],
+    ["a hold followed by a second expression", "CW-4", shipped + `\n  test:\n    needs: [security, changes]\n    if: \${{ ${hold} && needs.changes.outputs.code != 'false' }}-\${{ github.sha }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n      - run: echo test\n`],
+    ["a job with a concurrency of its own", "CW-4", shipped + `\n  deploy:\n    needs: [security]\n` + holdIf + "    concurrency:\n      group: deploy-${{ github.ref }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions: {}\n    steps:\n      - run: echo deploy\n"],
     ["a wider documentation set that takes workflows", "CW-3", once(shipped, `docs='(\\.md$|^docs/|^LICENSE$|^\\.gitignore$)'`, `docs='(\\.md$|^docs/|^\\.github/|^LICENSE$|^\\.gitignore$)'`)],
   ];
   const results = await Promise.all([...greens, ...cases.map(([label, , text]) => [label, text])].map(([label, text]) => guard(label, text)));

@@ -34,12 +34,12 @@ Enforced by: CW-3; same test (the script run with `bash -e` on sixteen changes b
 - **THEN** the verdict is `'true'`
 
 ### Requirement: A held run never touches a run that works
-Once `ci.yml` holds a job for a draft labelled `session-active`, every job SHALL hold, alone or followed by `&&`; `unlabeled` and `ready_for_review` SHALL run them; a held run SHALL take a group of its own and the default branch SHALL cancel nothing (CW-4). Only drafts SHALL be held.
+Once `ci.yml` holds a job for a draft labelled `session-active`, every job SHALL hold, alone or followed by `&&`; `unlabeled` and `ready_for_review` SHALL run them; only a pull request's working runs SHALL share a concurrency group (CW-4). Only drafts SHALL be held.
 Enforced by: CW-4; `test/install.test.mjs` "CI contract: a held run skips every job in a group of its own…"; `test/install.test.mjs` "ci-workflow: broken copies…".
 
 #### Scenario: a push to a held draft
 - **WHEN** a session pushes to a draft labelled `session-active`
-- **THEN** every job is skipped, in the group `ci-noop-<run id>`, and no other run is cancelled
+- **THEN** every job is skipped, in a group of its own, `ci-run-<run id>`, and no other run is cancelled
 
 #### Scenario: another label off a ready pull request
 - **WHEN** a label is taken off a pull request that is not a draft

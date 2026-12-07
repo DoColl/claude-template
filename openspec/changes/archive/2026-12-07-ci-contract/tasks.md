@@ -1,6 +1,6 @@
 ## 1. Workflows
 
-- [x] 1.1 The kit's CI: held runs in `ci-noop-<run id>`, no cancellation on main, `workflow_dispatch`
+- [x] 1.1 The kit's CI: held runs and runs on a branch in `ci-run-<run id>`, `workflow_dispatch`
 - [x] 1.2 The ci-workflow skeleton: the hold on every job, the types, the concurrency, `workflow_dispatch`
 - [x] 1.3 eco-design: the hold on drafts only, a group of its own for held runs
 
