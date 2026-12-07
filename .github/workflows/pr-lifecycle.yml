@@ -1,0 +1,111 @@
+name: PR lifecycle
+
+# Everything that follows a push to a pull request: the draft lifted once every
+# signal is green on its head, the merge on the approval of a repository admin
+# on that head, the branch deleted, the issues it closes closed, the push
+# workflows started again after the merge, and an issue opened when the
+# default branch goes red. The logic is scripts/pr-lifecycle.mjs (self-test
+# PL-3); the settings are scripts/pr-lifecycle.config.mjs. Reasons and limits:
+# docs/conventions/pr-lifecycle.md.
+#
+# Never started by a pull request: workflow_run and workflow_dispatch run this
+# file as the default branch holds it, and the job checks out the default
+# branch only. What a pull request carries is read through the API as data,
+# never run.
+on:
+  # The end of a signal, of the approval relay (a review was submitted), or of
+  # a run on the default branch. zizmor flags workflow_run because it runs
+  # with a write token on runs a pull request started: accepted, since nothing
+  # of the pull request is checked out or executed, and forks are refused.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: ["CI", "Eco-design", "Claude review", "PR lifecycle approval"]
+    types: [completed]
+  # A pass started by hand, on one pull request.
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Pull request number'
+        required: true
+
+permissions: {}
+
+jobs:
+  pass:
+    name: Pass on the pull request
+    # A run a pull request of this repository started (its signals, the relay),
+    # a run named after a head (by: 'title'), or a pass started by hand.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+       contains(fromJSON('["pull_request", "pull_request_review", "workflow_run"]'), github.event.workflow_run.event))
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    # One pass per head at a time, none cancelled: a second pass finds what
+    # the first did and does nothing more.
+    concurrency:
+      group: pr-lifecycle-${{ github.event.workflow_run.head_sha || inputs.pr }}
+      cancel-in-progress: false
+    permissions:
+      contents: write       # the merge and the branch deletion; nothing is pushed
+      pull-requests: write  # lifting the draft
+      issues: write         # closing the issues the merged pull request names
+      actions: read         # the runs of each signal
+    outputs:
+      merged_sha: ${{ steps.pass.outputs.merged_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pass
+        id: pass
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          MERGE_METHOD: merge
+          MANUAL_MERGE_RE: '^kit\.json$'
+        run: node scripts/pr-lifecycle.mjs pass
+
+  dispatch:
+    name: Start the push workflows after the merge
+    # Only after a merge this run made: a merge by the workflow token starts
+    # no push run (docs/conventions/pr-lifecycle.md § After the merge).
+    needs: pass
+    if: needs.pass.outputs.merged_sha != ''
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read  # the checkout of this script
+      actions: write  # workflow_dispatch of postMergeDispatch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dispatch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MERGED_SHA: ${{ needs.pass.outputs.merged_sha }}
+        run: node scripts/pr-lifecycle.mjs dispatch
+
+  main:
+    name: Open or close the red default branch issue
+    # A run on the default branch: a push, or a run started after a merge.
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    concurrency:
+      group: pr-lifecycle-main-${{ github.event.workflow_run.path }}
+      cancel-in-progress: false
+    permissions:
+      contents: read  # the checkout of this script
+      issues: write   # the issue of a red workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/pr-lifecycle.mjs main

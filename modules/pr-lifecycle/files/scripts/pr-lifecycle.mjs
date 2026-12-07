@@ -1,0 +1,536 @@
+#!/usr/bin/env node
+// pr-lifecycle — everything that follows a push to a pull request: lift the
+// draft once every signal is green, merge on the approval of a repository
+// admin, delete the branch, close the linked issues, start again what a merge
+// by the job token does not start, and open an issue when the default branch
+// goes red. Run by .github/workflows/pr-lifecycle.yml; detail and reasons in
+// docs/conventions/pr-lifecycle.md.
+//
+// No state: each pass reads the pull request, its reviews and the last run of
+// every signal on its head from the API, and acts on what it reads. A pass it
+// cannot judge does nothing and says why (fail closed). It never checks out or
+// runs what a pull request carries: the workflow runs this file from the
+// default branch.
+//
+// Usage: node scripts/pr-lifecycle.mjs <pass|main|dispatch|check>
+//   pass      a pull request: the one of the triggering run, or PR (dispatch)
+//   main      a run on the default branch ended: open or close its issue
+//   dispatch  after a merge: start the workflows of postMergeDispatch
+//   check     the settings against the repository's workflows (guard PL-4)
+// env GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_PATH, GITHUB_OUTPUT,
+//     MERGE_METHOD (off|merge|squash|rebase), MANUAL_MERGE_RE, PR, MERGED_SHA.
+
+import { readFileSync, readdirSync, appendFileSync, existsSync } from 'node:fs';
+import { join, dirname, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const HOLD_LABEL = 'session-active';
+export const RED_LABEL = 'main-red';
+// A branch a CI Claude session wrote: its draft is lifted by a person.
+export const CLAUDE_HEAD = /^claude\/(issue|rework)-/;
+const SHA = /^[0-9a-f]{40}$/;
+const WORKFLOW_PATH = /^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/;
+const GLOB = /^[A-Za-z0-9_.\/*@-]+$/;
+const BOT_LOGIN = /^[A-Za-z0-9-]+\[bot\]$/;
+const INPUT = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
+const MERGE_METHODS = ['off', 'merge', 'squash', 'rebase'];
+const PAGE = 100;
+
+// ── Settings ────────────────────────────────────────────────────────────────
+
+/** The project's settings, checked whole: an entry this file cannot read fails the self-test (PL-3), never a pass. */
+export function checkConfig(c) {
+  const where = 'pr-lifecycle.config.mjs';
+  if (!c || typeof c !== 'object' || Array.isArray(c)) throw new Error(`${where} must export an object`);
+  const known = ['signals', 'postMergeDispatch', 'postMergeSkip', 'queue'];
+  for (const k of Object.keys(c)) if (!known.includes(k)) throw new Error(`${where}: unknown key "${k}"`);
+  const list = (k) => { if (!Array.isArray(c[k] ?? [])) throw new Error(`${where}: ${k} must be an array`); return c[k] ?? []; };
+  const entry = (k, e, keys) => {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) throw new Error(`${where}: every ${k} entry is an object`);
+    for (const x of Object.keys(e)) if (!keys.includes(x)) throw new Error(`${where}: ${k} entry ${e.path ?? '?'}: unknown key "${x}"`);
+    if (typeof e.path !== 'string' || !WORKFLOW_PATH.test(e.path)) throw new Error(`${where}: ${k} entry: path must be a workflow file, .github/workflows/<name>.yml (got ${JSON.stringify(e.path)})`);
+  };
+  const signals = list('signals').map((s) => {
+    entry('signals', s, ['path', 'when', 'by', 'exceptAuthors']);
+    const when = s.when ?? null;
+    if (when !== null && (!Array.isArray(when) || !when.length || when.some((g) => typeof g !== 'string' || !GLOB.test(g)))) throw new Error(`${where}: signal ${s.path}: when lists path patterns (ASCII letters and digits, _ . - @ /, * and **)`);
+    const by = s.by ?? 'head';
+    if (!['head', 'title'].includes(by)) throw new Error(`${where}: signal ${s.path}: by is "head" or "title"`);
+    const exceptAuthors = s.exceptAuthors ?? [];
+    if (!Array.isArray(exceptAuthors) || exceptAuthors.some((a) => typeof a !== 'string' || !BOT_LOGIN.test(a))) throw new Error(`${where}: signal ${s.path}: exceptAuthors lists bot logins (name[bot])`);
+    return { path: s.path, when, by, exceptAuthors };
+  });
+  const dispatch = list('postMergeDispatch').map((d) => {
+    entry('postMergeDispatch', d, ['path', 'input']);
+    if (d.input !== undefined && (typeof d.input !== 'string' || !INPUT.test(d.input))) throw new Error(`${where}: postMergeDispatch ${d.path}: input is the name of a workflow_dispatch input`);
+    return { path: d.path, input: d.input ?? null };
+  });
+  const skip = list('postMergeSkip').map((s) => {
+    entry('postMergeSkip', s, ['path', 'reason']);
+    if (typeof s.reason !== 'string' || !s.reason.trim()) throw new Error(`${where}: postMergeSkip ${s.path}: reason says why a merge need not start it`);
+    return { path: s.path, reason: s.reason };
+  });
+  for (const [k, l] of [['signals', signals], ['postMergeDispatch', dispatch], ['postMergeSkip', skip]]) {
+    if (new Set(l.map((e) => e.path)).size !== l.length) throw new Error(`${where}: ${k} names a workflow twice`);
+  }
+  for (const d of dispatch) if (skip.some((s) => s.path === d.path)) throw new Error(`${where}: ${d.path} is both dispatched and skipped`);
+  if (c.queue !== undefined && typeof c.queue !== 'boolean') throw new Error(`${where}: queue is true or false`);
+  return { signals, postMergeDispatch: dispatch, postMergeSkip: skip, queue: c.queue ?? false };
+}
+
+/** MERGE_METHOD and MANUAL_MERGE_RE, as the workflow renders them. */
+export function checkEnv(env) {
+  const method = env.MERGE_METHOD ?? '';
+  if (!MERGE_METHODS.includes(method)) throw new Error(`MERGE_METHOD must be one of ${MERGE_METHODS.join(', ')} (got ${JSON.stringify(method)})`);
+  let manual = null;
+  try { manual = new RegExp(env.MANUAL_MERGE_RE ?? '^$', 'i'); } catch { throw new Error('MANUAL_MERGE_RE is not a regular expression this script can use'); }
+  return { method, manual };
+}
+
+// ── Pure judgement ──────────────────────────────────────────────────────────
+
+/** A path pattern as GitHub writes them: `*` within a directory, `**` across. */
+export function globToRegExp(glob) {
+  if (!GLOB.test(glob)) throw new Error(`unsupported path pattern ${JSON.stringify(glob)}`);
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '*' && glob[i + 1] === '*') { re += glob[i + 2] === '/' ? '(?:.*/)?' : '.*'; i += glob[i + 2] === '/' ? 2 : 1; }
+    else if (ch === '*') re += '[^/]*';
+    else re += ch.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/** Whether a signal is expected on this pull request: its author, and the paths it runs for. */
+export function signalApplies(signal, { author, files }) {
+  if (signal.exceptAuthors.includes(author)) return false;
+  if (!signal.when) return true;
+  const res = signal.when.map(globToRegExp);
+  return files.some((f) => res.some((re) => re.test(f)));
+}
+
+/** Whether a workflow run judged this head: run on the head itself, or (by title) named after it by the default branch's file. */
+export function runIsFor(run, signal, head, repo) {
+  if ((run.path ?? '').replace(/@.*$/, '') !== signal.path) return false;
+  if (signal.by === 'title') return run.event === 'workflow_run' && run.head_repository?.full_name === repo && new RegExp(`(^|[^0-9a-f])${head}([^0-9a-f]|$)`).test(run.display_title ?? '');
+  return run.event === 'pull_request' && run.head_sha === head && run.head_repository?.full_name === repo;
+}
+
+/**
+ * The verdict of one signal from its runs on the head: the last run counts (run_number, then run_attempt).
+ * green: success. pending: none yet, or the last still running. blocked: the last cancelled, with nothing after it.
+ * red: anything else — skipped included, which a required check would count as passed.
+ */
+export function judgeSignal(runs) {
+  if (!runs.length) return { verdict: 'pending', why: 'no run yet' };
+  const last = [...runs].sort((a, b) => (b.run_number - a.run_number) || ((b.run_attempt ?? 1) - (a.run_attempt ?? 1)))[0];
+  const link = last.html_url ?? '';
+  if (last.status !== 'completed') return { verdict: 'pending', why: `running ${link}` };
+  if (last.conclusion === 'success') return { verdict: 'green', why: link };
+  if (last.conclusion === 'cancelled') return { verdict: 'blocked', why: `cancelled, nothing after it: re-run it ${link}` };
+  return { verdict: 'red', why: `${last.conclusion} ${link}` };
+}
+
+/**
+ * The approval that lets this head merge, or why there is none. reviews: as the API lists them (oldest first);
+ * roles: login → role read from the API; authors: logins of the pull request's author and its commits' authors.
+ * Each person's last approving or blocking review counts; only one on the head itself approves.
+ */
+export function approvalOf({ reviews, head, roles, authors }) {
+  const last = new Map();
+  for (const r of reviews) {
+    if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) continue;
+    if (!r.user?.login) continue;
+    last.set(r.user.login, r);
+  }
+  let by = null;
+  for (const [login, r] of last) {
+    const admin = roles.get(login) === 'admin' && r.user.type === 'User';
+    if (!admin) continue;
+    if (r.state === 'CHANGES_REQUESTED') return { ok: false, why: `${login} requested changes` };
+    if (r.state === 'APPROVED' && r.commit_id === head && !authors.has(login)) by ??= login;
+  }
+  return by ? { ok: true, by } : { ok: false, why: 'no approval by a repository admin on this head, other than its authors' };
+}
+
+/**
+ * What a pass does, from what it read. Steps: 'ready' (lift the draft), 'merge'. A pass that lifts a draft an
+ * admin already approved merges it too: nothing else would start a pass after the lift.
+ */
+export function decide({ pr, repo, defaultBranch, declared, verdicts, approval, otherReady, manualHeld, method, queue }) {
+  const stop = (state, why) => ({ state, steps: [], why });
+  if (pr.state !== 'open') return stop('closed', `#${pr.number} is ${pr.merged ? 'merged' : 'closed'}`);
+  if (pr.base.ref !== defaultBranch) return stop('other-base', `#${pr.number} goes into ${pr.base.ref}, not ${defaultBranch}`);
+  if (pr.head.repo?.full_name !== repo) return stop('fork', `#${pr.number} comes from another repository`);
+  if (pr.labels.some((l) => l.name === HOLD_LABEL)) return stop('at-work', `#${pr.number} carries ${HOLD_LABEL}: a session is at work on it`);
+  if (!declared) return stop('no-signal', 'scripts/pr-lifecycle.config.mjs declares no signal: nothing is lifted or merged');
+  const by = (v) => verdicts.filter((x) => x.verdict === v);
+  if (by('red').length) return stop('red', by('red').map((x) => `${x.path}: ${x.why}`).join('; '));
+  if (by('blocked').length) return stop('blocked', by('blocked').map((x) => `${x.path}: ${x.why}`).join('; '));
+  if (by('pending').length) return stop('submitted', by('pending').map((x) => `${x.path}: ${x.why}`).join('; '));
+  const steps = [];
+  const claude = CLAUDE_HEAD.test(pr.head.ref);
+  if (pr.draft) {
+    if (claude) return stop('claude-branch', `#${pr.number} comes from ${pr.head.ref}, a branch a CI Claude session wrote: a person lifts its draft`);
+    if (queue && otherReady) return stop('queued', `#${pr.number} is green and waits: #${otherReady} is ready`);
+    steps.push('ready');
+  }
+  if (method === 'off') return { state: 'ready', steps, why: 'MERGE_METHOD is off: a person merges' };
+  if (manualHeld) return { state: 'ready', steps, why: `#${pr.number} touches ${manualHeld}, merged by hand here (MANUAL_MERGE_RE)` };
+  if (!approval.ok) return { state: 'ready', steps, why: approval.why };
+  steps.push('merge');
+  return { state: 'merging', steps, why: `approved by ${approval.by}` };
+}
+
+// ── The API ─────────────────────────────────────────────────────────────────
+
+// Every call this script makes that changes something. The self-test (PL-3) holds this list, and the script makes
+// no write that is not one of these.
+export const WRITES = Object.freeze({
+  ready: 'POST /graphql markPullRequestReadyForReview',
+  merge: 'PUT /repos/{repo}/pulls/{n}/merge',
+  deleteBranch: 'DELETE /repos/{repo}/git/refs/heads/{ref}',
+  comment: 'POST /repos/{repo}/issues/{n}/comments',
+  closeIssue: 'PATCH /repos/{repo}/issues/{n}',
+  openIssue: 'POST /repos/{repo}/issues',
+  dispatch: 'POST /repos/{repo}/actions/workflows/{file}/dispatches',
+});
+
+export function makeApi({ token, repo, fetch = globalThis.fetch }) {
+  const call = async (method, path, body) => {
+    const res = await fetch(`https://api.github.com${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'pr-lifecycle', ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    return { status: res.status, data };
+  };
+  const get = async (path) => {
+    const r = await call('GET', path);
+    if (r.status !== 200) throw new Error(`GET ${path}: HTTP ${r.status}`);
+    return r.data;
+  };
+  const r = `/repos/${repo}`;
+  return {
+    repo,
+    get,
+    // reads
+    repository: () => get(r),
+    pull: (n) => get(`${r}/pulls/${n}`),
+    pullsForCommit: (sha) => get(`${r}/commits/${sha}/pulls?per_page=${PAGE}`),
+    openPulls: () => get(`${r}/pulls?state=open&per_page=${PAGE}`),
+    files: (n) => get(`${r}/pulls/${n}/files?per_page=${PAGE}`),
+    commits: (n) => get(`${r}/pulls/${n}/commits?per_page=${PAGE}`),
+    reviews: (n) => get(`${r}/pulls/${n}/reviews?per_page=${PAGE}`),
+    role: async (login) => (await get(`${r}/collaborators/${encodeURIComponent(login)}/permission`)).role_name ?? null,
+    runs: (file, query) => get(`${r}/actions/workflows/${encodeURIComponent(file)}/runs?per_page=${PAGE}&${query}`),
+    branch: (ref) => get(`${r}/branches/${encodeURIComponent(ref)}`),
+    ref: async (ref) => (await get(`${r}/git/ref/heads/${ref}`)).object?.sha ?? null,
+    openIssues: (label) => get(`${r}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=${PAGE}`),
+    linkedIssues: async (n) => {
+      const [owner, name] = repo.split('/');
+      const q = 'query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $n) { closingIssuesReferences(first: 20) { nodes { number state repository { nameWithOwner } } } } } }';
+      const res = await call('POST', '/graphql', { query: q, variables: { owner, name, n } });
+      if (res.status !== 200 || res.data?.errors) throw new Error(`the issues #${n} closes could not be read`);
+      return res.data.data.repository.pullRequest.closingIssuesReferences.nodes;
+    },
+    // writes: one per entry of WRITES
+    ready: async (nodeId) => {
+      const res = await call('POST', '/graphql', { query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }', variables: { id: nodeId } });
+      return res.status === 200 && !res.data?.errors;
+    },
+    merge: (n, sha, method) => call('PUT', `${r}/pulls/${n}/merge`, { sha, merge_method: method }),
+    deleteBranch: (ref) => call('DELETE', `${r}/git/refs/heads/${ref}`),
+    comment: (n, body) => call('POST', `${r}/issues/${n}/comments`, { body }),
+    closeIssue: (n) => call('PATCH', `${r}/issues/${n}`, { state: 'closed', state_reason: 'completed' }),
+    openIssue: (issue) => call('POST', `${r}/issues`, issue),
+    dispatch: (file, ref, inputs) => call('POST', `${r}/actions/workflows/${encodeURIComponent(file)}/dispatches`, { ref, ...(inputs ? { inputs } : {}) }),
+  };
+}
+
+// ── A pass on a pull request ────────────────────────────────────────────────
+
+const list = (data, what) => {
+  if (!Array.isArray(data)) throw new Error(`${what}: the API did not answer a list`);
+  if (data.length >= PAGE) throw new Error(`${what}: ${PAGE} or more, more than one page reads`);
+  return data;
+};
+// Text written by others, printed on one line: no workflow command can ride on it.
+const plain = (s) => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/::/g, ': :');
+
+/** The pull request a triggering run names: by number when GitHub gives one, else by its head (or its title, for a run named after a head). */
+export async function findPull({ api, event, defaultBranch }) {
+  const run = event.workflow_run;
+  const repo = api.repo;
+  if (!run) throw new Error('no workflow_run in the event');
+  if (run.head_repository?.full_name !== repo) return { none: 'the run comes from another repository' };
+  let sha = run.head_sha;
+  if (run.event === 'workflow_run') {
+    const m = /(?:^|[^0-9a-f])([0-9a-f]{40})(?:[^0-9a-f]|$)/.exec(run.display_title ?? '');
+    if (!m) return { none: 'the run names no commit' };
+    sha = m[1];
+  }
+  if (!SHA.test(sha ?? '')) return { none: 'no commit could be read from the run' };
+  const found = list(await api.pullsForCommit(sha), 'pull requests of the commit')
+    .filter((p) => p.state === 'open' && p.head.sha === sha && p.base.ref === defaultBranch && p.head.repo?.full_name === repo);
+  if (found.length !== 1) return { none: `${found.length} open pull requests into ${defaultBranch} have head ${sha.slice(0, 7)}` };
+  return { number: found[0].number };
+}
+
+/** Everything a decision needs, read fresh. */
+export async function gatherPull({ api, number, config, env, defaultBranch }) {
+  const pr = await api.pull(number);
+  const repo = api.repo;
+  const head = pr.head.sha;
+  if (!SHA.test(head)) throw new Error(`#${number}: no head commit`);
+  const files = list(await api.files(number), `#${number} files`).flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
+  if (pr.changed_files > files.length) throw new Error(`#${number}: ${pr.changed_files} files changed, ${files.length} listed`);
+  const author = pr.user?.login ?? '';
+  const verdicts = [];
+  for (const signal of config.signals) {
+    if (!signalApplies(signal, { author, files })) continue;
+    const query = signal.by === 'title' ? 'event=workflow_run' : `event=pull_request&head_sha=${head}`;
+    const data = await api.runs(basename(signal.path), query);
+    const runs = (data.workflow_runs ?? []).filter((run) => runIsFor(run, signal, head, repo));
+    verdicts.push({ path: signal.path, ...judgeSignal(runs) });
+  }
+  const commits = list(await api.commits(number), `#${number} commits`);
+  if (pr.commits > commits.length) throw new Error(`#${number}: ${pr.commits} commits, ${commits.length} listed`);
+  const authors = new Set([author, ...commits.flatMap((c) => [c.author?.login, c.committer?.login === 'web-flow' ? null : c.committer?.login]).filter(Boolean)]);
+  const reviews = list(await api.reviews(number), `#${number} reviews`);
+  const roles = new Map();
+  for (const login of new Set(reviews.map((r) => r.user?.login).filter(Boolean))) roles.set(login, await api.role(login));
+  const approval = approvalOf({ reviews, head, roles, authors });
+  const manualHeld = files.find((f) => env.manual.test(f)) ?? null;
+  let otherReady = null;
+  if (config.queue && pr.draft) {
+    const open = list(await api.openPulls(), 'open pull requests');
+    otherReady = open.find((p) => p.number !== pr.number && !p.draft && p.base.ref === defaultBranch && p.head.repo?.full_name === repo)?.number ?? null;
+  }
+  return { pr, verdicts, approval, manualHeld, otherReady };
+}
+
+async function deleteBranch({ api, pr, defaultBranch, log }) {
+  const ref = pr.head.ref;
+  if (!(await api.repository()).delete_branch_on_merge) return log(`${ref} kept: the repository does not delete merged branches`);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(ref) || ref.includes('..') || ref === defaultBranch) return log(`${plain(ref)} kept: not a plain branch name, or the default branch`);
+  const open = list(await api.openPulls(), 'open pull requests');
+  if (open.some((p) => p.head.ref === ref || p.base.ref === ref)) return log(`${ref} kept: an open pull request uses it`);
+  if ((await api.branch(ref)).protected !== false) return log(`${ref} kept: protected`);
+  if ((await api.ref(ref)) !== pr.head.sha) return log(`${ref} kept: it moved since #${pr.number} was merged`);
+  const res = await api.deleteBranch(ref);
+  log(res.status === 204 ? `deleted ${ref}` : `::warning::could not delete ${ref} (HTTP ${res.status}): delete it by hand`);
+}
+
+async function closeLinked({ api, pr, log }) {
+  let issues;
+  try { issues = await api.linkedIssues(pr.number); } catch (e) { return log(`::warning::${e.message}: close them by hand`); }
+  for (const i of issues) {
+    if (i.state !== 'OPEN' || i.repository?.nameWithOwner !== api.repo) continue;
+    await api.comment(i.number, `Closed by #${pr.number}, merged by pr-lifecycle (a merge by the workflow token does not close the issues it names).`);
+    const res = await api.closeIssue(i.number);
+    log(res.status === 200 ? `closed #${i.number}` : `::warning::could not close #${i.number} (HTTP ${res.status})`);
+  }
+}
+
+/** One pass on one pull request. Returns what it did; `merged` holds the merge commit when it merged. */
+export async function passOn({ api, number, config, env, defaultBranch, log, liftOnly = false }) {
+  const read = await gatherPull({ api, number, config, env, defaultBranch });
+  const d = decide({ ...read, repo: api.repo, defaultBranch, declared: config.signals.length, method: liftOnly ? 'off' : env.method, queue: config.queue });
+  log(`#${number}: ${d.state} — ${plain(d.why)}`);
+  const head = read.pr.head.sha;
+  const again = async () => {
+    const now = await api.pull(number);
+    return now.state === 'open' && now.head.sha === head && !now.labels.some((l) => l.name === HOLD_LABEL) ? now : null;
+  };
+  let done = { number, state: d.state, lifted: false, merged: null };
+  if (d.steps.includes('ready')) {
+    if (!(await again())) { log(`#${number}: moved since it was read — its next pass decides`); return done; }
+    if (!(await api.ready(read.pr.node_id))) { log(`::warning::#${number}: could not lift the draft — lift it by hand`); return done; }
+    log(`#${number}: draft lifted at ${head.slice(0, 7)}`);
+    done.lifted = true;
+  }
+  if (d.steps.includes('merge')) {
+    const now = await again();
+    if (!now || now.draft) { log(`#${number}: moved since it was read — its next pass decides`); return done; }
+    const res = await api.merge(number, head, env.method);
+    if (res.status !== 200 || !SHA.test(res.data?.sha ?? '')) {
+      const after = await api.pull(number);
+      if (after.merged) { log(`#${number}: already merged`); return done; }
+      log(`::warning::#${number}: GitHub refused the merge (HTTP ${res.status}: ${plain(res.data?.message)}) — merge it by hand`);
+      return { ...done, state: 'blocked' };
+    }
+    log(`#${number}: merged at ${head.slice(0, 7)} as ${res.data.sha.slice(0, 7)}`);
+    done = { ...done, state: 'merged', merged: res.data.sha };
+    await deleteBranch({ api, pr: read.pr, defaultBranch, log });
+    await closeLinked({ api, pr: read.pr, log });
+  }
+  return done;
+}
+
+/** After a merge, with the queue on: lift the oldest green draft that waited. */
+async function advanceQueue({ api, config, env, defaultBranch, log }) {
+  if (!config.queue) return;
+  const open = list(await api.openPulls(), 'open pull requests')
+    .filter((p) => p.draft && p.base.ref === defaultBranch && p.head.repo?.full_name === api.repo && !p.labels.some((l) => l.name === HOLD_LABEL))
+    .sort((a, b) => a.number - b.number);
+  for (const p of open.slice(0, 10)) {
+    const r = await passOn({ api, number: p.number, config, env, defaultBranch, log, liftOnly: true });
+    if (r.lifted) return;
+  }
+}
+
+// ── The default branch ──────────────────────────────────────────────────────
+
+/** A run of a postMergeDispatch workflow ended on the default branch: red opens its issue, green closes it. */
+export async function onMain({ api, event, config, defaultBranch, owner, log }) {
+  const run = event.workflow_run;
+  const path = (run?.path ?? '').replace(/@.*$/, '');
+  if (!config.postMergeDispatch.some((d) => d.path === path)) return log(`${plain(path)} is not a workflow pr-lifecycle starts after a merge — nothing to do`);
+  if (run.head_branch !== defaultBranch || !['push', 'workflow_dispatch'].includes(run.event)) return log('not a run of the default branch — nothing to do');
+  const title = `${path} is red on ${defaultBranch}`;
+  const open = list(await api.openIssues(RED_LABEL), `open ${RED_LABEL} issues`).filter((i) => i.title === title && !i.pull_request);
+  const link = run.html_url;
+  if (run.conclusion === 'success') {
+    for (const i of open) {
+      await api.comment(i.number, `Green again: ${link}`);
+      await api.closeIssue(i.number);
+      log(`closed #${i.number}: ${path} is green`);
+    }
+    return;
+  }
+  if (!['failure', 'timed_out', 'startup_failure'].includes(run.conclusion)) return log(`${path} ended ${plain(run.conclusion)} — nothing to do`);
+  if (open.length) return log(`${path} is red again; #${open[0].number} is open`);
+  const res = await api.openIssue({ title, body: `The last run of ${path} on ${defaultBranch} failed: ${link}\n\nOpened by pr-lifecycle; closed by the next green run.`, labels: [RED_LABEL], ...(owner ? { assignees: [owner] } : {}) });
+  log(res.status === 201 ? `opened #${res.data.number}: ${title}` : `::warning::could not open the issue (HTTP ${res.status})`);
+}
+
+/** After a merge: start each postMergeDispatch workflow on the default branch. */
+export async function dispatchAfterMerge({ api, config, defaultBranch, mergedSha, log }) {
+  if (!SHA.test(mergedSha ?? '')) throw new Error('MERGED_SHA is not a commit');
+  for (const d of config.postMergeDispatch) {
+    const res = await api.dispatch(basename(d.path), defaultBranch, d.input ? { [d.input]: mergedSha } : null);
+    log(res.status === 204 ? `started ${d.path} on ${defaultBranch}` : `::warning::could not start ${d.path} (HTTP ${res.status}): run it by hand`);
+  }
+}
+
+// ── check: the settings against the repository (PL-4) ─────────────────────
+
+/** A workflow's `name:`, quoted or not. */
+export function workflowName(yml) {
+  const m = /^name:[ \t]*(.*)$/m.exec(yml);
+  if (!m) return null;
+  const v = m[1].trim();
+  if (/^".*"/.test(v)) return /^"([^"]*)"/.exec(v)[1];
+  if (/^'.*'/.test(v)) return /^'([^']*)'/.exec(v)[1];
+  return v.replace(/\s+#.*$/, '').trim();
+}
+
+/** The events a workflow is triggered by: block (`on:` then keys at two spaces), flow (`on: [a, b]`) or one (`on: a`). */
+export function triggersOf(yml) {
+  const lines = yml.split('\n');
+  const at = lines.findIndex((l) => /^(on|"on"|'on'):/.test(l));
+  if (at < 0) return [];
+  const rest = lines[at].replace(/^[^:]+:/, '').replace(/\s+#.*$/, '').trim();
+  if (rest.startsWith('[')) return rest.replace(/[[\]\s]/g, '').split(',').filter(Boolean);
+  if (rest) return [rest];
+  const out = [];
+  for (const l of lines.slice(at + 1)) {
+    if (/^\S/.test(l) && !/^#/.test(l)) break;
+    const m = /^ {2}([a-z_]+):/.exec(l);
+    if (m) out.push(m[1]);
+  }
+  return out;
+}
+
+/** The workflow names pr-lifecycle.yml listens to (its workflow_run trigger). */
+export function listenedNames(yml) {
+  const m = /\n {2}workflow_run:[^\n]*\n {4}workflows: \[([^\]]*)\]/.exec(yml);
+  if (!m) return null;
+  return [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1]);
+}
+
+/** What PL-4 finds wrong; an empty list when the settings and the workflows agree. */
+export function checkRepository({ config, workflows }) {
+  const problems = [];
+  const byPath = new Map(workflows.map((w) => [w.path, w]));
+  const self = byPath.get('.github/workflows/pr-lifecycle.yml');
+  const listened = self ? listenedNames(self.text) : null;
+  if (!listened) problems.push('.github/workflows/pr-lifecycle.yml: its workflow_run trigger lists no workflow names this check can read');
+  const heard = (path, what) => {
+    const w = byPath.get(path);
+    if (!w) return problems.push(`${what} ${path}: no such workflow`);
+    const name = workflowName(w.text);
+    if (!name) return problems.push(`${what} ${path}: no name: line`);
+    if (listened && !listened.includes(name)) problems.push(`${what} ${path}: its name "${name}" is not among the workflows pr-lifecycle.yml listens to — add it with \`update --set EXTRA_SIGNAL_WORKFLOWS=…\``);
+    return w;
+  };
+  for (const s of config.signals) heard(s.path, 'signal');
+  for (const d of config.postMergeDispatch) {
+    const w = heard(d.path, 'postMergeDispatch');
+    if (w?.text && !triggersOf(w.text).includes('workflow_dispatch')) problems.push(`postMergeDispatch ${d.path}: it has no workflow_dispatch trigger, so it cannot be started after a merge`);
+  }
+  for (const s of config.postMergeSkip) if (!byPath.has(s.path)) problems.push(`postMergeSkip ${s.path}: no such workflow`);
+  for (const w of workflows) {
+    if (!triggersOf(w.text).includes('push')) continue;
+    if (config.postMergeDispatch.some((d) => d.path === w.path) || config.postMergeSkip.some((s) => s.path === w.path)) continue;
+    problems.push(`${w.path} runs on push, and a merge by pr-lifecycle starts no push run: list it in postMergeDispatch, or in postMergeSkip with the reason`);
+  }
+  return problems;
+}
+
+/** Every workflow file of the repository, as text. Reads leniently: no workflows directory is no workflow, and each file is judged by checkRepository, which refuses what it cannot read. */
+export function readWorkflows(dir = join(ROOT, '.github/workflows')) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort().map((f) => ({ path: `.github/workflows/${f}`, text: readFileSync(join(dir, f), 'utf8') }));
+}
+
+// ── Entry point ─────────────────────────────────────────────────────────────
+
+async function main(mode) {
+  const { default: raw } = await import('./pr-lifecycle.config.mjs');
+  const config = checkConfig(raw);
+  const log = (line) => console.log(line);
+  if (mode === 'check') {
+    const problems = checkRepository({ config, workflows: readWorkflows() });
+    for (const p of problems) console.log(p);
+    process.exit(problems.length ? 1 : 0);
+  }
+  const env = checkEnv(process.env);
+  const repo = process.env.GITHUB_REPOSITORY ?? '';
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('GITHUB_REPOSITORY is not owner/name');
+  const api = makeApi({ token: process.env.GITHUB_TOKEN, repo });
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+  const repository = event.repository ?? await api.repository();
+  const defaultBranch = repository.default_branch;
+  if (mode === 'dispatch') return dispatchAfterMerge({ api, config, defaultBranch, mergedSha: process.env.MERGED_SHA, log });
+  if (mode === 'main') return onMain({ api, event, config, defaultBranch, owner: repository.owner?.type === 'User' ? repository.owner.login : null, log });
+  if (mode !== 'pass') throw new Error(`unknown mode ${mode}`);
+  let number = null;
+  if (process.env.PR) {
+    if (!/^[1-9][0-9]{0,9}$/.test(process.env.PR)) throw new Error('PR must be a pull request number');
+    number = Number(process.env.PR);
+  } else {
+    const found = await findPull({ api, event, defaultBranch });
+    if (found.none) return log(`nothing to do: ${found.none}`);
+    number = found.number;
+  }
+  const done = await passOn({ api, number, config, env, defaultBranch, log });
+  if (done.merged) {
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `merged_sha=${done.merged}\n`);
+    await advanceQueue({ api, config, env, defaultBranch, log });
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main(process.argv[2]).catch((e) => {
+    // Fail closed: nothing was done past the point of the error, and the run says so.
+    console.log(`::error::pr-lifecycle: ${plain(e.message)} — nothing more was done`);
+    process.exit(1);
+  });
+}

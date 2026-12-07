@@ -1,0 +1,22 @@
+name: PR lifecycle approval
+
+# A relay: a submitted review starts a pass of pr-lifecycle.yml, through the
+# end of this run (workflow_run). It runs with the pull request's copy of this
+# file, so a pull request may change it: harmless, since it holds no
+# permission and no secret, and pr-lifecycle uses nothing from it but the
+# pull request it names, whose state it reads again from the API
+# (docs/conventions/pr-lifecycle.md § Triggers).
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  relay:
+    name: Relay the review
+    runs-on: __HARNESS_LIGHT_RUNNER__
+    timeout-minutes: 1
+    steps:
+      - name: Relay
+        run: echo "A review was submitted; pr-lifecycle reads it from the API."
