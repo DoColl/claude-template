@@ -1,8 +1,0 @@
-bump: minor
-
-- `core`: RR-2 matches each derogation of a review record to the pass it names, instead of comparing counts: a derogation written for one thing (a device run, say) no longer covers a review pass marked not run that it does not name.
-- `core`: the review record is the last section of the description, in plain ASCII text with no markup, and RR-2 refuses any other form rather than interpreting it: `- <pass>: not run`, `- <pass>: not run — not required: <why>`, `Derogation: <pass> — <reason> — review by YYYY-MM-DD` on one line, each a block of its own. RR-1 wants one `## Review record` heading shown, no look-alike title, no skip words above it and no markup left open above it (a closed comment, a code span or `Map<K, V>` is fine).
-- `app-verification`: the device-run derogation is written with its review date, in RR-2's form.
-- `core`: every derogation carries a review date. RR-2 requires one on a derogation for a skipped pass (a day that exists, at most a year ahead); a date already past is a note, never a failure. The findings policy of a new project's `CLAUDE.md` says so of the Derogations table and of a review record.
-
-By hand: under `REVIEW_RECORD=enforce`, every open pull request must move its review record to the end of the description, in plain text, with the strict forms (`docs/conventions/review-tiers.md` § Checks, RR-1 and RR-2), and keep skip words out of the text above it; renew the record before its next run. A pull request template that puts the record anywhere but last needs the same change. `CLAUDE.md` is the project's (a seed) and is not updated: add the sentence on review dates to its § Findings policy if you want it there.
