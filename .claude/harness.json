@@ -196,7 +196,7 @@
     },
     "docs/conventions/pr-lifecycle.md": {
       "module": "pr-lifecycle",
-      "sha256": "eed329ee5d58b94cfa5606d63b12007575b2044d509b0cb9628f0ea8cb191e1a"
+      "sha256": "ea50b2b08e46c3eaca726ccdcfe9741e24f433fc1fc01250d589ecaf91e94c25"
     },
     "scripts/guards.d/39-pr-lifecycle.sh": {
       "module": "pr-lifecycle",
@@ -208,11 +208,11 @@
     },
     "scripts/pr-lifecycle.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "a7d869a7ca2d487912da4c000128252a19175cf3d4fe35414ba5ba563d3d5566"
+      "sha256": "171daa4da4eda47a1306c3e0c27882cce6ab8fa1e8949fe7083709adc8d469a1"
     },
     "scripts/pr-lifecycle.test.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "6c86235dc2dc5c4eb1d08bdc30690aef82f3e3b1033239f3b6f695ba310cacf5"
+      "sha256": "bfdb3f11fc56278cb9dc0b18d55c405458d7219026f3eaca2f02441bbcc72952"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",

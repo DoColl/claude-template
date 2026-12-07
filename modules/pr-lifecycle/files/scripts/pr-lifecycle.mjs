@@ -611,6 +611,7 @@ export async function passOn({ api, number, config, env, defaultBranch, log, lif
     }
     const res = await api.merge(number, head, env.method);
     let sha = res.data?.sha;
+    let answered = true;
     if (res.status !== 200 || !SHA.test(sha ?? '')) {
       // A call can merge and answer an error. Merged by this job's token, it is this pass's merge, and what
       // follows a merge follows it; merged by anyone else, it is not.
@@ -626,6 +627,7 @@ export async function passOn({ api, number, config, env, defaultBranch, log, lif
         log(`::error::#${number} was merged by this job, and GitHub names no merge commit: read by hand what it changed`);
         return { ...done, state: 'merged' };
       }
+      answered = false;
       log(`#${number}: the merge call answered HTTP ${res.status}, and it merged`);
     }
     log(`#${number}: merged at ${head.slice(0, 7)} as ${sha.slice(0, 7)}`);
@@ -645,7 +647,10 @@ export async function passOn({ api, number, config, env, defaultBranch, log, lif
         } catch (e) { log(`::warning::#${number}: could not comment: ${plain(e.message)}`); }
       } else log(`#${number}: what the merge wrote stays within the unattended lane`);
     }
-    if (clean) onMerged(sha);
+    // A merge seen only after an error answer may be another pass's, whose check held what follows it: only a
+    // merge this pass checked itself hands out its commit then.
+    if (clean && (answered || lane)) onMerged(sha);
+    else if (clean) log(`::warning::#${number}: merged, but the merge call answered an error: start the postMergeDispatch workflows by hand if they did not run`);
     // What follows a merge never undoes it, nor stops the rest: a failure is a warning to finish by hand.
     for (const [what, step] of [['delete the branch', deleteBranch], ['close the issues it names', closeLinked]]) {
       try { await step({ api, pr: read.pr, defaultBranch, log }); } catch (e) { log(`::warning::#${number} merged, but could not ${what}: ${plain(e.message)} — do it by hand`); }

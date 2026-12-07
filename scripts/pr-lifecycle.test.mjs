@@ -565,6 +565,14 @@ test('a lane merge: retargeted since the read, merged by a call that answered an
   assert.equal(done.merged, MERGED);
   assert.deepEqual(out, [MERGED]);
   assert.ok(state.compared.includes(`${PARENT}...${MERGED}`), 'what it wrote is checked');
+  // On approval, a call that answered an error: merged, maybe by another pass whose check held the dispatch.
+  state = { pulls: { 7: pull({ draft: false }) }, runs: [run()], reviews: { 7: [review('owner', 'APPROVED')] } };
+  api = fakeApi(state);
+  api.merge = async (n) => { Object.assign(state.pulls[n], { state: 'closed', merged: true, merged_by: { login: 'github-actions[bot]' }, merge_commit_sha: MERGED }); return { status: 502, data: null }; };
+  const none = [];
+  done = await passOn({ api, number: 7, config: checkConfig(BASE), env: ENV, defaultBranch: 'main', log: () => {}, onMerged: (sha) => none.push(sha), sleep: async () => {} });
+  assert.equal(done.merged, MERGED);
+  assert.deepEqual(none, [], 'nothing is started on a merge this pass did not check');
   // Merged by a person meanwhile: not this pass's merge.
   state = base();
   api = fakeApi(state);
