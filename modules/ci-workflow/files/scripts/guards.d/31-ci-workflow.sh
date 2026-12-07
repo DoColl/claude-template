@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# CW-1, CW-2, CW-3 — the shape of .github/workflows/ci.yml that keeps every
-# change scanned and every required check reporting
+# CW-1..4 — the shape of .github/workflows/ci.yml that keeps every change
+# scanned and every required check reporting, and the CI contract
 # (docs/conventions/ci-workflow.md). The file is the project's: only what
-# these three rules name is checked, the rest is its own.
+# these four rules name is checked, the rest is its own.
 #
 #   CW-1  the workflow runs on every pull request and every push: `on:` names
 #         pull_request and push, and no trigger has a `paths` or
@@ -10,9 +10,10 @@
 #         check the ruleset requires never reports, nothing waiting for CI
 #         merges it, and its files are never scanned.
 #   CW-2  the job that calls security.yml (the secret scan and the gate) runs
-#         on every one of them: it needs no other job and has no `if:`. It is
-#         found by `uses: $/.github/workflows/security.yml` (or ./…); a call to
-#         another repository's copy is not recognised.
+#         on every one of them: it needs no other job, and its only `if:`, if
+#         any, is the hold of CW-4 as written. It is found by
+#         `uses: $/.github/workflows/security.yml` (or ./…); a call to another
+#         repository's copy is not recognised.
 #   CW-3  the `changes` job, when there is one, fails closed. Its script, the
 #         lines between `# harness:changes-begin` and `# harness:changes-end`
 #         and the whole of its run block, is run on a table of changes built
@@ -21,16 +22,33 @@
 #         a rename out of code, a push of several commits, another event, no
 #         repository). The job's output and the step's header (its name, `id:
 #         diff`, its two env values, nothing else) are pinned, the job has no
-#         `if`, `continue-on-error`, `shell` or `defaults` key, and the workflow
+#         `if` (but the hold of CW-4, as written), `continue-on-error`,
+#         `shell` or `defaults` key, and the workflow
 #         no `defaults` key, whose `run.shell` would reach the step: what is
 #         tested is what runs, and a step skipped or allowed to fail cannot hand the
 #         jobs an empty verdict. The jobs that read it test `!= 'false'`, so an
 #         empty verdict runs them anyway.
+#   CW-4  the CI contract, once the workflow holds a job for a draft
+#         labelled session-active: every job holds, with the condition as
+#         written, alone or followed by `&&` (no `||`), or a run where one job
+#         ran and the others were held ends `success`; the pull_request types
+#         list `unlabeled` and `ready_for_review`, so the label coming off runs
+#         them; a workflow-level `concurrency`, when there is one, shares a
+#         group only between a pull request's working runs and gives a held
+#         run, and any run on a branch, a group of its own (ci-run-<run id>):
+#         a run waiting in a group is cancelled by any newer run of it, so a
+#         held run there would cancel the run testing the head, and close
+#         merges would leave a commit untested; and no job has a
+#         `concurrency` of its own, which a held run would join too. A
+#         workflow that names session-active nowhere but in comments is not
+#         concerned.
 . "$(dirname "$0")/_lib.sh"
 cd "$(dirname "$0")/../.." || exit 1
 set -uo pipefail
 
 CIWF=.github/workflows/ci.yml
+HOLD="!(github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active'))"
+HOLD_IF="    if: \${{ $HOLD }}"
 if [ ! -f "$CIWF" ]; then
   fail "CW-1: $CIWF is missing — the ci-workflow module installs it; put it back or remove the module"
   finish
@@ -67,11 +85,54 @@ else
     if grep -qE '^    needs:' <<< "$lines"; then
       fail "CW-2: job '$j' calls security.yml but waits for another job — it must run first, on every change"; cw2=1
     fi
-    if grep -qE "^    [\"']?if[\"']?[[:space:]]*:" <<< "$lines"; then
-      fail "CW-2: job '$j' calls security.yml but has an if: — the secret scan and the gate run on every change"; cw2=1
+    if grep -vxF "$HOLD_IF" <<< "$lines" | grep -qE "^    [\"']?if[\"']?[[:space:]]*:"; then
+      fail "CW-2: job '$j' calls security.yml but has an if: other than the hold — the secret scan and the gate run on every change"; cw2=1
     fi
   done
   [ "$cw2" = 0 ] && ok "CW-2: security.yml runs on every change, documentation included"
+fi
+
+# ─── CW-4 ───────────────────────────────────────────────────────────────
+# One line per job: its name, then `ok` when it has exactly one `if:` that is
+# the hold alone or the hold followed by `&&` (no `||`, which could undo it).
+if ! grep -vE '^[[:space:]]*#' "$CIWF" | grep -qF 'session-active'; then
+  ok "CW-4: $CIWF holds no job for session-active — the CI contract does not apply"
+else
+  before_cw4=$failures
+  verdicts=$(awk -v held="$HOLD" '
+    function close_job() { if (name != "") print name, (ifs == 1 && good ? "ok" : "bad") }
+    /^jobs:[[:space:]]*$/ { j = 1; next }
+    j && /^[^[:space:]#]/ { j = 0 }
+    !j { next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { close_job(); name = $1; sub(/:$/, "", name); ifs = 0; good = 0; next }
+    /^    if:/ {
+      ifs++; c = $0; sub(/^    if:[[:space:]]*/, "", c); sub(/[[:space:]]+$/, "", c)
+      alone = "${{ " held " }}"; first = "${{ " held " && "
+      one = (gsub(/\$\{\{/, "&", c) == 1 && gsub(/\}\}/, "&", c) == 1)
+      if (one && (c == alone || (index(c, first) == 1 && substr(c, length(c) - 2) == " }}" && index(c, "||") == 0))) good = 1
+    }
+    END { close_job() }
+  ' "$CIWF")
+  unheld=$(printf '%s\n' "$verdicts" | awk '$2 == "bad" { printf " %s", $1 }')
+  [ -n "$unheld" ] && fail "CW-4: $CIWF holds jobs for session-active, and these do not carry the hold as written, alone or followed by &&:$unheld"
+  types=$(printf '%s\n' "$on_block" | awk '/^  pull_request:/ { p = 1; next } p && /^  [^[:space:]]/ { p = 0 } p && /^    types:/ { print; exit }')
+  missing=""
+  for t in unlabeled ready_for_review; do
+    grep -qE "[[ ,]$t[] ,]" <<< "$types" || missing="$missing $t"
+  done
+  [ -n "$missing" ] && fail "CW-4: $CIWF holds jobs for session-active, and its pull_request types (one line, [ … ]) lack:$missing"
+  # The workflow-level concurrency block, comments aside.
+  conc=$(awk '/^concurrency:[[:space:]]*$/ { f = 1; print; next } f && /^[^[:space:]#]/ { exit } f' "$CIWF" | grep -vE '^[[:space:]]*(#|$)' || true)
+  expected_conc=$(printf '%s\n' 'concurrency:' \
+    "  group: \${{ github.event_name == 'pull_request' && $HOLD && format('ci-{0}', github.ref) || format('ci-run-{0}', github.run_id) }}" \
+    "  cancel-in-progress: true")
+  if grep -qE "^[\"']?concurrency[\"']?[[:space:]]*:" "$CIWF" && [ "$conc" != "$expected_conc" ]; then
+    fail "CW-4: $CIWF holds jobs and its concurrency is not the contract's — only a pull request's working runs share a group; a held run and a run on a branch take ci-run-<run id> (ci-workflow.md § The CI contract)"
+  fi
+  if grep -qE "^    [\"']?concurrency[\"']?[[:space:]]*:" <<< "$(cut -f2- <<< "$jobs_tsv")"; then
+    fail "CW-4: a job of $CIWF holds a concurrency of its own — a held run would join that group too; keep concurrency at the workflow level"
+  fi
+  [ "$failures" = "$before_cw4" ] && ok "CW-4: $CIWF holds every job for session-active in a group of its own, and runs them once the label comes off"
 fi
 
 if ! grep -qE '^  changes:[[:space:]]*$' <<< "$(sed -n '/^jobs:/,$p' "$CIWF")"; then
@@ -96,8 +157,8 @@ if [ -z "$step" ] || [ "$header" != "$expected_header" ]; then
   cw3 "the changes job's step must be exactly '- name: …', 'id: diff', 'env:' with EVENT: \${{ github.event_name }} and BEFORE: \${{ github.event.before }}, then 'run: |'"
 fi
 # Nothing in the job may skip the step, let it fail quietly or run it another way.
-if grep -qE "^[[:space:]-]*[\"']?(if|continue-on-error|shell|defaults)[\"']?[[:space:]]*:" <<< "$(grep -vE '^[[:space:]]*#' <<< "$changes" | awk '/^        run: \|/ { skip = 1; next } skip && /^         / { next } { skip = 0; print }')"; then
-  cw3 "the changes job must have no if, continue-on-error, shell or defaults key — a skipped or failed step would hand the jobs an empty verdict"
+if grep -qE "^[[:space:]-]*[\"']?(if|continue-on-error|shell|defaults)[\"']?[[:space:]]*:" <<< "$(grep -vE '^[[:space:]]*#' <<< "$changes" | grep -vxF "$HOLD_IF" | awk '/^        run: \|/ { skip = 1; next } skip && /^         / { next } { skip = 0; print }')"; then
+  cw3 "the changes job must have no if (but the hold, as written), continue-on-error, shell or defaults key — a skipped or failed step would hand the jobs an empty verdict"
 fi
 # Nor the workflow: its `defaults: run: shell` applies to every step it does not override.
 if grep -qE "^[\"']?defaults[\"']?[[:space:]]*:" "$CIWF"; then

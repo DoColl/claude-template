@@ -27,7 +27,7 @@ On every pull request, `eco-design.yml`:
 
 A manual run (`workflow_dispatch`) audits every tracked file of the branch instead: the inventory of the debt already there. It fails on nothing.
 
-A draft labelled `session-active` — a session still at work on it — is not audited on each push: the job is skipped. It runs once when the label comes off, or when the draft is lifted by hand. Taking another label off runs nothing. The reviews of a change are best run before its pull request is opened, so that what it pushes is audited once.
+A draft labelled `session-active` — a session still at work on it — is not audited on each push: the job is skipped. It runs once when the label comes off, or when the draft is lifted by hand. A held run takes a concurrency group of its own, so it never cancels an audit at work, nor waits behind one. Only drafts are held: a held run adds a skipped check on the head, which a required check counts as passed, so taking another label off a ready pull request audits again. The reviews of a change are best run before its pull request is opened, so that what it pushes is audited once.
 
 The job holds `contents: read` and no secret: the audit is third-party code running on files a pull request wrote.
 
@@ -119,3 +119,4 @@ Nothing checks that a finding was read, or who wrote a line of `.green-claude/de
 - 0.8.0 — the convention for the plugin in sessions, pinned as a plugin.
 - 0.9.0 — the audit runs in CI on every pull request; the plugin is no longer needed for it; the detector that runs a command is left out. First live run on the kit's own pull request.
 - The audit job, its timeout down from 30 to 15 minutes, that runner's limit, runs on the runner the installation value `LIGHT_RUNNER` names, `ubuntu-slim` by default (`README.md` of the kit, § Actions minutes): every job is billed rounded up to the minute, and that one-CPU runner costs less. Not run live on that runner.
+- The hold follows the CI contract: a held run takes a group of its own instead of the audit's, and only a draft labelled `session-active` is held. Taking another label off a ready pull request used to skip the audit, leaving a skipped check on the head next to the audit's. A test evaluates the hold and the group on a table of events. Unit-tested only.

@@ -54,11 +54,14 @@ permissions: {}
 # The workflow name keeps a standalone run and the one CI calls in separate
 # groups (github.workflow reads the caller's name there): sharing one, a manual
 # run and a CI run on the same branch would cancel each other, and when the
-# called run loses, whatever CI gates on it is silently skipped. Never cancel
-# on the default branch.
+# called run loses, whatever CI gates on it is silently skipped. On the
+# default branch every run has a group of its own (the run id is the
+# caller's when CI calls it): a run waiting in a group is cancelled by any
+# newer run of that group, whatever cancel-in-progress says, and three close
+# merges would leave the second one's commit unscanned.
 concurrency:
-  group: security-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.ref == 'refs/heads/main' && format('security-{0}-run-{1}', github.workflow, github.run_id) || format('security-{0}-{1}', github.workflow, github.ref) }}
+  cancel-in-progress: true
 
 jobs:
   # ─── Enforcing ─────────────────────────────────────────────────────────

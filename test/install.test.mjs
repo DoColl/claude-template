@@ -856,6 +856,114 @@ test("CI: every job is held while a draft is labelled session-active, and runs o
   assert.doesNotMatch(ci.slice(0, ci.indexOf("\njobs:\n")), /\bpaths(-ignore)?:/, "no path filter: every pull request gets a run, so its required checks report");
 });
 
+// A small evaluator for the GitHub expressions the CI contract uses: literals, contexts (with `.*.` filters), `!`,
+// `&&`, `||`, `==`, `!=`, parentheses and the functions contains() and format(). `&&` and `||` return an operand, as
+// GitHub's do, so `held && format(...) || format(...)` picks a group. Anything else throws: an expression the
+// evaluator cannot read fails the test rather than passing it.
+const ghEval = (src, ctx) => {
+  const text = src.trim().replace(/^\$\{\{\s*/, "").replace(/\s*\}\}$/, "");
+  const tokens = [];
+  const re = /\s*(?:('(?:[^']|'')*')|(&&|\|\||==|!=|!|\(|\)|,)|([A-Za-z_][A-Za-z0-9_-]*(?:\.(?:\*|[A-Za-z_][A-Za-z0-9_-]*))*)|(\d+))/y;
+  for (let m; re.lastIndex < text.length;) {
+    const at = re.lastIndex;
+    if (!(m = re.exec(text)) || re.lastIndex === at) throw new Error(`cannot read the expression at ${at}: ${text}`);
+    if (m[1]) tokens.push({ v: m[1].slice(1, -1).replace(/''/g, "'") });
+    else if (m[2]) tokens.push({ op: m[2] });
+    else if (m[3]) tokens.push({ id: m[3] });
+    else tokens.push({ v: Number(m[4]) });
+  }
+  let i = 0;
+  const peek = () => tokens[i], take = (op) => { if (tokens[i]?.op !== op) throw new Error(`expected ${op}: ${text}`); i++; };
+  const truthy = (v) => !(v === null || v === undefined || v === false || v === 0 || v === "");
+  const norm = (v) => (typeof v === "string" ? v.toLowerCase() : v ?? null);
+  const lookup = (id) => {
+    if (id === "true") return true; if (id === "false") return false; if (id === "null") return null;
+    let cur = [ctx], star = false;
+    for (const part of id.split(".")) {
+      if (part === "*") { star = true; cur = cur.flatMap((c) => (Array.isArray(c) ? c : [])); continue; }
+      cur = cur.map((c) => (c == null ? null : c[part]));
+    }
+    return star ? cur.filter((c) => c !== undefined) : cur[0] ?? null;
+  };
+  const primary = () => {
+    const t = tokens[i++];
+    if (!t) throw new Error(`unexpected end: ${text}`);
+    if (t.op === "(") { const v = or(); take(")"); return v; }
+    if (t.op === "!") return !truthy(primary());
+    if ("v" in t) return t.v;
+    if (t.id && peek()?.op === "(") {
+      i++; const args = [];
+      while (peek()?.op !== ")") { args.push(or()); if (peek()?.op === ",") i++; }
+      take(")");
+      if (t.id === "contains") return Array.isArray(args[0]) ? args[0].some((x) => norm(x) === norm(args[1])) : String(args[0] ?? "").toLowerCase().includes(String(args[1]).toLowerCase());
+      if (t.id === "format") return String(args[0]).replace(/\{(\d+)\}/g, (_, n) => String(args[1 + Number(n)] ?? ""));
+      throw new Error(`unknown function ${t.id}`);
+    }
+    if (t.id) return lookup(t.id);
+    throw new Error(`unexpected ${JSON.stringify(t)}: ${text}`);
+  };
+  const cmp = () => { let v = primary(); while (peek()?.op === "==" || peek()?.op === "!=") { const op = tokens[i++].op, r = primary(); v = op === "==" ? norm(v) === norm(r) : norm(v) !== norm(r); } return v; };
+  const and = () => { let v = cmp(); while (peek()?.op === "&&") { i++; const r = cmp(); v = truthy(v) ? r : v; } return v; };
+  const or = () => { let v = and(); while (peek()?.op === "||") { i++; const r = and(); v = truthy(v) ? v : r; } return v; };
+  const v = or();
+  if (i !== tokens.length) throw new Error(`trailing tokens: ${text}`);
+  return v;
+};
+
+// The CI contract (docs/conventions/ci-workflow.md § The CI contract), evaluated on a table of events for the kit's
+// own CI, the ci-workflow skeleton and the eco-design audit: a draft labelled session-active is the one held run,
+// every job of it is skipped and it takes a group of its own; a pull request's working runs share the ref's group,
+// where a new head cancels the old one's run; a run on a branch (a push, a manual run) has a group of its own, since a
+// run waiting in a group is cancelled by any newer one. security.yml, which CI calls, keeps one group per run on the
+// default branch for the same reason.
+test("CI contract: a held run skips every job in a group of its own; only a pull request's working runs share a group", () => {
+  const dir = tmp(); install(dir, ["ci-workflow", "eco-design"]);
+  const workflows = [
+    ["the kit's CI", read(KIT_ROOT, ".github/workflows/ci.yml"), "ci"],
+    ["the ci-workflow skeleton", read(dir, ".github/workflows/ci.yml"), "ci"],
+    ["the eco-design audit", read(dir, ".github/workflows/eco-design.yml"), "eco-design"],
+  ];
+  const pull = (action, { draft = false, labels = [], label } = {}) => ({
+    event_name: "pull_request", ref: "refs/pull/7/merge", run_id: 42,
+    event: { action, pull_request: { draft, labels: labels.map((name) => ({ name })) }, ...(label ? { label: { name: label } } : {}) },
+  });
+  const events = [
+    ["a push to a draft labelled session-active", true, pull("synchronize", { draft: true, labels: ["bug", "session-active"] })],
+    ["a draft labelled session-active, opened", true, pull("opened", { draft: true, labels: ["session-active"] })],
+    ["the label coming off the draft", false, pull("unlabeled", { draft: true, labels: ["bug"], label: "session-active" })],
+    ["another label coming off a held draft", true, pull("unlabeled", { draft: true, labels: ["session-active"], label: "bug" })],
+    ["another label coming off a ready pull request", false, pull("unlabeled", { labels: [], label: "bug" })],
+    ["a draft lifted by hand", false, pull("ready_for_review", { labels: ["session-active"] })],
+    ["a ready pull request labelled session-active", false, pull("synchronize", { labels: ["session-active"] })],
+    ["a draft without the label", false, pull("synchronize", { draft: true, labels: ["session-active-old"] })],
+    ["a title edited", false, pull("edited", { labels: [] })],
+    ["a push to the default branch", false, { event_name: "push", ref: "refs/heads/main", run_id: 42, event: {} }],
+    ["a manual run on the default branch", false, { event_name: "workflow_dispatch", ref: "refs/heads/main", run_id: 42, event: {} }],
+  ];
+  for (const [label, text, prefix] of workflows) {
+    const conc = /\nconcurrency:\n(?: {2}#[^\n]*\n)*\s+group: ([^\n]+)\n\s+cancel-in-progress: ([^\n]+)\n/.exec(text);
+    assert.ok(conc, `${label}: a workflow-level concurrency group`);
+    const jobs = text.slice(text.indexOf("\njobs:\n") + 1).split(/\n(?= {2}[A-Za-z0-9_-]+:\n)/).slice(1);
+    const ifs = jobs.map((job) => [/^ {2}([A-Za-z0-9_-]+):/.exec(job)[1], (/\n {4}if: ([^\n]+)\n/.exec(job) ?? [])[1]]);
+    assert.ok(ifs.length >= 1 && ifs.every(([, cond]) => cond), `${label}: every job has an if:`);
+    for (const [what, held, ev] of events) {
+      const ctx = { github: ev, needs: { changes: { outputs: { code: "true" } } } };
+      const group = ghEval(conc[1], ctx), cancel = ghEval(conc[2], ctx);
+      if (prefix === "eco-design" && ev.event_name === "push") continue; // the audit runs on pull requests and by hand only
+      const shared = !held && ev.event_name === "pull_request";
+      assert.equal(group, shared ? `${prefix}-${ev.ref}` : `${prefix}-run-42`, `${label}, ${what}: a pull request's working run shares the ref's group, any other run has its own`);
+      for (const [job, cond] of ifs) assert.equal(Boolean(ghEval(cond, ctx)), !held, `${label}, ${what}: job ${job} ${held ? "is held" : "runs"}`);
+      assert.equal(cancel, true, `${label}, ${what}: a new head cancels the old head's run`);
+    }
+  }
+  const security = /\nconcurrency:\n\s+group: ([^\n]+)\n/.exec(read(dir, ".github/workflows/security.yml"));
+  for (const [ref, group] of [["refs/heads/main", "security-CI-run-42"], ["refs/pull/7/merge", "security-CI-refs/pull/7/merge"]]) {
+    assert.equal(ghEval(security[1], { github: { workflow: "CI", ref, run_id: 42 } }), group, `security.yml called by CI on ${ref}`);
+  }
+  assert.equal(ghEval("${{ 'a' == 'A' && format('{0}-{1}', 'x', 7) || 'no' }}", {}), "x-7", "the evaluator: case-insensitive ==, && and || return an operand");
+  assert.throws(() => ghEval("${{ fromJSON('x') }}", {}), /unknown function/, "the evaluator refuses what it cannot read");
+});
+
 // Seeds never follow the kit: what a version asks to report by hand is in the changelog, and `update` shows it.
 test("update lists the By hand steps of the versions it crosses, until the manifest names the new one", () => {
   const root = kitCopy(), dir = tmp();
@@ -2015,10 +2123,10 @@ test("headroom: the gate goes red when a committed file routes sessions through 
   green("a workflow naming the API key and NO_PROXY, with a shell continuation and a colour escape", { ".github/workflows/ci.yml": wf("    env:\n      ANTHROPIC_API_KEY: ${{ secrets.KEY }}\n      NO_PROXY: localhost\n") + "      - run: |\n          printf '\\x1b[32mok\\x1b[0m\\n'\n          curl -s \\\n            https://example.com\n" });
 });
 
-// The CI skeleton's guard (31-ci-workflow.sh): broken copies of ci.yml turn CW-1, CW-2 or CW-3 red; the shipped one and
+// The CI skeleton's guard (31-ci-workflow.sh): broken copies of ci.yml turn CW-1, CW-2, CW-3 or CW-4 red; the shipped one and
 // the shapes a project gives it stay green. Each red row sits next to a green one: a filter next to none, the security
 // job gated next to a project job gated, the script forced next to the script as shipped.
-test("ci-workflow: broken copies of ci.yml turn CW-1, CW-2 or CW-3 red; the shipped one and a project's jobs stay green", async () => {
+test("ci-workflow: broken copies of ci.yml turn CW-1, CW-2, CW-3 or CW-4 red; the shipped one and a project's jobs stay green", async () => {
   if (!kit.modules.has("ci-workflow")) return;
   const pristine = tmp();
   install(pristine, ["ci-workflow"]);
@@ -2038,18 +2146,24 @@ test("ci-workflow: broken copies of ci.yml turn CW-1, CW-2 or CW-3 red; the ship
   });
   const securityUses = "    uses: $/.github/workflows/security.yml\n";
   const end = "          # harness:changes-end\n";
-  const projectJob = "\n  test:\n    needs: [security, changes]\n    if: needs.changes.outputs.code != 'false'\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n      - run: echo test\n";
+  const hold = "!(github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active'))";
+  const holdIf = `    if: \${{ ${hold} }}\n`;
+  const types = "    types: [opened, synchronize, reopened, edited, unlabeled, ready_for_review]\n";
+  const conc = shipped.slice(shipped.indexOf("\nconcurrency:\n") + 1, shipped.indexOf("\njobs:\n"));
+  const projectJob = `\n  test:\n    needs: [security, changes]\n    if: \${{ ${hold} && needs.changes.outputs.code != 'false' }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n      - run: echo test\n`;
   const changesJob = shipped.slice(shipped.indexOf("\n  # Whether anything outside"), shipped.indexOf("\n  # TODO(harness)"));
   const greens = [
     ["as shipped", undefined],
-    ["a project job gated on changes, and one that runs on documentation too", shipped + projectJob + "\n  links:\n    needs: [security]\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    permissions: {}\n    steps:\n      - run: echo links\n"],
+    ["a project job gated on changes, and one that runs on documentation too", shipped + projectJob + "\n  links:\n    needs: [security]\n" + holdIf + "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    permissions: {}\n    steps:\n      - run: echo links\n"],
     ["no changes job: every job runs on every change", shipped.replace(changesJob, "")],
     ["a comment that names paths in the triggers", once(shipped, "  push:\n", "  # no paths: filter here\n  push:\n")],
+    ["no concurrency block: held runs join no group", once(shipped, conc, "")],
+    ["no hold anywhere, and a concurrency of its own", shipped.split(holdIf).join("").replace(/\n# While a session[\s\S]*?\n#\n/, "\n").replace(conc, "concurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true\n\n").replace(/[^\n]*session-active[^\n]*\n/g, "")],
   ];
   const cases = [
     ["paths-ignore on push", "CW-1", once(shipped, "  push:\n    branches: [main]\n", "  push:\n    branches: [main]\n    paths-ignore: ['docs/**', '**.md']\n")],
-    ["paths on pull_request", "CW-1", once(shipped, "    types: [opened, synchronize, reopened, edited]\n", "    types: [opened, synchronize, reopened, edited]\n    paths: ['**', '!docs/**']\n")],
-    ["paths in a quoted key", "CW-1", once(shipped, "    types: [opened, synchronize, reopened, edited]\n", "    types: [opened, synchronize, reopened, edited]\n    \"paths\": ['src/**']\n")],
+    ["paths on pull_request", "CW-1", once(shipped, types, types + "    paths: ['**', '!docs/**']\n")],
+    ["paths in a quoted key", "CW-1", once(shipped, types, types + "    \"paths\": ['src/**']\n")],
     ["no push trigger", "CW-1", once(shipped, "  push:\n    branches: [main]\n", "")],
     ["the security job waits for changes", "CW-2", once(shipped, securityUses, "    needs: [changes]\n" + securityUses)],
     ["the security job skipped on documentation", "CW-2", once(shipped, securityUses, "    if: needs.changes.outputs.code == 'true'\n" + securityUses)],
@@ -2069,6 +2183,17 @@ test("ci-workflow: broken copies of ci.yml turn CW-1, CW-2 or CW-3 red; the ship
     ["renames detected", "CW-3", once(shipped, "git diff --no-renames --name-only", "git diff --name-only")],
     ["any pull request taken for a merge commit", "CW-3", once(shipped, `if [ "$EVENT" = pull_request ] && git rev-parse -q --verify 'HEAD^2' >/dev/null; then`, `if [ "$EVENT" = pull_request ]; then`)],
     ["any push taken for one commit", "CW-3", once(shipped, `elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$(git rev-parse -q --verify 'HEAD^1' || true)" = "$BEFORE" ]; then`, `elif [ "$EVENT" = push ]; then`)],
+    ["the security job held or run anyway", "CW-2", once(shipped, "    # condition is the hold, as every job's.\n" + holdIf, "    # condition is the hold, as every job's.\n" + `    if: \${{ ${hold} || true }}\n`)],
+    ["the changes job held and skipped otherwise", "CW-3", once(shipped, "    name: Changes outside the documentation\n" + holdIf, "    name: Changes outside the documentation\n" + `    if: \${{ ${hold} && github.actor != 'x' }}\n`)],
+    ["the changes job not held", "CW-4", once(shipped, "    name: Changes outside the documentation\n" + holdIf, "    name: Changes outside the documentation\n")],
+    ["a project job not held", "CW-4", shipped + "\n  test:\n    needs: [security, changes]\n    if: needs.changes.outputs.code != 'false'\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n      - run: echo test\n"],
+    ["a project job whose hold can be undone", "CW-4", shipped + `\n  test:\n    needs: [security, changes]\n    if: \${{ ${hold} && needs.changes.outputs.code != 'false' || always() }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n      - run: echo test\n`],
+    ["the label coming off runs nothing", "CW-4", once(shipped, types, "    types: [opened, synchronize, reopened, edited]\n")],
+    ["held runs in the working group", "CW-4", once(shipped, conc, "concurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true\n\n")],
+    ["the default branch in one group", "CW-4", once(shipped, "format('ci-run-{0}', github.run_id)", "format('ci-{0}', github.ref)")],
+    ["the label written in double quotes, held runs in the working group", "CW-4", once(shipped, conc, "concurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true\n\n").split("'session-active'").join('"session-active"')],
+    ["a hold followed by a second expression", "CW-4", shipped + `\n  test:\n    needs: [security, changes]\n    if: \${{ ${hold} && needs.changes.outputs.code != 'false' }}-\${{ github.sha }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n      - run: echo test\n`],
+    ["a job with a concurrency of its own", "CW-4", shipped + `\n  deploy:\n    needs: [security]\n` + holdIf + "    concurrency:\n      group: deploy-${{ github.ref }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions: {}\n    steps:\n      - run: echo deploy\n"],
     ["a wider documentation set that takes workflows", "CW-3", once(shipped, `docs='(\\.md$|^docs/|^LICENSE$|^\\.gitignore$)'`, `docs='(\\.md$|^docs/|^\\.github/|^LICENSE$|^\\.gitignore$)'`)],
   ];
   const results = await Promise.all([...greens, ...cases.map(([label, , text]) => [label, text])].map(([label, text]) => guard(label, text)));

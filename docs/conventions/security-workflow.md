@@ -65,7 +65,7 @@ jobs:
 
 ### Concurrency
 
-The concurrency group carries `github.workflow`, so a standalone run and the one CI calls never share a group. When they did, a push touching code and docs, which then started both, made them cancel each other, and when the called run lost, everything in CI that waited on it was silently skipped. A run on the default branch is never cancelled.
+The concurrency group carries `github.workflow`, so a standalone run and the one CI calls never share a group. When they did, a push touching code and docs, which then started both, made them cancel each other, and when the called run lost, everything in CI that waited on it was silently skipped. On the default branch each run takes a group of its own (the run id, the caller's when CI calls it): a run waiting in a group is cancelled by any newer run of that group, whatever `cancel-in-progress` says, so three merges close together used to leave the second one's commit unscanned. Elsewhere a new run on the same ref cancels the old one.
 
 ### Pinned scanners
 
@@ -170,3 +170,4 @@ After a bump:
 
 - Installed with the kit.
 - The `push` trigger on documentation paths is gone. It scanned documentation-only pushes that a CI workflow with a path filter skipped; the CI workflow now runs on every push and pull request and calls this one, so documentation is scanned on its way in, pull requests included. Unit-tested only.
+- On the default branch, each run takes a concurrency group of its own. `cancel-in-progress: false` kept the running run, but a run waiting in the group was still cancelled by the next one, so a commit between two close merges could go unscanned. Unit-tested only (the kit's tests evaluate the group).
