@@ -41,9 +41,15 @@ That is only safe where those rules require a person to approve. Without them, G
 - **Required status checks**, one at least: otherwise a red CI on a later commit would not hold the merge.
 - **No bypass for the job token**: each ruleset that applies to the default branch is read, and its `current_user_can_bypass` must be `never`. Whoever may bypass a ruleset may merge without its approval.
 
+The rules read do not say who may approve. Where the repository lets GitHub Actions approve pull requests (Settings › Actions › General), a workflow could give the approval this relies on: leave that off. A required status check that names no app can be satisfied by any job of that name, the pull request's own workflows included: pin required checks to GitHub Actions in the ruleset.
+
 A `CODEOWNERS` read that fails otherwise than "not found" stops the search there, unreviewed: the next file is not the one GitHub reads. The check reads the file's lines, not the owners' rights: an owner on the `*` line who cannot write to the repository leaves the paths without a review GitHub requires. Name owners who can.
 
 Anywhere else the step leaves a notice and does nothing; so it does where the rules come from classic branch protection, which this read does not return. The repository's setting **Allow auto-merge** must be checked (Settings › General › Pull Requests): until it is, GitHub refuses the call and the run leaves a warning.
+
+### Branches merged on approval
+
+GitHub's setting **Automatically delete head branches** does not apply to a merge made by `github-actions`, which every merge above is. Where that setting is on, the job deletes those branches itself, on each of its runs: among the 30 pull requests into the default branch most recently closed, each one merged by `github-actions[bot]` from this repository whose branch has a plain name (letters, digits, `.`, `_`, `/`, `-`, no `..`), is not the default branch, is the head of no open pull request, and still points at the commit merged. A branch pushed to since is kept, with a notice. Where the setting is off, nothing is deleted. A ruleset that forbids deleting a branch is obeyed: the run leaves a warning.
 
 ### Approved while a draft
 
@@ -105,10 +111,11 @@ GitHub reads a `workflow_run` workflow from the default branch, whatever the pul
 `scripts/guards.d/41-ready-on-green.sh`:
 
 - **RG-1** — the only trigger is `workflow_run`.
-- **RG-2** — no checkout, no action, no merge, review, comment or push: calls are `gh pr list`, `gh pr view`, `gh pr ready`, reads (`gh api --method GET`, one per line, with no other method and no body) and two GraphQL calls, `enablePullRequestAutoMerge` and `mergePullRequest`; no `curl`, `wget`, and no `gh` command but those (a closed list); `permissions: {}` at the top and three permissions in the job, `pull-requests: write`, `contents: write` and `checks: read`.
+- **RG-2** — no checkout, no action, no merge, review, comment or push: calls are `gh pr list`, `gh pr view`, `gh pr ready`, reads (`gh api --method GET`, one per line, with no other method and no body), one branch deletion (`gh api --method DELETE` on `git/refs/heads/${REF}`) and two GraphQL calls, `enablePullRequestAutoMerge` and `mergePullRequest`; no `curl`, `wget`, and no `gh` command but those (a closed list); `permissions: {}` at the top and three permissions in the job, `pull-requests: write`, `contents: write` and `checks: read`.
 - **RG-3** — every job takes green `pull_request` runs of this repository only and refuses the branches a CI Claude session wrote; each `gh pr ready` follows a comparison of the head with the validated commit.
 - **RG-4** — the `session-active` label is read with the pull request and checked before the pull request is named to the step that lifts the draft.
 - **RG-6** — the draft is lifted only on the wait step's `done`, written after the failed and the pending checks on the head are read (`check-runs?filter=latest`).
+- **RG-8** — a branch is deleted only after the checks of § Branches merged on approval: the repository's setting, the merger, the repository, the name, the open pull requests, the commit.
 - **RG-7** — auto-merge, when the file turns it on, is turned on in a step whose `if:` is exactly the lift and the installation value, after the rules check (bypass included), after the `MANUAL_MERGE_RE` hold, with `expectedHeadOid` set to the validated head; the job's own merge comes after GitHub's refusal of auto-merge as `clean status`, pinned the same way.
 - **RG-5** — the CI workflow named at install (`name:` as the weekly digest reads it), when one of its jobs carries the `session-active` hold: every job carries it, in exactly one `if:` at four spaces, either alone or followed by `&&` and with no `||` on the line. Its `pull_request` types, on one line, list `unlabeled` and `ready_for_review`. A CI workflow without the hold, or no workflow by that name, passes. It reads jobs at two spaces of indentation: a workflow indented otherwise fails until it is.
 

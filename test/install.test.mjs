@@ -1558,7 +1558,7 @@ test("ready-on-green: the draft waits for every check on the head, and keeps its
 // records the mutation it is asked for.
 test("ready-on-green: auto-merge is turned on at the validated head only where the rules require an approval", () => {
   if (!kit.modules.has("ready-on-green") || run(KIT_ROOT, "jq", ["--version"]).status !== 0) return;
-  const script = readyStep("Merge on approval (GitHub's auto-merge, never a merge here)");
+  const script = readyStep("Merge on approval (GitHub's auto-merge, under the branch's rules)");
   const dir = tmp("harness-ready-merge-");
   write(dir, "bin/gh", [
     "#!/usr/bin/env bash",
@@ -1644,9 +1644,52 @@ test("ready-on-green: auto-merge is turned on at the validated head only where t
   ]) assert.ok(!merge(rules, { ...opts, clean: true }).on, `${what}: neither auto-merge nor a merge, mergeable or not`);
 });
 
+// RG-8: the branches GitHub leaves after a merge by github-actions are deleted, where the repository deletes merged
+// branches, and only a plain one, unused by an open pull request and still at the commit merged. `gh` answers from
+// tables and records the deletions.
+test("ready-on-green: branches merged on approval are deleted, and only those", () => {
+  if (!kit.modules.has("ready-on-green") || run(KIT_ROOT, "jq", ["--version"]).status !== 0) return;
+  const script = readyStep("Delete branches merged on approval");
+  const dir = tmp("harness-ready-delete-");
+  write(dir, "bin/gh", [
+    "#!/usr/bin/env bash",
+    "case \"$*\" in",
+    "  *--method\\ DELETE*) printf '%s\\n' \"$*\" >> \"$D/deleted\" ;;",
+    "  *git/ref/heads/*) a=\"$*\"; r=${a##*git/ref/heads/}; r=${r%% *}; v=$(jq -r --arg r \"$r\" '.branches[$r] // empty' \"$D/t.json\"); [ -n \"$v\" ] && echo \"$v\" || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;",
+    "  *state=open*) jq -r '.open[]' \"$D/t.json\" ;;",
+    "  *state=closed*) jq -r '.closed | keys[]' \"$D/t.json\" ;;",
+    "  *pulls/*) a=\"$*\"; n=${a##*pulls/}; n=${n%% *}; jq -r --arg n \"$n\" '.closed[$n] | @tsv' \"$D/t.json\" ;;",
+    "  *) jq -r '.setting' \"$D/t.json\" ;;",
+    "esac", ""].join("\n"), 0o755);
+  const A = "a".repeat(40), B = "b".repeat(40);
+  const clean = (table) => {
+    fs.rmSync(path.join(dir, "deleted"), { force: true });
+    write(dir, "t.json", JSON.stringify({ setting: "true", open: [], branches: {}, ...table }));
+    const r = run(dir, "bash", ["-c", script], { env: { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, GH_REPO: "o/r", DEFAULT_BRANCH: "main", GH_TOKEN: "unused" } });
+    assert.equal(r.status, 0, output(r));
+    const d = fs.existsSync(path.join(dir, "deleted")) ? read(dir, "deleted") : "";
+    return { deleted: [...d.matchAll(/git\/refs\/heads\/(\S+)/g)].map((m) => m[1]), log: r.stdout };
+  };
+  const merged = (by, ref, sha = A, repo = "o/r") => [by, ref, sha, repo];
+  let r = clean({ closed: { 8: merged("github-actions[bot]", "claude/x-1"), 9: merged("DoColl", "feature") }, branches: { "claude/x-1": A, feature: A } });
+  assert.deepEqual(r.deleted, ["claude/x-1"], "merged by github-actions: deleted; by a person: GitHub's own setting deletes it");
+  for (const [what, table] of [
+    ["the repository keeps merged branches", { setting: "false", closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: A } }],
+    ["a branch that moved since the merge", { closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: B } }],
+    ["a branch already gone", { closed: { 8: merged("github-actions[bot]", "x") } }],
+    ["a branch an open pull request uses", { open: ["x"], closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: A } }],
+    ["the default branch", { closed: { 8: merged("github-actions[bot]", "main") }, branches: { main: A } }],
+    ["a fork's branch", { closed: { 8: merged("github-actions[bot]", "x", A, "someone/r") }, branches: { x: A } }],
+    ["a name with ..", { closed: { 8: merged("github-actions[bot]", "a/../main") }, branches: { "a/../main": A } }],
+    ["a name with a space or a quote", { closed: { 8: merged("github-actions[bot]", "a'b") }, branches: { "a'b": A } }],
+    ["another bot", { closed: { 8: merged("dependabot[bot]", "x") }, branches: { x: A } }],
+  ]) assert.deepEqual(clean(table).deleted, [], what);
+  assert.match(clean({ closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: B } }).log, /^::notice::x moved since PR #8 was merged — kept\.$/m);
+});
+
 // The guard of ready-on-green (41-ready-on-green.sh): broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-7 red;
 // the shipped one, and one without the auto-merge step, stay green.
-test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-7 red; the shipped one stays green", () => {
+test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6, RG-7 or RG-8 red; the shipped one stays green", () => {
   if (!kit.modules.has("ready-on-green")) return;
   const pristine = tmp();
   install(pristine, ["ready-on-green"]);
@@ -1675,11 +1718,17 @@ test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-
     ["done written before the failed checks are read", "RG-6", once(shipped, "            FAILED=$(jq", "            echo \"done=true\" >> \"$GITHUB_OUTPUT\"\n            FAILED=$(jq")],
     ["auto-merge on a draft never lifted", "RG-7", once(shipped, "        if: steps.ready.outputs.ready == 'true' && ", "        if: steps.checks.outputs.done == 'true' && ")],
     ["auto-merge without the rules check", "RG-7", once(shipped, "if [ \"$REVIEWED\" != \"true\" ] || [ \"$STALE\" != \"true\" ] || [ \"$CHECKS\" -lt 1 ] || [ \"$BYPASS\" != \"false\" ]; then", "if false; then")],
+    ["a merge on any refusal", "RG-7", once(shipped, "GitHub said: $(tr '\\r\\n:' '   ' <<< \"$OUT\")\"\n            exit 0\n", "GitHub said: $(tr '\\r\\n:' '   ' <<< \"$OUT\")\"\n")],
+    ["the clean-status check only in a comment", "RG-7", once(shipped, "          if ! grep -qF 'is in clean status' <<< \"$OUT\"; then", "          # if ! grep -qF 'is in clean status' <<< \"$OUT\"; then\n          if false; then")],
+    ["a deletion whatever the setting", "RG-8", once(shipped, "if [ \"$(gh api --method GET \"repos/${GH_REPO}\" --jq .delete_branch_on_merge)\" != \"true\" ]; then", "if false; then")],
+    ["a deletion of a moved branch", "RG-8", once(shipped, "if [ \"$NOW\" != \"$SHA\" ]; then", "if false; then")],
+    ["a deletion of a branch in use", "RG-8", once(shipped, "grep -qxF -- \"$REF\" <<< \"$OPEN\" && continue", "true")],
+    ["a second deletion", "RG-2", once(shipped, "              || echo \"::warning::PR #${N}: could not delete ${REF} — delete it by hand.\"\n          done\n", "              || echo \"::warning::PR #${N}: could not delete ${REF} — delete it by hand.\"\n          done\n          gh api --method DELETE \"repos/${GH_REPO}/git/refs/heads/main\" >/dev/null \\\n            || true\n")],
     ["a merge without GitHub's refusal first", "RG-7", once(shipped, "if ! grep -qF 'is in clean status' <<< \"$OUT\"; then", "if false; then")],
     ["a merge at whatever head", "RG-7", once(shipped, "mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method})", "mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method})")],
     ["a third mutation", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api graphql \\\n            -f query='mutation { closePullRequest(input: {}) { clientMutationId } }'\n          ID=$(gh pr view")],
     ["auto-merge whatever the paths", "RG-7", once(shipped, "if [ \"$rc\" -gt 1 ] || [ -n \"$HELD\" ]; then", "if false; then")],
-    ["auto-merge whatever the lift", "RG-7", once(shipped, "!= 'off'\n", "!= 'off' || always()\n")],
+    ["auto-merge whatever the lift", "RG-7", once(shipped, "outputs.ready == 'true' && 'off' != 'off'\n", "outputs.ready == 'true' && 'off' != 'off' || always()\n")],
     ["a write after a read on one line", "RG-2", once(shipped, "--jq '.current_user_can_bypass", "-X POST --jq '.current_user_can_bypass")],
     ["two calls on one line", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method GET x; gh api graphql \\\n          ID=$(gh pr view")],
     ["curl with the token", "RG-2", once(shipped, "          ID=$(gh pr view", "          curl -H \"Authorization: Bearer $GH_TOKEN\" https://api.github.com/x\n          ID=$(gh pr view")],
