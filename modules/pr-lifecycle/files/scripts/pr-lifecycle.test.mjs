@@ -3,7 +3,9 @@
 // No network: every pass runs against a fake API that records what it writes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from './pr-lifecycle.config.mjs';
@@ -348,4 +350,15 @@ test('the script writes through the calls of WRITES only', () => {
   assert.match(src, /markPullRequestReadyForReview\(input/);
   assert.equal(Object.keys(WRITES).length, 7);
   assert.doesNotMatch(src, /child_process|execSync|spawn\(/, 'no command is run');
+});
+
+test('the dispatch and main jobs run without the merge settings, which only the pass job renders', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pr-lifecycle-'));
+  const event = join(dir, 'event.json');
+  writeFileSync(event, JSON.stringify({ repository: { default_branch: 'main', owner: { type: 'User', login: 'owner' } } }));
+  const env = { PATH: process.env.PATH, GITHUB_REPOSITORY: REPO, GITHUB_EVENT_PATH: event, GITHUB_TOKEN: 'x', MERGED_SHA: 'not-a-commit' };
+  const r = spawnSync(process.execPath, [join(HERE, 'pr-lifecycle.mjs'), 'dispatch'], { env, encoding: 'utf8' });
+  assert.match(r.stdout, /MERGED_SHA is not a commit/, `stops on its own input, before any call, not on MERGE_METHOD:\n${r.stdout}${r.stderr}`);
+  const pass = spawnSync(process.execPath, [join(HERE, 'pr-lifecycle.mjs'), 'pass'], { env: { ...env, PR: '7' }, encoding: 'utf8' });
+  assert.match(pass.stdout, /MERGE_METHOD must be one of/, 'the pass job still refuses missing settings');
 });

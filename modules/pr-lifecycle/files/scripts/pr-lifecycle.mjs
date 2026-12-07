@@ -547,7 +547,6 @@ async function main(mode) {
     for (const p of problems) console.log(p);
     process.exit(problems.length ? 1 : 0);
   }
-  const env = checkEnv(process.env);
   const repo = process.env.GITHUB_REPOSITORY ?? '';
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('GITHUB_REPOSITORY is not owner/name');
   const api = makeApi({ token: process.env.GITHUB_TOKEN, repo });
@@ -557,6 +556,8 @@ async function main(mode) {
   if (mode === 'dispatch') return dispatchAfterMerge({ api, config, defaultBranch, mergedSha: process.env.MERGED_SHA, log });
   if (mode === 'main') return onMain({ api, event, config, defaultBranch, owner: repository.owner?.type === 'User' ? repository.owner.login : null, log });
   if (mode !== 'pass') throw new Error(`unknown mode ${mode}`);
+  // Only the pass job renders the merge settings: the dispatch and main jobs never read them.
+  const env = checkEnv(process.env);
   let number = null;
   if (process.env.PR) {
     if (!/^[1-9][0-9]{0,9}$/.test(process.env.PR)) throw new Error('PR must be a pull request number');

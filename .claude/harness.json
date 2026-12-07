@@ -206,11 +206,11 @@
     },
     "scripts/pr-lifecycle.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "f8159651b989bc60fbf092260de3ee82998349f10b2e57d187bd44ebc4eb85bc"
+      "sha256": "132fa9d625f21f4dc35809648bc4c08ab126ef7933bece8e6fb639b001297ef3"
     },
     "scripts/pr-lifecycle.test.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "e73765c890659d61b33843895ae83aada1280d8207e6f8d12325bb85a08f0066"
+      "sha256": "d2e482a5ff14d554b964b5e8892e8c9545d716deebc83bb53b1c6f9a0230c8b5"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",
