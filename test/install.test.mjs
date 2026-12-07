@@ -1663,10 +1663,10 @@ test("ready-on-green: branches merged on approval are deleted, and only those", 
     "  *) jq -r '.setting' \"$D/t.json\" ;;",
     "esac", ""].join("\n"), 0o755);
   const A = "a".repeat(40), B = "b".repeat(40);
-  const clean = (table) => {
+  const clean = (table, body = script) => {
     fs.rmSync(path.join(dir, "deleted"), { force: true });
     write(dir, "t.json", JSON.stringify({ setting: "true", open: [], branches: {}, ...table }));
-    const r = run(dir, "bash", ["-c", script], { env: { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, GH_REPO: "o/r", DEFAULT_BRANCH: "main", GH_TOKEN: "unused" } });
+    const r = run(dir, "bash", ["-c", body], { env: { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, GH_REPO: "o/r", DEFAULT_BRANCH: "main", GH_TOKEN: "unused" } });
     assert.equal(r.status, 0, output(r));
     const d = fs.existsSync(path.join(dir, "deleted")) ? read(dir, "deleted") : "";
     return { deleted: [...d.matchAll(/git\/refs\/heads\/(\S+)/g)].map((m) => m[1]), log: r.stdout };
@@ -1674,6 +1674,8 @@ test("ready-on-green: branches merged on approval are deleted, and only those", 
   const merged = (by, ref, sha = A, repo = "o/r") => [by, ref, sha, repo];
   let r = clean({ closed: { 8: merged("github-actions[bot]", "claude/x-1"), 9: merged("DoColl", "feature") }, branches: { "claude/x-1": A, feature: A } });
   assert.deepEqual(r.deleted, ["claude/x-1"], "merged by github-actions: deleted; by a person: GitHub's own setting deletes it");
+  assert.ok(script.includes("'__HARNESS_MERGE_ON_APPROVAL__' = 'off'"), "the step reads the placeholder itself");
+  assert.deepEqual(clean({ closed: { 8: merged("github-actions[bot]", "claude/x-1") }, branches: { "claude/x-1": A } }, script.replaceAll("__HARNESS_MERGE_ON_APPROVAL__", "off")).deleted, [], "MERGE_ON_APPROVAL off: nothing deleted");
   for (const [what, table] of [
     ["the repository keeps merged branches", { setting: "false", closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: A } }],
     ["a branch that moved since the merge", { closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: B } }],

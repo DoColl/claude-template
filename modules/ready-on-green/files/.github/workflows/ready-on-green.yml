@@ -286,12 +286,16 @@ jobs:
       # at the commit merged, that no open pull request uses, and that is not
       # the default branch.
       - name: Delete branches merged on approval
-        if: '__HARNESS_MERGE_ON_APPROVAL__' != 'off'
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          # Off: nothing above merges, so nothing is deleted here. (A constant
+          # `if:` on the step would be a YAML or a zizmor error.)
+          if [ '__HARNESS_MERGE_ON_APPROVAL__' = 'off' ]; then
+            exit 0
+          fi
           if [ "$(gh api --method GET "repos/${GH_REPO}" --jq .delete_branch_on_merge)" != "true" ]; then
             echo "The repository does not delete merged branches — none deleted here."
             exit 0

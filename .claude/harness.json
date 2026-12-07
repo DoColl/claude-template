@@ -184,7 +184,7 @@
     },
     ".github/workflows/ready-on-green.yml": {
       "module": "ready-on-green",
-      "sha256": "89b48d89d6bee4342a2fb557cf0d5b15fad31c0b983b9be5644e17940766d97a"
+      "sha256": "3e5a195d819d9ecd05d2bf7d21260642af7262514bd024e0e4216d2f3157ba1d"
     },
     "docs/conventions/ready-on-green.md": {
       "module": "ready-on-green",

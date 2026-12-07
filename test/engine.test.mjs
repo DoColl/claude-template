@@ -659,6 +659,28 @@ test("steps that print outside text turn workflow commands off, and back on befo
   assert.match(digest, /const stop = randomUUID\(\)/, "under a random token");
 });
 
+// YAML reads a plain scalar that starts with a quote as a quoted string, so `if: 'x' != 'off'` is not a condition but a
+// parse error: GitHub then refuses the whole workflow, and no step of it runs. An expression with a quote first goes
+// inside ${{ }}, or the whole value is one quoted string, or a block scalar (`|`, `>`).
+test("no workflow `if:` starts with a quote unless the whole value is that quoted string", () => {
+  const files = [
+    ...[...kit.modules.values()].flatMap((mod) => walk(path.join(mod.dir, "files")).filter((rel) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(rel)).map((rel) => path.join(mod.dir, "files", rel))),
+    ...fs.readdirSync(path.join(KIT_ROOT, ".github/workflows")).filter((f) => /\.ya?ml$/.test(f)).map((f) => path.join(KIT_ROOT, ".github/workflows", f)),
+  ];
+  let conditions = 0;
+  for (const file of files) {
+    for (const [i, line] of fs.readFileSync(file, "utf8").split("\n").entries()) {
+      const m = /^\s*(?:- )?if:\s*(\S.*?)\s*$/.exec(line);
+      if (!m) continue;
+      conditions++;
+      const v = m[1].replace(/\s+#.*$/, "");
+      const ok = !/^['"!&*%@`|>]/.test(v) || /^[|>][-+]?[1-9]?$/.test(v) || /^'(?:[^']|'')*'$/.test(v) || /^"(?:[^"\\]|\\.)*"$/.test(v);
+      assert.ok(ok, `${path.relative(KIT_ROOT, file)}:${i + 1}: \`if: ${v}\` is not a condition YAML reads; write it inside \${{ }}`);
+    }
+  }
+  assert.ok(conditions >= 10, "the scan found the workflows' conditions");
+});
+
 // A reader of a config file written by hand skips what it does not understand unless it is made to refuse it, and the
 // guard built on it then passes on an entry it never saw (docs/module-authoring.md § Guards, "A reader fails closed").
 test("every exported read* of a module script fails closed in its self-test, or says why it reads leniently", () => {
