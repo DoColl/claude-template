@@ -22,7 +22,7 @@ const now = new Date('2030-03-01T06:00:00Z');
 const daysAgo = (n) => new Date(now - n * 86400000).toISOString();
 const green = { status: 'completed', conclusion: 'success' };
 const pr = (o) => ({
-  number: 1, title: 't', createdAt: daysAgo(5), author: 'someone', headRef: 'feat/x',
+  number: 1, title: 't', createdAt: daysAgo(5), headRef: 'feat/x',
   files: ['src/x.ts'], mergeableState: 'clean', ci: green, ...o,
 });
 const inTmp = (fn) => {
@@ -217,7 +217,7 @@ test('PR reasons', () => {
   assert.match(prReason(pr({ files: ['CLAUDE.md', 'x.ts'] }), res, now), /Claude instruction files/);
   assert.match(prReason(pr({ headRef: 'claude/issue-12' }), res, now), /Claude instruction files/);
   assert.match(prReason(pr({ mergeableState: 'dirty', createdAt: daysAgo(0) }), res, now), /conflicts with/);
-  for (const o of [{}, { author: 'dependabot[bot]' }, { files: ['.github/workflows/ci.yml'] }, { ci: null, files: ['docs/x.md'] }]) {
+  for (const o of [{}, { files: ['.github/workflows/ci.yml'] }, { ci: null, files: ['docs/x.md'] }]) {
     assert.doesNotMatch(prReason(pr(o), res, now), /auto-merge|pr-lifecycle/, 'no pointer to a workflow that is not installed');
   }
 });

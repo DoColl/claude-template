@@ -519,7 +519,7 @@ async function latestRun(gh, workflow, query) {
   const { data } = await gh.call('GET', `/actions/workflows/${workflow}/runs?per_page=1&${query}`);
   const r = data.workflow_runs?.[0];
   return r
-    ? { createdAt: r.created_at, status: r.status, conclusion: r.conclusion, url: r.html_url, message: r.head_commit?.message ?? '' }
+    ? { createdAt: r.created_at, status: r.status, conclusion: r.conclusion, url: r.html_url }
     : null;
 }
 
@@ -545,7 +545,6 @@ async function collectPr(gh, p, ciFile) {
     number: p.number,
     title: p.title,
     createdAt: p.created_at,
-    author: p.user?.login ?? '',
     headRef: p.head.ref,
     fork: p.head.repo?.full_name !== p.base.repo?.full_name,
     draft: Boolean(p.draft),

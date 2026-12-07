@@ -29,10 +29,10 @@ node /path/to/claude-template/bin/harness.mjs init . --modules git-hooks,agents,
 A new repository on GitHub that will work through pull requests can take the day-1 set, the CI and the merge on approval in one run, and so in one installation pull request instead of two:
 
 ```bash
-node /path/to/claude-template/bin/harness.mjs init . --modules git-hooks,agents,security-review,ci-security,ci-workflow,pr-lifecycle
+node /path/to/claude-template/bin/harness.mjs init . --modules git-hooks,agents,security-review,ci-security,ci-workflow,pr-lifecycle --set MERGE_ON_APPROVAL=squash
 ```
 
-`ci-workflow` writes the CI workflow under the name `pr-lifecycle` waits for (`CI`, or `--set CI_WORKFLOW=<name>`), so the two agree without an edit. Leave `ci-workflow` out if the project already has a CI workflow, and read `docs/conventions/pr-lifecycle.md` before the first pull request: from then on, a draft whose signals are green is lifted, and a repository admin's approval of its head merges it.
+`ci-workflow` writes the CI workflow under the name `pr-lifecycle` waits for (`CI`, or `--set CI_WORKFLOW=<name>`), so the two agree without an edit. Leave `ci-workflow` out if the project already has a CI workflow, and read `docs/conventions/pr-lifecycle.md` before the first pull request: from then on, a draft whose signals are green is lifted, and a repository admin's approval of its head merges it (`MERGE_ON_APPROVAL`, here `squash`; left out, it is `off` and people merge).
 
 The installer prints what it wrote and what is left for you. Then:
 

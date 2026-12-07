@@ -31,7 +31,7 @@ on:
   pull_request:
     branches: [main]
     # `edited` too: a pull request retargeted to main is then tested against it
-    # (the kit's ci-workflow seed does the same, for the reason AM-9 gives).
+    # (the kit's ci-workflow seed does the same, for the reason modules/ci-workflow/files/docs/conventions/ci-workflow.md gives).
     # `unlabeled` and `ready_for_review`: the session-active label coming off,
     # or a held draft lifted by hand, runs the jobs the label held back.
     types: [opened, synchronize, reopened, edited, unlabeled, ready_for_review]

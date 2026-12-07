@@ -187,15 +187,16 @@ test("HD-1: the gate lists the kit files that drifted from their recorded hash, 
 
 // The one-run installation the README and the harness-init skill give for a new repository: day-1 set, CI, merge on approval.
 test("day-1 and the pull-request flow install in one run, and the CI workflow carries the name pr-lifecycle waits for", () => {
-  const command = /init \. --modules (git-hooks,agents,security-review,ci-security,ci-workflow,pr-lifecycle)\n/;
+  const command = /init \. --modules (git-hooks,agents,security-review,ci-security,ci-workflow,pr-lifecycle) --set MERGE_ON_APPROVAL=squash\n/;
   const ids = command.exec(read(KIT_ROOT, "README.md"))?.[1];
   assert.ok(ids, "the README gives the command");
   assert.equal(command.exec(read(KIT_ROOT, "skills/harness-init/SKILL.md"))?.[1], ids, "the skill gives the same one");
   const dir = tmp();
-  const r = cli("init", dir, "--modules", ids, "--set", "CI_WORKFLOW=Build and test");
+  const r = cli("init", dir, "--modules", ids, "--set", "CI_WORKFLOW=Build and test", "--set", "MERGE_ON_APPROVAL=squash");
   assert.equal(r.status, 0, output(r));
   assert.match(read(dir, ".github/workflows/ci.yml"), /^name: Build and test\n/);
   assert.match(read(dir, ".github/workflows/pr-lifecycle.yml"), /^    workflows: \["Build and test", /m);
+  assert.match(read(dir, ".github/workflows/pr-lifecycle.yml"), /^ {10}MERGE_METHOD: squash$/m, "an approval merges");
   const g = gate(dir);
   assert.equal(g.status, 0, output(g));
   assert.doesNotMatch(g.stdout, /security\.yml is not called by any workflow|no workflow named/, "nothing is left to wire by hand");

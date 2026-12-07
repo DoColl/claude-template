@@ -25,12 +25,12 @@ Present the modules grouped by phase (`day-1`, `first-ci`, `pr-flow`, `on-demand
 For a new repository on GitHub that will work through pull requests, offer the whole set in one run rather than a second installation later — each installation is its own pull request to read and merge by hand:
 
 ```bash
-node <kit>/bin/harness.mjs init . --modules git-hooks,agents,security-review,ci-security,ci-workflow,pr-lifecycle
+node <kit>/bin/harness.mjs init . --modules git-hooks,agents,security-review,ci-security,ci-workflow,pr-lifecycle --set MERGE_ON_APPROVAL=squash
 ```
 
-`ci-workflow` installs the CI workflow `pr-lifecycle` waits for, under the same name, so nothing has to be written by hand. Leave it out when the project already has a CI workflow. Say what `pr-lifecycle` means before the user accepts it: a draft whose signals are green is lifted, and a repository admin's approval of its head merges it, with no further click; its unattended lane, off until the project turns it on, merges some pull requests with no approval.
+`ci-workflow` installs the CI workflow `pr-lifecycle` waits for, under the same name, so nothing has to be written by hand. Leave it out when the project already has a CI workflow. Say what `pr-lifecycle` means before the user accepts it: a draft whose signals are green is lifted, and, with `MERGE_ON_APPROVAL` set as in the command (`merge`, `squash` or `rebase`; `off` by default, people merge), a repository admin's approval of its head merges it with no further click. Ask which method the user wants. Its unattended lane, off until the project turns it on, merges some pull requests with no approval.
 
-Ask for a placeholder value only when the default is wrong for this project (`PROJECT_NAME` defaults to the directory name, `DEFAULT_BRANCH` to `main`, `CI_WORKFLOW` to `CI`).
+Ask for a placeholder value only when the default is wrong for this project (`PROJECT_NAME` defaults to the directory name, `DEFAULT_BRANCH` to `main`, `CI_WORKFLOW` to `CI`, `MERGE_ON_APPROVAL` to `off`).
 
 ## 4. Install
 

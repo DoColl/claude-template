@@ -482,8 +482,12 @@ test("the merge gate and the rework hold every file the kit ships to be run or r
   const shipped = [...kit.modules.values()].flatMap((mod) => walk(path.join(mod.dir, "files")).map((rel) => ({ id: mod.id, rel })));
   assert.ok(shipped.length > 60, "the scan found the kit's files");
   const owner = new Map(shipped.map(({ id, rel }) => [rel, id]));
+  // and the paths pr-lifecycle's self-test holds GATE_RE to, which no module need ship (CLAUDE.local.md, .npmrc…)
+  const heldRows = JSON.parse(/^const GATE_HELD = (\[[\s\S]*?\]);$/m.exec(read(kit.modules.get("pr-lifecycle").dir, "files/scripts/pr-lifecycle.test.mjs"))?.[1].replace(/,\n\]$/, "\n]") ?? "[]");
+  assert.ok(heldRows.length > 50 && heldRows[0] === "CLAUDE.md" && heldRows.at(-1) === "docs/Conventions/agent-bash-guard.md", "the held rows of pr-lifecycle's self-test are read, first to last");
   for (const [name, re] of Object.entries(patterns)) {
     assert.ok(re, `${name} is defined`);
+    assert.deepEqual(unheld(re, heldRows), [], `${name} must hold every row of GATE_HELD in pr-lifecycle.test.mjs`);
     const excused = name === "GATE_RE" ? new Map([...NOT_HELD_BY_MERGE_GATE, ...NOT_HELD_BY_EITHER]) : NOT_HELD_BY_EITHER;
     const mustHold = shipped.map(({ rel }) => rel).filter((rel) => !isPage(rel) && !excused.has(rel));
     assert.deepEqual(unheld(re, mustHold).map((rel) => `${owner.get(rel)}: ${rel}`), [], `${name} must hold these: add them to it (GATE_RE in pr-lifecycle.mjs and DEFAULT_GATE_RE in weekly-digest.mjs; REWORK_HOLD_RE in claude-rework.yml with REWORK_DIGEST), or name them here with the reason`);
