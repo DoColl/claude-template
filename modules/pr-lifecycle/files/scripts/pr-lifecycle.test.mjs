@@ -50,7 +50,8 @@ test('the project settings are read whole', () => {
   };
   for (const [why, [c, re]] of Object.entries(bad)) assert.throws(() => checkConfig(c), re, why);
   assert.throws(() => checkEnv({ MERGE_METHOD: 'fast' }), /MERGE_METHOD must be one of/);
-  assert.throws(() => checkEnv({ MERGE_METHOD: 'off', MANUAL_MERGE_RE: '(' }), /not a regular expression/);
+  assert.throws(() => checkEnv({ MERGE_METHOD: 'off', MANUAL_MERGE_RE: '(' }), /not a pattern this script reads/);
+  assert.throws(() => checkEnv({ MERGE_METHOD: 'off', MANUAL_MERGE_RE: '^v\\d+' }), /not a pattern this script reads/, '\\d is a d to grep');
 });
 
 test('path patterns, and the signals a pull request expects', () => {
@@ -134,7 +135,7 @@ test('decide: the draft comes off when every signal is green, the merge follows 
 
 // The compare listing from the tip to the head, as the fake API answers it by default: the pull request's files and commits.
 const rangeOf = (state) => {
-  const commits = (state.commits?.[7] ?? ['dev']).map((login) => ({ author: { login }, commit: { message: state.message ?? 'x' } }));
+  const commits = (state.commits?.[7] ?? ['dev']).map((login) => ({ author: { login }, committer: { login: 'web-flow' }, commit: { message: state.message ?? 'x', verification: { verified: true } } }));
   return { files: (state.files?.[7] ?? ['src/a.js']).map((filename) => ({ filename })), commits, total_commits: commits.length, merge_base_commit: { sha: OTHER } };
 };
 
@@ -440,7 +441,8 @@ test('bumpLevel reads versions as the auto-merge gate reads them', () => {
 const LANE_ENV = checkEnv({ MERGE_METHOD: 'squash', MANUAL_MERGE_RE: '^$', PROJECT_GATE_RE: '^infra/', MAJOR_HOLD_RE: '.' });
 const PATCH = 'Bumps [x](u) from 1.0.0 to 1.0.1.\n---\nupdated-dependencies:\n- dependency-name: x\n  update-type: version-update:semver-patch\n...';
 const bot = { user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm/x-1.0.1' }, changed_files: 1 };
-const range = (files, commits = [{ author: { login: 'dependabot[bot]' }, commit: { message: PATCH } }], over = {}) => ({ files: files.map((filename) => ({ filename })), commits, total: commits.length, mergeBase: OTHER, ...over });
+const signed = (login = 'dependabot[bot]', over = {}) => ({ author: { login }, committer: { login: 'web-flow' }, commit: { message: PATCH, verification: { verified: true } }, ...over });
+const range = (files, commits = [signed()], over = {}) => ({ files: files.map((filename) => ({ filename })), commits, total: commits.length, mergeBase: OTHER, ...over });
 
 test('the lane: what it takes and what it never takes', () => {
   const on = { dependabot: true, paths: ['docs/**'] };
@@ -448,7 +450,9 @@ test('the lane: what it takes and what it never takes', () => {
   assert.deepEqual(lane({}, range(['package.json'])), { ok: true, kind: 'dependabot', why: 'a Dependabot bump the lane takes' });
   assert.equal(lane({}, range(['package.json']), { dependabot: false, paths: [] }).ok, false, 'off as shipped');
   assert.equal(lane({}, range(['package.json']), { dependabot: false, paths: ['docs/**'] }).ok, false, 'the Dependabot lane off');
-  assert.equal(lane({}, range(['package.json'], [{ author: { login: 'dev' }, commit: { message: PATCH } }])).ok, false, 'a commit another author pushed');
+  assert.equal(lane({}, range(['package.json'], [signed('dev')])).ok, false, 'a commit another author pushed');
+  assert.equal(lane({}, range(['package.json'], [signed(undefined, { commit: { message: PATCH, verification: { verified: false } } })])).ok, false, "a commit written in Dependabot's name, unsigned");
+  assert.equal(lane({}, range(['package.json'], [signed(undefined, { committer: { login: 'mallory' } })])).ok, false, 'a commit someone else committed');
   assert.equal(lane({}, range(['package.json'], undefined, { total: 2 })).ok, false, 'a commit list cut short');
   assert.equal(lane({ changed_files: 2 }, range(['package.json'])).ok, false, 'a count that differs from the range');
   assert.equal(lane({ changed_files: 300 }, range(Array.from({ length: 300 }, (_, i) => `f${i}`))).ok, false, 'a listing of 300 may be cut short');
@@ -476,8 +480,12 @@ test('the lane settings are read whole', () => {
     [{ dependabot: 'yes' }, /dependabot is true or false/], [{ other: 1 }, /unknown key "other"/], [[], /unattended is an object/],
     [{ paths: ['**'] }, /none that is only \* and \//], [{ paths: ['.github/workflows/*.yml'] }, /none under \.github/], [{ paths: ['docs/[a]'] }, /path patterns/],
   ]) assert.throws(() => checkConfig({ ...BASE, unattended: u }), re, JSON.stringify(u));
-  assert.throws(() => checkEnv({ MERGE_METHOD: 'off', PROJECT_GATE_RE: '[[:alpha:]]' }), /PROJECT_GATE_RE: write/);
-  assert.throws(() => checkEnv({ MERGE_METHOD: 'off', MAJOR_HOLD_RE: '(' }), /MAJOR_HOLD_RE is not/);
+  // A lane pattern this script cannot read holds the lane, never the pass (a value carried over from auto-merge).
+  const unusable = checkEnv({ MERGE_METHOD: 'off', PROJECT_GATE_RE: '^infra/[[:alpha:]]+' });
+  assert.equal(unusable.projectGate, null);
+  assert.deepEqual(heldPaths(['docs/a.md'], unusable), ['docs/a.md'], 'every path held');
+  assert.doesNotThrow(() => checkEnv({ MERGE_METHOD: 'off', MAJOR_HOLD_RE: '(' }));
+  assert.match(dependabotVerdict('Bumps [b](u) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: b\n  dependency-type: indirect\n...', ['api/package-lock.json'], '^[[:digit:]]'), /^hold/, 'an indirect major under a POSIX MAJOR_HOLD_RE holds');
 });
 
 test('decide: the lane merges with no approval, unless an admin asked for changes', () => {
@@ -490,6 +498,9 @@ test('decide: the lane merges with no approval, unless an admin asked for change
   assert.deepEqual(d({ verdicts: [{ path: 'x', verdict: 'red', why: '' }] }).steps, [], 'a red signal');
   assert.deepEqual(d({ pr: pull({ labels: [{ name: 'session-active' }] }) }).steps, [], 'a session at work');
   assert.equal(d({ lane: { ok: false, why: 'no' } }).why, 'none; no');
+  assert.deepEqual(d({ verdicts: [] }).steps, [], 'no signal ran: every one filtered out by its paths or authors');
+  assert.deepEqual(d({ method: 'rebase' }).steps, [], 'a rebase: the check after it would read the last commit only');
+  assert.deepEqual(d({ method: 'rebase', approval: { ok: true, by: 'owner' } }).steps, ['merge'], 'an approval merges with rebase');
 });
 
 const DEPENDABOT_LANE = { ...BASE, unattended: { dependabot: true } };
@@ -515,6 +526,10 @@ test('a merge by the lane that wrote a held path goes red and says so on the pul
   assert.ok(r.done.checkFailed);
   assert.ok(r.lines.some((l) => /^::error::#7 was merged with no approval/.test(l)));
   assert.ok(r.writes.some((w) => w[0] === 'comment' && w[1] === 7 && /\.claude\/settings\.json/.test(w[2])));
+  const out = [];
+  const api = fakeApi({ ...structuredClone(state), pulls: { 7: botPull() } });
+  await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: () => {}, onMerged: (sha) => out.push(sha), sleep: async () => {} });
+  assert.deepEqual(out, [], 'nothing is started after a merge that wrote what the lane does not take');
   assert.deepEqual(checkWritten({ files: [{ filename: 'docs/a.md' }, { filename: 'src/b.js' }], kind: 'paths', unattended: { paths: ['docs/**'] }, env: LANE_ENV }), ['src/b.js is outside unattended.paths']);
   assert.deepEqual(checkWritten({ files: [{ filename: 'docs/a.md' }], kind: 'paths', unattended: { paths: ['docs/**'] }, env: LANE_ENV }), []);
 });
@@ -529,4 +544,39 @@ test('the lane is judged again just before the merge: a tip that moved can chang
   await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: (l) => lines.push(l), sleep: async () => {} });
   assert.deepEqual(api.writes, [], 'not merged');
   assert.ok(lines.some((l) => /not merged/.test(l)));
+});
+
+test('a lane merge: retargeted since the read, merged by a call that answered an error, or unreadable', async () => {
+  const base = () => ({ pulls: { 7: botPull() }, runs: [run()], files: { 7: ['package.json'] }, commits: { 7: ['dependabot[bot]'] }, message: PATCH });
+  // Retargeted between the read and the merge call.
+  let state = base();
+  let api = fakeApi(state);
+  const pullOnce = api.pull;
+  let calls = 0;
+  api.pull = async (n) => (++calls === 1 ? pullOnce(n) : { ...(await pullOnce(n)), base: { ref: 'release' } });
+  await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: () => {}, sleep: async () => {} });
+  assert.deepEqual(api.writes, [], 'not merged into a branch nothing judged');
+  // A merge call that answers 502 but merged: checked, then handed out.
+  state = base();
+  api = fakeApi(state);
+  api.merge = async (n) => { Object.assign(state.pulls[n], { state: 'closed', merged: true, merged_by: { login: 'github-actions[bot]' }, merge_commit_sha: MERGED }); return { status: 502, data: null }; };
+  const out = [];
+  let done = await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: () => {}, onMerged: (sha) => out.push(sha), sleep: async () => {} });
+  assert.equal(done.merged, MERGED);
+  assert.deepEqual(out, [MERGED]);
+  assert.ok(state.compared.includes(`${PARENT}...${MERGED}`), 'what it wrote is checked');
+  // Merged by a person meanwhile: not this pass's merge.
+  state = base();
+  api = fakeApi(state);
+  api.merge = async (n) => { Object.assign(state.pulls[n], { state: 'closed', merged: true, merged_by: { login: 'owner' } }); return { status: 405, data: { message: 'merged' } }; };
+  done = await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: () => {}, sleep: async () => {} });
+  assert.equal(done.merged, null);
+  // A lane that cannot be read: the pass goes on, nothing merges.
+  state = base();
+  api = fakeApi(state);
+  api.compare = async () => { throw new Error('GET compare: HTTP 502'); };
+  const lines = [];
+  done = await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: (l) => lines.push(l), sleep: async () => {} });
+  assert.deepEqual(api.writes, []);
+  assert.ok(lines.some((l) => /the lane could not be judged/.test(l)));
 });

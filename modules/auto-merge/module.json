@@ -8,9 +8,9 @@
   "seed": ["scripts/auto-merge-paths.txt"],
   "placeholders": {
     "CI_WORKFLOW": { "prompt": "Name of the CI workflow that must be green before a merge (its `name:`)", "default": "CI", "pattern": "[A-Za-z0-9][A-Za-z0-9 ._-]{0,40}" },
-    "PROJECT_GATE_RE": { "prompt": "Paths of your own that are executed and never merge unattended (extended regular expression; ^$ adds none)", "default": "^$", "pattern": "[^'\\r\\n]{1,2000}" },
+    "PROJECT_GATE_RE": { "prompt": "Paths of your own that are executed and never merge unattended (extended regular expression; ^$ adds none)", "default": "^$", "pattern": "(?!.*\\$\\{\\{)[^'\\r\\n\\u0000-\\u001f\\u0085\\u2028\\u2029]{1,2000}" },
     "TEST_HOLD_RE": { "prompt": "Paths of your tests: a pull request that deletes or rewrites their lines is held (extended regular expression; ^$ holds none)", "default": "^$", "pattern": "[^'\\r\\n]{1,2000}" },
-    "MAJOR_HOLD_RE": { "prompt": "Paths where an indirect Dependabot major is held (extended regular expression; . holds everywhere)", "default": ".", "pattern": "[^'\\r\\n]{1,2000}" },
+    "MAJOR_HOLD_RE": { "prompt": "Paths where an indirect Dependabot major is held (extended regular expression; . holds everywhere)", "default": ".", "pattern": "(?!.*\\$\\{\\{)[^'\\r\\n\\u0000-\\u001f\\u0085\\u2028\\u2029]{1,2000}" },
     "LIGHT_RUNNER": { "prompt": "Runner label for the short jobs that need only bash, git, jq, the GitHub CLI and Node.js (ubuntu-latest keeps the 2-core runner; a self-hosted label works too)", "default": "ubuntu-slim", "pattern": "[A-Za-z0-9][A-Za-z0-9._-]{0,63}" }
   },
   "postInstall": [

@@ -134,11 +134,12 @@ elif [ "$lane" != true ]; then
   ok "PL-6: the Dependabot lane is off"
 else
   bad=""
-  # Comments stripped, the bare word `allow` anywhere (quoted, flow, `? allow`).
+  # Comments stripped: an `allow` key in any spelling (quoted, flow, `? allow`), or an escape that could spell one.
   if [ -f .github/dependabot.yml ]; then
     config=$(sed 's/#.*$//' .github/dependabot.yml)
-    grep -qiwE 'allow' <<< "$config" && bad="$bad .github/dependabot.yml sets 'allow', and the lane reads a 'dependency-type: indirect' entry as a security update;"
-    updates=$(grep -cE '^[[:space:]]*-[[:space:]]*package-ecosystem:' <<< "$config" || true)
+    grep -qiE "(^|[^A-Za-z0-9_-])[\"']?allow[\"']?[[:space:]]*:|\?[[:space:]]*[\"']?allow([^A-Za-z0-9_-]|$)" <<< "$config" && bad="$bad .github/dependabot.yml sets 'allow', and the lane reads a 'dependency-type: indirect' entry as a security update;"
+    grep -qE '\\[xuUN0-9]' <<< "$config" && bad="$bad .github/dependabot.yml holds an escape (\\x, \\u…), which could spell a key this check does not see;"
+    updates=$(grep -cE '^[[:space:]]*(-[[:space:]]*)?package-ecosystem:' <<< "$config" || true)
     cooldowns=$(grep -cE '^[[:space:]]*cooldown:' <<< "$config" || true)
     [ "$updates" = "$cooldowns" ] || note "PL-6: .github/dependabot.yml has $updates update entr(ies) and $cooldowns cooldown block(s) — without a cooldown, a version published minutes ago merges with no approval"
   fi

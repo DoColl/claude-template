@@ -43,12 +43,12 @@
     "PROJECT_GATE_RE": {
       "prompt": "Paths of your own that are executed and never merge unattended (extended regular expression; ^$ adds none)",
       "default": "^$",
-      "pattern": "[^'\\r\\n]{1,2000}"
+      "pattern": "(?!.*\\$\\{\\{)[^'\\r\\n\\u0000-\\u001f\\u0085\\u2028\\u2029]{1,2000}"
     },
     "MAJOR_HOLD_RE": {
       "prompt": "Paths where an indirect Dependabot major is held (extended regular expression; . holds everywhere)",
       "default": ".",
-      "pattern": "[^'\\r\\n]{1,2000}"
+      "pattern": "(?!.*\\$\\{\\{)[^'\\r\\n\\u0000-\\u001f\\u0085\\u2028\\u2029]{1,2000}"
     }
   },
   "postInstall": [
