@@ -35,12 +35,23 @@ on:
     # `unlabeled` and `ready_for_review`: the session-active label coming off,
     # or a held draft lifted by hand, runs the jobs the label held back.
     types: [opened, synchronize, reopened, edited, unlabeled, ready_for_review]
+  # A run on main started by hand, or by whatever merged a pull request with a
+  # token that starts no push run. It tests everything (`changes` says 'true'
+  # for any event but a pull request or a push).
+  workflow_dispatch:
 
 permissions: {}
 
+# The CI contract (docs/conventions/ci-workflow.md § The CI contract): a held
+# run — a draft labelled session-active — skips every job in a group of its
+# own, ci-noop-<run id>, so it never cancels or queues behind a run that works;
+# a waiting run in a group is cancelled by any newer run of that group,
+# whatever cancel-in-progress says. Every other run joins ci-<ref>, where a new
+# head cancels the run of the old one. Never on main: two merges close together
+# would cancel the first one's run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active')) && format('ci-noop-{0}', github.run_id) || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Every job carries the same hold in its `if:`, and a test in
 # test/install.test.mjs holds each job to it: with one job left to run, a held

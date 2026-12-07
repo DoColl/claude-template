@@ -1,0 +1,6 @@
+bump: minor
+
+- ci-workflow: the CI contract. Every job of the skeleton holds a draft labelled `session-active`, the label coming off (`unlabeled`, `ready_for_review`) runs them, a held run takes a concurrency group of its own (`ci-noop-<run id>`) so it never cancels or queues behind the run testing the head, and the default branch cancels nothing; `workflow_dispatch` starts a run. CW-2 and CW-3 accept the hold as written; CW-4 checks the contract once a workflow holds a job.
+- eco-design: a held audit run takes a group of its own, and only a draft labelled `session-active` is held: taking another label off a ready pull request now audits instead of leaving a skipped check on the head.
+
+By hand: `.github/workflows/ci.yml` is a seed, so `update` leaves it as it is, and CW-4 stays green on a workflow that holds no job. To take the contract, copy from the new skeleton (docs/conventions/ci-workflow.md § The CI contract) the hold on each job's `if:`, `unlabeled` and `ready_for_review` in the `pull_request` types, the `concurrency` block and `workflow_dispatch`. A workflow that already holds its jobs and has a `concurrency` block of its own turns CW-4 red until that block is the contract's.

@@ -241,11 +241,11 @@
     },
     ".github/workflows/eco-design.yml": {
       "module": "eco-design",
-      "sha256": "219ad2d947bbeadd27ea85860ddcc0cdf326ab7b9262096534b6ec7878d7a1f7"
+      "sha256": "653c45c1eb0abc4f7b60ff906d9d6cfcb80b9e7b07f062879bf4aba36575bd14"
     },
     "docs/conventions/eco-design.md": {
       "module": "eco-design",
-      "sha256": "fbc642231d33f4777a08f9d5027c13aa5e8164e4b850c7bbb1b043221d1da1f8"
+      "sha256": "b87ab20c6164b998a0e259e0f02beb5eca4dcea4f9a19dba0f85373645dd5f67"
     },
     "scripts/eco-design-audit.mjs": {
       "module": "eco-design",

@@ -20,17 +20,22 @@ on:
 permissions: {}
 
 concurrency:
-  group: eco-design-${{ github.ref }}
-  # Only a run that audits cancels the one before it: a run the job's `if:`
-  # skips (a held draft, another label taken off) leaves a running audit be.
-  cancel-in-progress: ${{ github.event_name != 'pull_request' || (!(github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active')) && (github.event.action != 'unlabeled' || github.event.label.name == 'session-active')) }}
+  # A held run takes a group of its own, so it never cancels, nor waits
+  # behind, an audit that works (a run waiting in a group is cancelled by any
+  # newer run of that group, whatever cancel-in-progress says); the others
+  # share one group per ref, where a new head cancels the old one's audit.
+  group: ${{ (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active')) && format('eco-design-noop-{0}', github.run_id) || format('eco-design-{0}', github.ref) }}
+  cancel-in-progress: true
 
 jobs:
   audit:
     name: Eco-design audit
     # A draft labelled session-active is a session still at work on it: no
-    # audit on each of its pushes. Taking another label off runs nothing.
-    if: ${{ github.event_name != 'pull_request' || (!(github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active')) && (github.event.action != 'unlabeled' || github.event.label.name == 'session-active')) }}
+    # audit on each of its pushes. Drafts only: a held run adds a skipped
+    # check on the head, next to the audit's, and a required check counts
+    # `skipped` as passed — on a ready pull request it could stand for a red
+    # audit. Another label taken off therefore audits again.
+    if: ${{ !(github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active')) }}
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
