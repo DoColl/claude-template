@@ -1,6 +1,6 @@
 # Ready on green — a draft is lifted when every check signs off
 
-**Rule:** `.github/workflows/ready-on-green.yml` marks a draft pull request ready for review once the `__HARNESS_CI_WORKFLOW__` workflow is green on its head commit and every other check on that commit has ended green. Where the installation asks for it (`MERGE_ON_APPROVAL`), it then turns on GitHub's own auto-merge, so that GitHub merges the pull request once a person approves it and its required checks pass — and only where the default branch's rules require that approval (§ Merge on approval). It never merges, approves, comments or pushes itself. A pull request labelled `session-active` keeps its draft: a session is still at work on it.
+**Rule:** `.github/workflows/ready-on-green.yml` marks a draft pull request ready for review once the `__HARNESS_CI_WORKFLOW__` workflow is green on its head commit and every other check on that commit has ended green. Where the installation asks for it (`MERGE_ON_APPROVAL`), it then turns on GitHub's own auto-merge, so that GitHub merges the pull request once a person approves it and its required checks pass — and only where the default branch's rules require that approval (§ Merge on approval). It never approves, comments or pushes, and merges itself in one case only: a pull request already approved when its draft comes off, which GitHub's auto-merge refuses (§ Approved while a draft). A pull request labelled `session-active` keeps its draft: a session is still at work on it.
 
 Files: `.github/workflows/ready-on-green.yml`, `scripts/guards.d/41-ready-on-green.sh`.
 
@@ -41,9 +41,19 @@ That is only safe where those rules require a person to approve. Without them, G
 - **Required status checks**, one at least: otherwise a red CI on a later commit would not hold the merge.
 - **No bypass for the job token**: each ruleset that applies to the default branch is read, and its `current_user_can_bypass` must be `never`. Whoever may bypass a ruleset may merge without its approval.
 
+The rules read do not say who may approve. Where the repository lets GitHub Actions approve pull requests (Settings › Actions › General), a workflow could give the approval this relies on: leave that off. A required status check that names no app can be satisfied by any job of that name, the pull request's own workflows included: pin required checks to GitHub Actions in the ruleset.
+
 A `CODEOWNERS` read that fails otherwise than "not found" stops the search there, unreviewed: the next file is not the one GitHub reads. The check reads the file's lines, not the owners' rights: an owner on the `*` line who cannot write to the repository leaves the paths without a review GitHub requires. Name owners who can.
 
 Anywhere else the step leaves a notice and does nothing; so it does where the rules come from classic branch protection, which this read does not return. The repository's setting **Allow auto-merge** must be checked (Settings › General › Pull Requests): until it is, GitHub refuses the call and the run leaves a warning.
+
+### Branches merged on approval
+
+GitHub's setting **Automatically delete head branches** does not apply to a merge made by `github-actions`, which every merge above is. Where that setting is on, the job deletes those branches itself, on each of its runs: among the 30 pull requests into the default branch most recently closed, each one merged by `github-actions[bot]` from this repository whose branch has a plain name (letters, digits, `.`, `_`, `/`, `-`, no `..`), is not the default branch, is not protected, is neither the head nor the base of an open pull request, and still points at the commit merged. A branch pushed to since is kept, with a notice. Any merge by `github-actions[bot]` counts, this job's or another workflow's. GitHub has no conditional deletion of a branch: a push or a pull request in the second between the reads and the deletion is not seen. Where the setting is off, nothing is deleted. A ruleset that forbids deleting a branch is obeyed: the run leaves a warning.
+
+### Approved while a draft
+
+GitHub refuses auto-merge on a pull request whose requirements are already met (`Pull request is in clean status`): approved while it was still a draft, its checks green, it has nothing left to wait for. Then, and only on that answer, the job merges it itself (`mergePullRequest`), with the same method and pinned to the head CI validated. It does so after the same reads as for auto-merge — the rules, the bypass, `MANUAL_MERGE_RE` — and GitHub judges the merge call by the same rules: it is refused without the approval or the required checks. Any other refusal leaves a warning with GitHub's answer, and nothing else.
 
 What follows:
 
@@ -101,11 +111,12 @@ GitHub reads a `workflow_run` workflow from the default branch, whatever the pul
 `scripts/guards.d/41-ready-on-green.sh`:
 
 - **RG-1** — the only trigger is `workflow_run`.
-- **RG-2** — no checkout, no action, no merge, review, comment or push: calls are `gh pr list`, `gh pr view`, `gh pr ready`, reads (`gh api --method GET`, one per line, with no other method and no body) and one GraphQL call, `enablePullRequestAutoMerge`; no `curl`, `wget`, and no `gh` command but those (a closed list); `permissions: {}` at the top and three permissions in the job, `pull-requests: write`, `contents: write` and `checks: read`.
+- **RG-2** — no checkout, no action, no merge, review, comment or push: calls are `gh pr list`, `gh pr view`, `gh pr ready`, reads (`gh api --method GET`, one per line, with no other method and no body), one branch deletion (`gh api --method DELETE` on `git/refs/heads/${REF}`) and two GraphQL calls, `enablePullRequestAutoMerge` and `mergePullRequest`; no `curl`, `wget`, and no `gh` command but those (a closed list); `permissions: {}` at the top and three permissions in the job, `pull-requests: write`, `contents: write` and `checks: read`.
 - **RG-3** — every job takes green `pull_request` runs of this repository only and refuses the branches a CI Claude session wrote; each `gh pr ready` follows a comparison of the head with the validated commit.
 - **RG-4** — the `session-active` label is read with the pull request and checked before the pull request is named to the step that lifts the draft.
 - **RG-6** — the draft is lifted only on the wait step's `done`, written after the failed and the pending checks on the head are read (`check-runs?filter=latest`).
-- **RG-7** — auto-merge, when the file turns it on, is turned on in a step whose `if:` is exactly the lift and the installation value, after the rules check (bypass included), after the `MANUAL_MERGE_RE` hold, with `expectedHeadOid` set to the validated head.
+- **RG-8** — a branch is deleted only after the checks of § Branches merged on approval: the repository's setting, the merger, the repository, the name, the open pull requests (heads and bases, every page), protection, the commit.
+- **RG-7** — auto-merge, when the file turns it on, is turned on in a step whose `if:` is exactly the lift and the installation value, after the rules check (bypass included), after the `MANUAL_MERGE_RE` hold, with `expectedHeadOid` set to the validated head; the job's own merge comes after GitHub's refusal of auto-merge as `clean status`, pinned the same way.
 - **RG-5** — the CI workflow named at install (`name:` as the weekly digest reads it), when one of its jobs carries the `session-active` hold: every job carries it, in exactly one `if:` at four spaces, either alone or followed by `&&` and with no `||` on the line. Its `pull_request` types, on one line, list `unlabeled` and `ready_for_review`. A CI workflow without the hold, or no workflow by that name, passes. It reads jobs at two spaces of indentation: a workflow indented otherwise fails until it is.
 
 ## History
@@ -119,3 +130,4 @@ GitHub reads a `workflow_run` workflow from the default branch, whatever the pul
 - RG-5: a CI workflow that holds some of its jobs and not others passed every check, and only this page said otherwise; a project had the page alone, the kit a test of its own CI. Tested in the kit's suite and on the kit's own CI; not run in an installed project.
 - The review was asked too early: code owners are asked when the draft comes off, and it came off at CI's end while another workflow of the pull request was still running. The draft now waits for every check on the head (RG-6). Then, at the owner's request, an option to merge on approval through GitHub's own auto-merge, where the rules require that approval (RG-7), and `MANUAL_MERGE_RE` for the pull requests a person must merge, since such a merge starts no push workflow and a release would not be tagged. Unit-tested only.
 - A dependency bot's pull request was approved and stayed open: it is opened ready, not as a draft, and auto-merge was turned on only when a draft was lifted. With `MERGE_ON_APPROVAL` on, a ready pull request is now taken on too, under the same rules; a `session-active` label leaves it alone. Unit-tested only.
+- A pull request approved while it was still a draft did not merge: when its draft came off it already met every rule, and GitHub refuses auto-merge on such a pull request. The job now merges it itself on that answer alone, at the validated head; the warning it left blamed the repository's setting, and now quotes GitHub. Unit-tested only.
