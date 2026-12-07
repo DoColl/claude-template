@@ -17,7 +17,7 @@ The author reads a diff with the intent in mind and sees what was meant. A reade
 
 ## Details
 
-- **The pieces**: the Bash allowlist and its tests (`modules/agents/files/.claude/hooks/`); the modules `auto-merge`, `claude-ci` and `claude-review`; the guards and kit tests that pin them (AG, AM, CC and CR, and their rows in `test/`). A change that only rewords their convention pages is not one, unless it changes what a reader is told is allowed.
+- **The pieces**: the Bash allowlist and its tests (`modules/agents/files/.claude/hooks/`); the modules `pr-lifecycle`, `claude-ci` and `claude-review`; the guards and kit tests that pin them (AG, PL, CC and CR, and their rows in `test/`). A change that only rewords their convention pages is not one, unless it changes what a reader is told is allowed.
 - **Who reads**: a sub-agent started for it with no part in writing the change, or another session. The brief gives the diff, the piece's convention page and the threat it guards against, not the author's conclusion; an agent handed the author's view tends to return it confirmed.
 - **What it reads**: the complete diff against `origin/main`, not the last commit.
 - **Before the push for review**: the review runs before the pull request is opened, and findings are fixed, or answered in one line each (why it is not a defect, or why not now). A session whose container may end before the review does may push its branch as a draft that carries `session-active`, its description saying at the top that the review is not done; the label comes off only once the findings are settled.

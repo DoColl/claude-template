@@ -187,10 +187,11 @@ export function approvalOf({ reviews, head, roles, authors }) {
 // ── The unattended lane ─────────────────────────────────────────────────────
 // A merge with no approval: a Dependabot patch or minor (a major only for an indirect dependency, a security update,
 // outside MAJOR_HOLD_RE), or a pull request whose every file matches unattended.paths. Off until the project turns it
-// on in scripts/pr-lifecycle.config.mjs. Ported from the auto-merge module's gate (AM-5, AM-7, AM-10).
+// on in scripts/pr-lifecycle.config.mjs. Ported from the gate of the auto-merge module, which this one replaced.
 
-// What the gate runs or reads, and the instructions every session loads: never merged without an approval. The same
-// list as CLAUDE_GATE_RE in the auto-merge module (a kit test holds them equal), read as grep -iE reads it.
+// What the gate runs or reads, and the instructions every session loads: never merged without an approval. The kit
+// copies it into the weekly digest and the rework hold (its tests hold the copies equal), read as grep -iE reads it.
+// It still names auto-merge.yml and auto-merge-paths.txt: a project carried over may keep them until it deletes them.
 export const GATE_RE = '(^|/)\\.claude(/|$)|(^|/)\\.agents(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|dependency-freezes(\\.test)?\\.mjs|dependency-freezes\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json|pr-lifecycle(\\.test|\\.config)?\\.mjs)$|^security_review[^/]*\\.md$|^docs/conventions/';
 // Never in the lane either, whatever the project's patterns: this workflow and its relay, who reviews what, and what
 // Dependabot is allowed to do.
@@ -288,7 +289,7 @@ export function heldPaths(paths, env) {
 
 /**
  * Whether this pull request may merge with no approval. range: the compare listing from the default branch's tip to
- * the head (AM-7: what the merge brings in, not what the pull request shows), as { files, commits, total, mergeBase }.
+ * the head (what the merge brings in, not what the pull request shows), as { files, commits, total, mergeBase }.
  */
 export function laneOf({ unattended, pr, range, env }) {
   const no = (why) => ({ ok: false, why });
@@ -317,7 +318,7 @@ export function laneOf({ unattended, pr, range, env }) {
   return { ok: true, kind: 'paths', why: 'every file is in unattended.paths' };
 }
 
-/** What a merge by the lane wrote, judged again (AM-10): the problems found, none when it holds. */
+/** What a merge by the lane wrote, judged again: the problems found, none when it holds. */
 export function checkWritten({ files, kind, unattended, env }) {
   if (files.length >= COMPARE_FILES) return [`${files.length} files changed: the listing may be cut short`];
   const paths = pathsOf(files);
@@ -484,7 +485,7 @@ async function readApproval({ api, number, head, authors }) {
   return approvalOf({ reviews, head, roles, authors });
 }
 
-/** The unattended lane, judged on what the merge would bring in: the range from the default branch's tip to the head (AM-7). */
+/** The unattended lane, judged on what the merge would bring in: the range from the default branch's tip to the head. */
 async function readLane({ api, pr, config, env, defaultBranch }) {
   const u = config.unattended;
   if (!u.dependabot && !u.paths.length) return { ok: false, why: '' };
@@ -563,7 +564,7 @@ async function closeLinked({ api, pr, log }) {
   }
 }
 
-/** What a merge by the lane wrote, listed against its first parent (the tip it landed on) and judged again: AM-10. */
+/** What a merge by the lane wrote, listed against its first parent (the tip it landed on) and judged again. */
 async function writtenBy({ api, merged, kind, config, env, sleep }) {
   // A commit just written can take a moment to be readable: three reads, five and ten seconds apart.
   const retry = async (read) => {

@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
-      contents: read       # checkout: the script, its settings and auto-merge.yml's gate regex
+      contents: read       # checkout: the script, its settings and pr-lifecycle.yml's merge values
       pull-requests: read  # open PRs, their files and mergeable state
       actions: read        # CI and scheduled runs
       issues: write        # the digest issue, its labels, closing the previous one

@@ -27,7 +27,7 @@ Enforced by: CC-3; CC-4 (a pin bump stays green).
 
 #### Scenario: trigger widened
 - **WHEN** `claude.yml` gains a `pull_request` trigger
-- **THEN** CC-3 fails until the digest is updated in the guard (with `auto-merge`, both are held from an unattended merge)
+- **THEN** CC-3 fails until the digest is updated in the guard (with `pr-lifecycle`, neither merges without an approval)
 
 ### Requirement: The checks can fail
 The guard SHALL run a table of broken copies that must all go red, a pin bump that must stay green, and check that the session's pre-push hook refuses every ref but `claude/issue-*` (CC-4).

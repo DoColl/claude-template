@@ -123,7 +123,7 @@ for f in .github/workflows/auto-merge.yml .github/workflows/ready-on-green.yml; 
 if [ -z "$others" ]; then
   ok "PL-5: no other workflow lifts or merges pull requests"
 else
-  fail "PL-5: pr-lifecycle and$others would both lift or merge the same pull requests: remove the other module"
+  fail "PL-5: pr-lifecycle and$others would both lift or merge the same pull requests: delete it (a copy left by a retired module, or another module)"
 fi
 
 # ─── PL-6 ───────────────────────────────────────────────────────────────

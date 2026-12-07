@@ -16,11 +16,8 @@ import { buildPlan, applyPlan, buildRemoval, applyRemoval, summarize, readManife
 const kit = loadKit();
 const CLI = path.join(KIT_ROOT, "bin/harness.mjs");
 const ALL = listModules(kit).map((m) => m.id);
-// What can be installed together. pr-lifecycle replaces ready-on-green and auto-merge (`--all` leaves them out): until
-// those are retired, the modules are tried together in two sets, one with pr-lifecycle and one with them.
+// What can be installed together: every module but those another one replaces (`--all` leaves them out).
 const TOGETHER = everyModule(kit);
-const BEFORE = ALL.filter((m) => m !== "pr-lifecycle");
-const setOf = (id) => (TOGETHER.includes(id) ? TOGETHER : BEFORE);
 const tmp = (prefix = "harness-e2e-") => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 // Under `node --test`, NODE_TEST_CONTEXT is set, and a `node --test` started with it in its environment exits 0
 // whatever its tests do. The gate runs the modules' self-tests that way (AG-1, PL-1, WD-1…), so the guards clear it
@@ -107,12 +104,10 @@ for (const id of ALL) {
   });
 }
 
-for (const [label, SET] of [["", TOGETHER], [" (with auto-merge and ready-on-green)", BEFORE]]) test(`all modules together${label}: one gate, every fragment placed, CLAUDE.md well under its budget, idempotent`, () => {
+test("all modules together: one gate, every fragment placed, CLAUDE.md well under its budget, idempotent", () => {
   const dir = tmp();
-  const plan = install(dir, SET);
-  // without pr-lifecycle, the rows other modules bring to its settings have no file to go into
-  const absent = (f) => !SET.includes("pr-lifecycle") && f.key.includes(":scripts/pr-lifecycle.config.mjs#") && f.status === "no-target";
-  assert.deepEqual(plan.fragments.filter((f) => f.status !== "insert" && !absent(f)).map((f) => `${f.key}: ${f.status}`), [], "every fragment finds its slot when everything is installed");
+  const plan = install(dir, TOGETHER);
+  assert.deepEqual(plan.fragments.filter((f) => f.status !== "insert").map((f) => `${f.key}: ${f.status}`), [], "every fragment finds its slot when everything is installed");
   const r = gate(dir);
   assert.equal(r.status, 0, output(r));
   const budget = Number(/harness:budget (\d+)/.exec(read(dir, "CLAUDE.md"))[1]);
@@ -190,17 +185,18 @@ test("HD-1: the gate lists the kit files that drifted from their recorded hash, 
   assert.match(gate(dir).stdout, /HD-1: no hashed file could be read/);
 });
 
-// The one-run installation the README and the harness-init skill give for a new repository: day-1 set, CI, unattended merge.
-test("day-1 and the pull-request flow install in one run, and the CI workflow carries the name auto-merge waits for", () => {
-  const command = /init \. --modules (git-hooks,agents,security-review,ci-security,ci-workflow,auto-merge)\n/;
+// The one-run installation the README and the harness-init skill give for a new repository: day-1 set, CI, merge on approval.
+test("day-1 and the pull-request flow install in one run, and the CI workflow carries the name pr-lifecycle waits for", () => {
+  const command = /init \. --modules (git-hooks,agents,security-review,ci-security,ci-workflow,pr-lifecycle) --set MERGE_ON_APPROVAL=squash\n/;
   const ids = command.exec(read(KIT_ROOT, "README.md"))?.[1];
   assert.ok(ids, "the README gives the command");
   assert.equal(command.exec(read(KIT_ROOT, "skills/harness-init/SKILL.md"))?.[1], ids, "the skill gives the same one");
   const dir = tmp();
-  const r = cli("init", dir, "--modules", ids, "--set", "CI_WORKFLOW=Build and test");
+  const r = cli("init", dir, "--modules", ids, "--set", "CI_WORKFLOW=Build and test", "--set", "MERGE_ON_APPROVAL=squash");
   assert.equal(r.status, 0, output(r));
   assert.match(read(dir, ".github/workflows/ci.yml"), /^name: Build and test\n/);
-  assert.match(read(dir, ".github/workflows/auto-merge.yml"), /^    workflows: \["Build and test", "Claude review"\]$/m);
+  assert.match(read(dir, ".github/workflows/pr-lifecycle.yml"), /^    workflows: \["Build and test", /m);
+  assert.match(read(dir, ".github/workflows/pr-lifecycle.yml"), /^ {10}MERGE_METHOD: squash$/m, "an approval merges");
   const g = gate(dir);
   assert.equal(g.status, 0, output(g));
   assert.doesNotMatch(g.stdout, /security\.yml is not called by any workflow|no workflow named/, "nothing is left to wire by hand");
@@ -210,7 +206,7 @@ test("core alone says nothing about what is not installed", () => {
   const dir = tmp();
   install(dir, []);
   const claude = read(dir, "CLAUDE.md");
-  assert.doesNotMatch(claude, /## Delegation|agent-bash-guard|auto-merge|weekly digest/i);
+  assert.doesNotMatch(claude, /## Delegation|agent-bash-guard|pr-lifecycle|auto-merge|weekly digest/i);
   assert.match(claude, /Guidance for Claude Code in the demo-app repository/);
   assert.ok(!fs.existsSync(path.join(dir, ".claude/agents")));
   assert.match(read(dir, ".gitignore"), /# >>> claude-template\n[\s\S]*!\.claude\/harness\.json[\s\S]*# <<< claude-template\n/);
@@ -268,6 +264,9 @@ test("a removed slot leaves the fragment pending until the slot is back", () => 
 function kitCopy() {
   const root = tmp("harness-kitcopy-");
   for (const rel of ["kit.json", "modules/core", "bin", "lib"]) fs.cpSync(path.join(KIT_ROOT, rel), path.join(root, rel), { recursive: true });
+  // core alone: the kit's tombstones name successors this copy does not ship
+  const { retired, ...meta } = JSON.parse(read(root, "kit.json"));
+  write(root, "kit.json", JSON.stringify(meta, null, 2) + "\n");
   return root;
 }
 
@@ -381,6 +380,8 @@ test("update refreshes the kit files left untouched and leaves edited ones alone
 test("update --modules / --only refreshes the selection and leaves the rest behind, still listed", () => {
   const root = tmp("harness-kitcopy-"), dir = tmp();
   for (const rel of ["kit.json", "modules/core", "modules/git-hooks"]) fs.cpSync(path.join(KIT_ROOT, rel), path.join(root, rel), { recursive: true });
+  const { retired, ...meta } = JSON.parse(read(root, "kit.json"));
+  write(root, "kit.json", JSON.stringify(meta, null, 2) + "\n");
   applyPlan(buildPlan({ kit: loadKit(root), target: dir, moduleIds: ["git-hooks"], given: { PROJECT_NAME: "demo-app" } }));
   const before = readManifest(dir);
   const core = path.join(root, "modules/core/files"), hooks = path.join(root, "modules/git-hooks/files");
@@ -559,10 +560,10 @@ test("update removes what the kit no longer ships when it is untouched, and only
 // What a project looks like, manifest included: every file but git's.
 const tree = (dir) => Object.fromEntries(walk(dir).filter((rel) => !rel.startsWith(".git/")).map((rel) => [rel, read(dir, rel)]));
 
-for (const id of ALL.filter((m) => !kit.modules.get(m).required)) {
+for (const id of TOGETHER.filter((m) => !kit.modules.get(m).required)) {
   test(`remove ${id}: an untouched project ends as if the module had never been installed`, () => {
     // with it go the modules that require it, named in the same run
-    const ALL = setOf(id);
+    const ALL = TOGETHER;
     const going = ALL.filter((m) => { const seen = new Set(); const needs = (x) => x === id || (!seen.has(x) && (seen.add(x), (kit.modules.get(x).requires ?? []).some(needs))); return needs(m); });
     const dir = tmp(), fresh = tmp();
     install(dir, ALL);
@@ -582,7 +583,7 @@ test("remove deletes nothing the project wrote, names what it leaves, and refuse
   // refusals: nothing is written
   const needed = cli("remove", dir, "--modules", "agents"); assert.equal(needed.status, 1); assert.match(needed.stderr, /security-review requires agents.*--modules agents,security-review/);
   assert.match(cli("remove", dir, "--modules", "core").stderr, /core is always installed/);
-  assert.match(cli("remove", dir, "--modules", "auto-merge").stderr, /auto-merge is not installed here/);
+  assert.match(cli("remove", dir, "--modules", "claude-ci").stderr, /claude-ci is not installed here/);
   assert.match(cli("remove", dir).stderr, /expects --modules/);
   assert.match(cli("remove", dir, "--all").stderr, /name what goes/);
   assert.match(cli("remove", tmp(), "--modules", "agents").stderr, /is not initialised/);
@@ -915,7 +916,7 @@ test("CI: the changes job skips the tests only for documentation they do not rea
 });
 
 // The kit's CI holds its jobs while a session is still at work on a pull request — a draft labelled session-active.
-// Every job, or a held run ends `success` with the tests skipped, and ready-on-green could lift the draft on it if the
+// Every job, or a held run ends `success` with the tests skipped, and pr-lifecycle could lift the draft on it if the
 // label came off before it read the pull request; a run whose jobs all skip ends `skipped`, which it does not act on.
 // The label coming off (`unlabeled`) or the draft lifted by hand (`ready_for_review`) runs the jobs in full.
 test("CI: every job is held while a draft is labelled session-active, and runs once the label comes off", () => {
@@ -1716,273 +1717,6 @@ test("a guard that runs a workflow step's script pins how the step runs: if, con
   assert.ok(marked >= 1, "the scan found the marked steps it is meant to check");
 });
 
-// RG-5: a CI workflow that holds one job for session-active holds them all, or a held run ends `success` with
-// checks skipped and ready-on-green may lift the draft on it. A CI workflow that holds nothing is not concerned.
-test("RG-5: a CI workflow that holds a job for session-active holds every job, and runs them when the label comes off", () => {
-  if (!kit.modules.has("ready-on-green")) return;
-  const dir = tmp();
-  install(dir, ["ready-on-green"]);
-  const held = "!(github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'session-active'))";
-  const ci = ({ name = "CI", types = "[opened, synchronize, reopened, unlabeled, ready_for_review]", first = `\${{ ${held} }}`, second = `\${{ ${held} && needs.lint.result == 'success' }}` } = {}) =>
-    `name: ${name}\non:\n  pull_request:\n    types: ${types}\npermissions: {}\njobs:\n  lint:\n    if: ${first}\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n` +
-    `  test:\n    needs: lint\n${second === null ? "" : `    if: ${second}\n`}    runs-on: ubuntu-latest\n    steps:\n      - run: true\n`;
-  const rg5 = (text) => { write(dir, ".github/workflows/ci.yml", text); const r = gate(dir); return { r, line: output(r).split("\n").find((l) => l.includes("RG-5")) ?? "" }; };
-
-  let { r, line } = rg5("name: CI\non: [pull_request]\npermissions: {}\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n");
-  assert.equal(r.status, 0, output(r)); assert.match(line, /does not hold its jobs/);
-  ({ r, line } = rg5(ci()));
-  assert.equal(r.status, 0, output(r)); assert.match(line, /holds all its 2 job\(s\)/);
-  ({ r, line } = rg5(ci({ name: "'CI' # quoted" })));
-  assert.equal(r.status, 0, "the name is read quoted, as the digest reads it");
-  ({ r, line } = rg5(ci({ name: "Other" })));
-  assert.equal(r.status, 0); assert.match(line, /no workflow named CI here/);
-
-  for (const [opts, re, why] of [
-    [{ second: null }, /do not carry the hold[^\n]*: test/, "a job without the hold"],
-    [{ second: `\${{ ${held} || github.event_name == 'push' }}` }, /: test/, "the hold undone by ||"],
-    [{ second: `\${{ always() && ${held} }}` }, /: test/, "the hold not first"],
-    [{ second: `\${{ !(github.event.pull_request.draft) }}` }, /: test/, "another condition"],
-    [{ types: "[opened, synchronize, reopened, ready_for_review]" }, /types[^\n]*lack: unlabeled/, "no unlabeled type"],
-    [{ types: "[opened, synchronize, reopened, unlabeled]" }, /lack: ready_for_review/, "no ready_for_review type"],
-  ]) {
-    ({ r, line } = rg5(ci(opts)));
-    assert.equal(r.status, 1, `${why} turns RG-5 red`); assert.match(output(r), re, why);
-  }
-});
-
-// ready-on-green: the step that picks the pull request whose draft green CI lifts, run as the runner runs it, with
-// `gh` answering from a table — the pull requests it lifts, and the nearby ones that keep their draft. The step
-// calls jq, as the runner provides it: without jq here, the test has nothing to run.
-test("ready-on-green: which draft green CI lifts, and which keep theirs — session-active among them", () => {
-  if (!kit.modules.has("ready-on-green") || run(KIT_ROOT, "jq", ["--version"]).status !== 0) return;
-  const yml = read(kit.modules.get("ready-on-green").dir, "files/.github/workflows/ready-on-green.yml");
-  const step = /\n      - name: Find PR for head_sha\n(?: {8}(?!run: \|)[^\n]*\n)* {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/.exec(yml);
-  assert.ok(step, "the step is in the workflow");
-  const script = step[1].replace(/^ {10}/gm, "");
-  assert.doesNotMatch(script, /\$\{\{/, "no expression in the script");
-  const dir = tmp("harness-ready-");
-  write(dir, "bin/gh", "#!/usr/bin/env bash\n# Stands in for `gh pr list … --jq FILTER`: the filter runs on the table.\nwhile [ $# -gt 0 ]; do case \"$1\" in --jq) filter=$2; shift 2 ;; *) shift ;; esac; done\nexec jq -c \"$filter\" \"$PRS\"\n", 0o755);
-  const sha = "a".repeat(40);
-  const pr = (number, extra = {}) => ({ number, headRefOid: sha, headRefName: `feature-${number}`, isDraft: true, labels: [], ...extra });
-  const lift = (prs, method = "off") => {
-    write(dir, "prs.json", JSON.stringify(prs)); write(dir, "output", "");
-    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, PRS: path.join(dir, "prs.json"), HEAD_SHA: sha, DEFAULT_BRANCH: "main", GITHUB_OUTPUT: path.join(dir, "output"), GH_TOKEN: "unused", MERGE_METHOD: method };
-    const r = run(dir, "bash", ["-c", script], { env });
-    assert.equal(r.status, 0, output(r));
-    return { picked: /^pr=(\d+)$/m.exec(read(dir, "output"))?.[1] ?? null, draft: /^draft=(\w+)$/m.exec(read(dir, "output"))?.[1] ?? null, log: r.stdout };
-  };
-  const cases = [
-    ["a draft, CI green", [pr(7)], "7"],
-    ["a draft with another label", [pr(7, { labels: [{ name: "documentation" }] })], "7"],
-    ["a label that only begins the same", [pr(7, { labels: [{ name: "session-active-old" }] })], "7"],
-    ["a draft labelled session-active", [pr(7, { labels: [{ name: "bug" }, { name: "session-active" }] })], null],
-    ["not a draft", [pr(7, { isDraft: false })], null],
-    ["a branch a CI Claude session wrote", [pr(7, { headRefName: "claude/issue-12" })], null],
-    ["two pull requests with this head", [pr(7), pr(8)], null],
-    ["a pull request that only contains the commit", [pr(7, { headRefOid: "b".repeat(40) })], null],
-    ["no open pull request", [], null],
-  ];
-  for (const [what, prs, expected] of cases) assert.equal(lift(prs).picked, expected, what);
-  // With MERGE_ON_APPROVAL on, a pull request opened ready (a dependency bot's) is taken on too, to turn auto-merge on;
-  // the rest stays as without it.
-  for (const [what, prs, expected] of cases) {
-    const ready = what === "not a draft";
-    const got = lift(prs, "merge");
-    assert.equal(got.picked, ready ? "7" : expected, `${what}, merge on approval`);
-    if (got.picked) assert.equal(got.draft, ready ? "false" : "true", what);
-  }
-  assert.equal(lift([pr(7, { isDraft: false, labels: [{ name: "session-active" }] })], "merge").picked, null, "a ready pull request labelled session-active: left as it is");
-  assert.match(lift([pr(7, { labels: [{ name: "session-active" }] })]).log, /^::notice::PR #7 carries the session-active label: a session is still at work on it — left as it is\.$/m);
-});
-
-// ready-on-green: a step of the workflow, as the runner runs it, its expressions given as environment values.
-const readyStep = (name) => {
-  const yml = read(kit.modules.get("ready-on-green").dir, "files/.github/workflows/ready-on-green.yml");
-  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const step = new RegExp(`\\n      - name: ${esc}\\n(?: {8}(?!run: \\|)[^\\n]*\\n)* {8}run: \\|\\n((?: {10}[^\\n]*\\n|\\n)+)`).exec(yml);
-  assert.ok(step, `the step "${name}" is in the workflow`);
-  const script = step[1].replace(/^ {10}/gm, "");
-  assert.doesNotMatch(script, /\$\{\{/, "no expression in the script");
-  return script;
-};
-
-// RG-6: the draft comes off, and code owners are asked for a review, only once every check on the head has ended
-// green. `gh` answers from a list of check-run listings, one per call, the last one repeated.
-test("ready-on-green: the draft waits for every check on the head, and keeps its draft on a red or a late one", () => {
-  if (!kit.modules.has("ready-on-green") || run(KIT_ROOT, "jq", ["--version"]).status !== 0) return;
-  const script = readyStep("Wait for every check on the head");
-  const dir = tmp("harness-ready-checks-");
-  write(dir, "bin/gh", "#!/usr/bin/env bash\nn=$(cat \"$CALLS\"); echo $((n + 1)) > \"$CALLS\"\nlast=$(jq 'length - 1' \"$LISTS\"); [ \"$n\" -gt \"$last\" ] && n=$last\nexec jq -c \".[$n]\" \"$LISTS\"\n", 0o755);
-  const cr = (name, status = "completed", conclusion = status === "completed" ? "success" : null) => ({ name, status, conclusion });
-  const wait = (lists, wait = "60") => {
-    write(dir, "lists.json", JSON.stringify(lists.map((runs) => ({ total_count: runs.length, check_runs: runs }))));
-    write(dir, "calls", "0"); write(dir, "output", "");
-    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, LISTS: path.join(dir, "lists.json"), CALLS: path.join(dir, "calls"), PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", WAIT_SECONDS: wait, POLL_SECONDS: "0", GITHUB_OUTPUT: path.join(dir, "output"), GH_TOKEN: "unused" };
-    const r = run(dir, "bash", ["-c", script], { env });
-    assert.equal(r.status, 0, output(r));
-    return { done: /^done=true$/m.test(read(dir, "output")), calls: Number(read(dir, "calls")), log: r.stdout };
-  };
-  let w = wait([[cr("Tests"), cr("Eco-design audit"), cr("lint", "completed", "skipped"), cr("x", "completed", "neutral")]]);
-  assert.ok(w.done, "every check green: the draft comes off");
-  w = wait([[cr("Tests"), cr("Eco-design audit", "in_progress")], [cr("Tests"), cr("Eco-design audit", "queued")], [cr("Tests"), cr("Eco-design audit")]]);
-  assert.ok(w.done, "a check still running is waited for"); assert.equal(w.calls, 3);
-  w = wait([[cr("Tests"), cr("Eco-design audit", "in_progress")]], "0");
-  assert.ok(!w.done, "past the wait, the draft stays"); assert.match(w.log, /checks still running[^\n]*Eco-design audit/);
-  for (const c of ["failure", "cancelled", "timed_out", "action_required", "stale", null]) {
-    w = wait([[cr("Tests"), cr("Eco-design audit", "completed", c)]]);
-    assert.ok(!w.done, `a check ended ${c}: the draft stays`); assert.match(w.log, /not every check is green[^\n]*Eco-design audit/);
-  }
-  w = wait([[cr("Tests"), cr("evil\n::set-output name=done::true", "completed", "failure")]]);
-  assert.ok(!w.done); assert.doesNotMatch(w.log, /^::set-output/m, "a check's name cannot start a workflow command");
-  w = wait([[cr("Tests", "in_progress"), cr("Eco-design audit", "completed", "failure")]]);
-  assert.ok(!w.done, "a red check ends the wait at once"); assert.equal(w.calls, 1);
-  write(dir, "lists.json", JSON.stringify([{ total_count: 101, check_runs: [cr("Tests")] }]));
-  write(dir, "calls", "0"); write(dir, "output", "");
-  const r = run(dir, "bash", ["-c", script], { env: { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, LISTS: path.join(dir, "lists.json"), CALLS: path.join(dir, "calls"), PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", WAIT_SECONDS: "0", POLL_SECONDS: "0", GITHUB_OUTPUT: path.join(dir, "output") } });
-  assert.equal(r.status, 0); assert.equal(read(dir, "output"), "", "more than 100 checks: nothing to judge them all by, the draft stays");
-});
-
-// RG-7: auto-merge is turned on only where the default branch's rules require an approval of every pull request,
-// dismissed on push, and status checks; `gh` answers the rules, CODEOWNERS and the pull request's id from files, and
-// records the mutation it is asked for.
-test("ready-on-green: auto-merge is turned on at the validated head only where the rules require an approval", () => {
-  if (!kit.modules.has("ready-on-green") || run(KIT_ROOT, "jq", ["--version"]).status !== 0) return;
-  const script = readyStep("Merge on approval (GitHub's auto-merge, under the branch's rules)");
-  const dir = tmp("harness-ready-merge-");
-  write(dir, "bin/gh", [
-    "#!/usr/bin/env bash",
-    "case \"$*\" in",
-    "  *rules/branches/main*) cat \"$D/rules.json\" ;;",
-    "  *rulesets/*) cat \"$D/bypass\" ;;",
-    "  *pulls/7/files*) printf '%s\\n' $PATHS ;;",
-    "  *pulls/7*) echo \"${CHANGED:-2}\" ;;",
-    "  *contents/.github/CODEOWNERS*) [ -f \"$D/gh-CODEOWNERS\" ] && cat \"$D/gh-CODEOWNERS\" || { echo \"gh: ${GH_ERROR:-Not Found (HTTP 404)}\" >&2; exit 1; } ;;",
-    "  *contents/CODEOWNERS*) [ -f \"$D/CODEOWNERS\" ] && cat \"$D/CODEOWNERS\" || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;",
-    "  *contents/docs/CODEOWNERS*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;",
-    "  \"pr view\"*) echo PR_node_7 ;;",
-    "  \"api graphql\"*) printf '%s\\n' \"$@\" >> \"$D/mutation\"",
-    "    case \"$*\" in",
-    "      *mergePullRequest*) exit \"${MERGE_STATUS:-0}\" ;;",
-    "      *) [ -n \"$CLEAN\" ] && { echo 'gh: Pull request Pull request is in clean status' >&2; exit 1; }; exit \"${GRAPHQL_STATUS:-0}\" ;;",
-    "    esac ;;",
-    "  *) echo \"unexpected: $*\" >&2; exit 9 ;;",
-    "esac", ""].join("\n"), 0o755);
-  const pr = (p) => ({ type: "pull_request", ruleset_id: 42, parameters: { required_approving_review_count: 0, require_code_owner_review: false, dismiss_stale_reviews_on_push: true, require_last_push_approval: false, ...p } });
-  const checks = { type: "required_status_checks", ruleset_id: 42, parameters: { required_status_checks: [{ context: "Tests" }] } };
-  const merge = (rules, { owners, ghOwners, method = "merge", status, bypass = "never", ghError, paths = "src/a.js docs/b.md", manual = "^$", changed, clean, mergeStatus } = {}) => {
-    for (const f of ["mutation", "CODEOWNERS", "gh-CODEOWNERS"]) fs.rmSync(path.join(dir, f), { force: true });
-    write(dir, "rules.json", JSON.stringify(rules)); write(dir, "bypass", `${bypass}\n`);
-    if (owners !== undefined) write(dir, "CODEOWNERS", owners);
-    if (ghOwners !== undefined) write(dir, "gh-CODEOWNERS", ghOwners);
-    const env = { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, PR: "7", HEAD_SHA: "a".repeat(40), GH_REPO: "o/r", DEFAULT_BRANCH: "main", MERGE_METHOD: method, GH_TOKEN: "unused", ...(status ? { GRAPHQL_STATUS: status } : {}), ...(ghError ? { GH_ERROR: ghError } : {}), PATHS: paths, MANUAL_MERGE_RE: manual, ...(changed ? { CHANGED: changed } : {}), ...(clean ? { CLEAN: "1" } : {}), ...(mergeStatus ? { MERGE_STATUS: mergeStatus } : {}) };
-    const r = run(dir, "bash", ["-c", script], { env });
-    assert.equal(r.status, 0, output(r));
-    const m = fs.existsSync(path.join(dir, "mutation")) ? read(dir, "mutation") : null;
-    return { on: m !== null, m, log: r.stdout };
-  };
-  let r = merge([pr({ required_approving_review_count: 1 }), checks]);
-  assert.ok(r.on, "one approval required: auto-merge on");
-  assert.match(r.m, /enablePullRequestAutoMerge\(input: \{pullRequestId: \$id, expectedHeadOid: \$oid, mergeMethod: \$method\}\)/);
-  assert.match(r.m, /^id=PR_node_7$/m); assert.match(r.m, new RegExp(`^oid=${"a".repeat(40)}$`, "m")); assert.match(r.m, /^method=MERGE$/m);
-  assert.match(merge([pr({ required_approving_review_count: 2 }), checks], { method: "squash" }).m, /^method=SQUASH$/m);
-  assert.ok(merge([pr({ required_approving_review_count: 1, dismiss_stale_reviews_on_push: false, require_last_push_approval: true }), checks]).on, "the last push approved: on");
-  const owned = [pr({ require_code_owner_review: true }), checks];
-  assert.ok(merge(owned, { ghOwners: "# owners\n* @someone\n" }).on, "a code owner for every path: on");
-  assert.ok(merge(owned, { owners: "*\t@a @b # all\ndocs/ @c\n" }).on, "at the root, a later line with its own owner: on");
-  assert.ok(merge(owned, { owners: "vendor/\n* @a\n" }).on, "an owner-less line before `*`, which `*` overrides: on");
-  assert.ok(merge([pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "src/kit.json docs/kit.json.md" }).on, "a neighbour of the held path: on");
-  for (const [what, rules, opts] of [
-    ["no review required", [pr({}), checks], {}],
-    ["no pull_request rule", [checks], {}],
-    ["an approval not dismissed on push", [pr({ required_approving_review_count: 1, dismiss_stale_reviews_on_push: false }), checks], {}],
-    ["no required status checks", [pr({ required_approving_review_count: 1 })], {}],
-    ["an empty list of required checks", [pr({ required_approving_review_count: 1 }), { type: "required_status_checks", ruleset_id: 42, parameters: { required_status_checks: [] } }], {}],
-    ["code owners without a CODEOWNERS file", owned, {}],
-    ["code owners for some paths only", owned, { ghOwners: "src/ @a\n" }],
-    ["a later line that takes the owners away", owned, { ghOwners: "* @a\nvendor/\n" }],
-    ["a `*` line with no owner", owned, { ghOwners: "*\n" }],
-    ["the first file GitHub reads holds no `*`", owned, { ghOwners: "src/ @a\n", owners: "* @a\n" }],
-    ["a commented-out `*` line", owned, { ghOwners: "# * @a\n" }],
-    ["a ruleset this token may always bypass", [pr({ required_approving_review_count: 1 }), checks], { bypass: "always" }],
-    ["a ruleset this token may bypass for pull requests", [pr({ required_approving_review_count: 1 }), checks], { bypass: "pull_requests_only" }],
-    ["a ruleset whose bypass cannot be read", [pr({ required_approving_review_count: 1 }), checks], { bypass: "" }],
-    ["a release, which a person merges", [pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "kit.json package.json CHANGELOG.md" }],
-    ["a held path, whatever its case", [pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "Kit.JSON" }],
-    ["a pattern grep cannot use", [pr({ required_approving_review_count: 1 }), checks], { manual: "(" }],
-    ["more files than one listing reads", [pr({ required_approving_review_count: 1 }), checks], { changed: "101" }],
-    ["a file count that is not a number", [pr({ required_approving_review_count: 1 }), checks], { changed: "null" }],
-    ["the first CODEOWNERS unreadable for another reason than its absence", owned, { ghError: "Server Error (HTTP 502)", owners: "* @a\n" }],
-  ]) {
-    r = merge(rules, opts);
-    assert.ok(!r.on, `${what}: auto-merge stays off`); assert.match(r.log, /auto-merge left off/, what);
-  }
-  r = merge([pr({ required_approving_review_count: 1 }), checks], { status: "1" });
-  assert.match(r.log, /^::warning::PR #7: auto-merge could not be turned on/m, "a refused mutation leaves a warning");
-  assert.doesNotMatch(r.m, /mergePullRequest/, "refused for another reason: no merge");
-  // Approved while a draft: GitHub refuses auto-merge on a pull request already mergeable, and the job merges it at
-  // the validated head, under the rules read above.
-  r = merge([pr({ required_approving_review_count: 1 }), checks], { clean: true });
-  assert.match(r.m, /mergePullRequest\(input: \{pullRequestId: \$id, expectedHeadOid: \$oid, mergeMethod: \$method\}\)/, "already mergeable: merged");
-  assert.equal(r.m.match(new RegExp(`^oid=${"a".repeat(40)}$`, "gm")).length, 2, "both calls pinned to the validated head");
-  assert.match(r.log, /already approved, its checks green — merged at aaaaaaa/);
-  assert.match(merge([pr({ required_approving_review_count: 1 }), checks], { clean: true, mergeStatus: "1" }).log, /^::warning::PR #7: already mergeable, and the merge call was refused/m);
-  for (const [what, rules, opts] of [
-    ["no review required", [pr({}), checks], {}],
-    ["a release", [pr({ required_approving_review_count: 1 }), checks], { manual: "^kit\\.json$", paths: "kit.json" }],
-    ["a ruleset this token may bypass", [pr({ required_approving_review_count: 1 }), checks], { bypass: "always" }],
-  ]) assert.ok(!merge(rules, { ...opts, clean: true }).on, `${what}: neither auto-merge nor a merge, mergeable or not`);
-});
-
-// RG-8: the branches GitHub leaves after a merge by github-actions are deleted, where the repository deletes merged
-// branches, and only a plain one, unused by an open pull request and still at the commit merged. `gh` answers from
-// tables and records the deletions.
-test("ready-on-green: branches merged on approval are deleted, and only those", () => {
-  if (!kit.modules.has("ready-on-green") || run(KIT_ROOT, "jq", ["--version"]).status !== 0) return;
-  const script = readyStep("Delete branches merged on approval");
-  const dir = tmp("harness-ready-delete-");
-  write(dir, "bin/gh", [
-    "#!/usr/bin/env bash",
-    "case \"$*\" in",
-    "  *--method\\ DELETE*) printf '%s\\n' \"$*\" >> \"$D/deleted\" ;;",
-    "  *git/ref/heads/*) a=\"$*\"; r=${a##*git/ref/heads/}; r=${r%% *}; v=$(jq -r --arg r \"$r\" '.branches[$r] // empty' \"$D/t.json\"); [ -n \"$v\" ] && echo \"$v\" || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;",
-    "  *state=open*) jq -r '.open[]' \"$D/t.json\" ;;",
-    "  *branches/*) a=\"$*\"; r=${a##*branches/}; r=${r%% *}; jq -r --arg r \"$r\" 'if (.protected // []) | index($r) then \"true\" else \"false\" end' \"$D/t.json\" ;;",
-    "  *state=closed*) jq -r '.closed | keys[]' \"$D/t.json\" ;;",
-    "  *pulls/*) a=\"$*\"; n=${a##*pulls/}; n=${n%% *}; jq -r --arg n \"$n\" '.closed[$n] | @tsv' \"$D/t.json\" ;;",
-    "  *) jq -r '.setting' \"$D/t.json\" ;;",
-    "esac", ""].join("\n"), 0o755);
-  const A = "a".repeat(40), B = "b".repeat(40);
-  const clean = (table, body = script) => {
-    fs.rmSync(path.join(dir, "deleted"), { force: true });
-    write(dir, "t.json", JSON.stringify({ setting: "true", open: [], branches: {}, ...table }));
-    const r = run(dir, "bash", ["-c", body], { env: { ...ENV, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, D: dir, GH_REPO: "o/r", DEFAULT_BRANCH: "main", GH_TOKEN: "unused" } });
-    assert.equal(r.status, 0, output(r));
-    const d = fs.existsSync(path.join(dir, "deleted")) ? read(dir, "deleted") : "";
-    return { deleted: [...d.matchAll(/git\/refs\/heads\/(\S+)/g)].map((m) => m[1]), log: r.stdout };
-  };
-  const merged = (by, ref, sha = A, repo = "o/r") => [by, ref, sha, repo];
-  let r = clean({ closed: { 8: merged("github-actions[bot]", "claude/x-1"), 9: merged("DoColl", "feature") }, branches: { "claude/x-1": A, feature: A } });
-  assert.deepEqual(r.deleted, ["claude/x-1"], "merged by github-actions: deleted; by a person: GitHub's own setting deletes it");
-  assert.ok(script.includes("'__HARNESS_MERGE_ON_APPROVAL__' = 'off'"), "the step reads the placeholder itself");
-  assert.deepEqual(clean({ closed: { 8: merged("github-actions[bot]", "claude/x-1") }, branches: { "claude/x-1": A } }, script.replaceAll("__HARNESS_MERGE_ON_APPROVAL__", "off")).deleted, [], "MERGE_ON_APPROVAL off: nothing deleted");
-  for (const [what, table] of [
-    ["the repository keeps merged branches", { setting: "false", closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: A } }],
-    ["a branch that moved since the merge", { closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: B } }],
-    ["a branch already gone", { closed: { 8: merged("github-actions[bot]", "x") } }],
-    ["a branch an open pull request is based on", { open: ["y", "x"], closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: A } }],
-    ["a protected branch", { protected: ["release/1"], closed: { 8: merged("github-actions[bot]", "release/1") }, branches: { "release/1": A } }],
-    ["a branch an open pull request uses", { open: ["x"], closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: A } }],
-    ["the default branch", { closed: { 8: merged("github-actions[bot]", "main") }, branches: { main: A } }],
-    ["a fork's branch", { closed: { 8: merged("github-actions[bot]", "x", A, "someone/r") }, branches: { x: A } }],
-    ["a name with ..", { closed: { 8: merged("github-actions[bot]", "a/../main") }, branches: { "a/../main": A } }],
-    ["a name with a space or a quote", { closed: { 8: merged("github-actions[bot]", "a'b") }, branches: { "a'b": A } }],
-    ["another bot", { closed: { 8: merged("dependabot[bot]", "x") }, branches: { x: A } }],
-  ]) assert.deepEqual(clean(table).deleted, [], what);
-  assert.match(clean({ closed: { 8: merged("github-actions[bot]", "x") }, branches: { x: B } }).log, /^::notice::x moved since PR #8 was merged — kept\.$/m);
-});
-
-// The guard of ready-on-green (41-ready-on-green.sh): broken copies of the workflow turn RG-2, RG-3, RG-6 or RG-7 red;
-// the shipped one, and one without the auto-merge step, stay green.
 test("pr-lifecycle: broken copies of its workflows, settings the workflows contradict, or another merging workflow turn PL-1, PL-2, PL-4, PL-5 or PL-6 red", () => {
   if (!kit.modules.has("pr-lifecycle")) return;
   const pristine = tmp();
@@ -2020,66 +1754,6 @@ test("pr-lifecycle: broken copies of its workflows, settings the workflows contr
     const r = guard(files);
     assert.equal(r.status, 1, `${what}: the guard passes\n${output(r)}`);
     assert.match(output(r), new RegExp(`FAIL  ${id}: `), `${what}: ${id} is the one that fails\n${output(r)}`);
-  }
-});
-
-test("ready-on-green: broken copies of the workflow turn RG-2, RG-3, RG-6, RG-7 or RG-8 red; the shipped one stays green", () => {
-  if (!kit.modules.has("ready-on-green")) return;
-  const pristine = tmp();
-  install(pristine, ["ready-on-green"]);
-  const file = ".github/workflows/ready-on-green.yml";
-  const shipped = read(pristine, file);
-  const once = (text, from, to) => { assert.equal(text.split(from).length, 2, `${JSON.stringify(from.slice(0, 60))}: once expected`); return text.replace(from, () => to); };
-  const guard = (text) => {
-    const dir = tmp();
-    fs.cpSync(pristine, dir, { recursive: true });
-    write(dir, file, text);
-    return run(dir, "bash", ["scripts/guards.d/41-ready-on-green.sh"], { env: { ...ENV, CI: "" } });
-  };
-  const mergeStep = shipped.slice(shipped.indexOf("\n      # GitHub's own auto-merge"));
-  for (const [what, text] of [["as shipped", shipped], ["without the auto-merge step", shipped.replace(mergeStep, "\n")]]) {
-    const r = guard(text);
-    assert.equal(r.status, 0, `${what}\n${output(r)}`);
-  }
-  const mutation = "enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method})";
-  for (const [what, id, text] of [
-    ["a REST merge", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method PUT \"repos/${GH_REPO}/pulls/${PR}/merge\"\n          ID=$(gh pr view")],
-    ["a write through gh api", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api -X POST \"repos/${GH_REPO}/issues/${PR}/comments\" -f body=x\n          ID=$(gh pr view")],
-    ["another mutation", "RG-2", once(shipped, mutation, "mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method})")],
-    ["gh pr merge --auto", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh pr merge --auto \"$PR\"\n          ID=$(gh pr view")],
-    ["the lift after no head comparison", "RG-3", once(shipped, "          if [ \"$HEAD\" != \"$HEAD_SHA\" ]; then\n            echo \"::notice::PR #${PR}: head moved since the validated SHA — left as is, its own run decides.\"\n            exit 0\n          fi\n", "")],
-    ["the lift on the pull request found, not on the checks", "RG-6", once(shipped, "        if: steps.checks.outputs.done == 'true'", "        if: steps.find-pr.outputs.pr != ''")],
-    ["done written before the failed checks are read", "RG-6", once(shipped, "            FAILED=$(jq", "            echo \"done=true\" >> \"$GITHUB_OUTPUT\"\n            FAILED=$(jq")],
-    ["auto-merge on a draft never lifted", "RG-7", once(shipped, "        if: steps.ready.outputs.ready == 'true' && ", "        if: steps.checks.outputs.done == 'true' && ")],
-    ["auto-merge without the rules check", "RG-7", once(shipped, "if [ \"$REVIEWED\" != \"true\" ] || [ \"$STALE\" != \"true\" ] || [ \"$CHECKS\" -lt 1 ] || [ \"$BYPASS\" != \"false\" ]; then", "if false; then")],
-    ["a merge on any refusal", "RG-7", once(shipped, "GitHub said: $(tr '\\r\\n:' '   ' <<< \"$OUT\")\"\n            exit 0\n", "GitHub said: $(tr '\\r\\n:' '   ' <<< \"$OUT\")\"\n")],
-    ["the clean-status check only in a comment", "RG-7", once(shipped, "          if ! grep -qF 'is in clean status' <<< \"$OUT\"; then", "          # if ! grep -qF 'is in clean status' <<< \"$OUT\"; then\n          if false; then")],
-    ["a deletion whatever the setting", "RG-8", once(shipped, "if [ \"$(gh api --method GET \"repos/${GH_REPO}\" --jq .delete_branch_on_merge)\" != \"true\" ]; then", "if false; then")],
-    ["a deletion of a moved branch", "RG-8", once(shipped, "was merged — kept.\"; continue; }", "was merged — kept.\"; }")],
-    ["a deletion of a protected branch", "RG-8", once(shipped, "--jq .protected 2>/dev/null)\" = \"false\" ] || continue", "--jq .protected 2>/dev/null)\" = \"false\" ] || true")],
-    ["open pull requests read by their heads only", "RG-8", once(shipped, "--jq '.[] | .head.ref, .base.ref'", "--jq '.[] | .head.ref'")],
-    ["an exit far from the clean-status check", "RG-7", once(shipped, "GitHub said: $(tr '\\r\\n:' '   ' <<< \"$OUT\")\"\n            exit 0\n", "GitHub said: $(tr '\\r\\n:' '   ' <<< \"$OUT\")\"\n            true\n            true\n            exit 0\n")],
-    ["a deletion of a branch in use", "RG-8", once(shipped, "grep -qxF -- \"$REF\" <<< \"$OPEN\" && continue", "true")],
-    ["a second deletion", "RG-2", once(shipped, "              || echo \"::warning::PR #${N}: could not delete ${REF} — delete it by hand.\"\n          done\n", "              || echo \"::warning::PR #${N}: could not delete ${REF} — delete it by hand.\"\n          done\n          gh api --method DELETE \"repos/${GH_REPO}/git/refs/heads/main\" >/dev/null \\\n            || true\n")],
-    ["a merge without GitHub's refusal first", "RG-7", once(shipped, "if ! grep -qF 'is in clean status' <<< \"$OUT\"; then", "if false; then")],
-    ["a merge at whatever head", "RG-7", once(shipped, "mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $oid, mergeMethod: $method})", "mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method})")],
-    ["a third mutation", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api graphql \\\n            -f query='mutation { closePullRequest(input: {}) { clientMutationId } }'\n          ID=$(gh pr view")],
-    ["auto-merge whatever the paths", "RG-7", once(shipped, "if [ \"$rc\" -gt 1 ] || [ -n \"$HELD\" ]; then", "if false; then")],
-    ["auto-merge whatever the lift", "RG-7", once(shipped, "outputs.ready == 'true' && 'off' != 'off'\n", "outputs.ready == 'true' && 'off' != 'off' || always()\n")],
-    ["a write after a read on one line", "RG-2", once(shipped, "--jq '.current_user_can_bypass", "-X POST --jq '.current_user_can_bypass")],
-    ["two calls on one line", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method GET x; gh api graphql \\\n          ID=$(gh pr view")],
-    ["curl with the token", "RG-2", once(shipped, "          ID=$(gh pr view", "          curl -H \"Authorization: Bearer $GH_TOKEN\" https://api.github.com/x\n          ID=$(gh pr view")],
-    ["a draft put back", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh pr ready --undo \"$PR\"\n          ID=$(gh pr view")],
-    ["a write permission more", "RG-2", once(shipped, "      checks: read", "      checks: write")],
-    ["a body attached to its flag", "RG-2", once(shipped, "--jq '.current_user_can_bypass", "-fa=b --jq '.current_user_can_bypass")],
-    ["a read continued on the next line", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh api --method GET x \\\n            -f a=b\n          ID=$(gh pr view")],
-    ["a push through gh pr update-branch", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh pr update-branch \"$PR\"\n          ID=$(gh pr view")],
-    ["the token printed", "RG-2", once(shipped, "          ID=$(gh pr view", "          gh auth token\n          ID=$(gh pr view")],
-    ["auto-merge at whatever head", "RG-7", once(shipped, "-f oid=\"$HEAD_SHA\" -f method=\"$METHOD\" 2>&1)", "-f oid=\"$(gh pr view \"$PR\" --json headRefOid --jq .headRefOid)\" -f method=\"$METHOD\" 2>&1)")],
-  ]) {
-    const r = guard(text);
-    assert.equal(r.status, 1, `${what}: the guard must fail\n${output(r)}`);
-    assert.match(r.stderr + r.stdout, new RegExp(`FAIL\\s+${id}:`), `${what}\n${output(r)}`);
   }
 });
 
@@ -2323,549 +1997,6 @@ test("ci-workflow: broken copies of ci.yml turn CW-1, CW-2, CW-3 or CW-4 red; th
     assert.equal(r.status, 1, `${r.label}: the guard must fail\n${r.stdout}\n${r.stderr}`);
     assert.match(r.stderr, new RegExp(`FAIL\\s+${cases[i][1]}:`), `${r.label}\n${r.stdout}\n${r.stderr}`);
   }
-});
-
-test("auto-merge: broken copies of the workflow turn AM-1, AM-7, AM-8, AM-10 or AM-11 red; the shipped one, a documented dispatch and accepted CI names stay green", async () => {
-  if (!kit.modules.has("auto-merge")) return;
-  const pristine = tmp();
-  install(pristine, ["auto-merge"]);
-  assert.equal(run(pristine, "git", ["init", "-q", "-b", "main"]).status, 0);
-  assert.equal(run(pristine, "git", ["add", "-A"]).status, 0);
-  const file = ".github/workflows/auto-merge.yml";
-  const shipped = read(pristine, file);
-  // Every line containing `fragment` (`times` of them in the file) becomes the lines `by`, at its indentation; `skip`
-  // more lines after it are dropped. `by` = [] drops the line.
-  const edit = (text, fragment, times, by, skip = 0) => {
-    const from = text.split("\n"), to = [];
-    let n = 0;
-    for (let i = 0; i < from.length; i++) {
-      if (!from[i].includes(fragment)) { to.push(from[i]); continue; }
-      n++;
-      to.push(...[].concat(by).map((line) => from[i].match(/^ */)[0] + line));
-      i += skip;
-    }
-    assert.equal(n, times, `${JSON.stringify(fragment)}: ${n} line(s), ${times} expected`);
-    return to.join("\n");
-  };
-  // Inside every block opened by a line containing `opener`, up to its `fi`, the line `line` (trimmed) becomes `by`.
-  const inBlock = (text, opener, times, line, by) => {
-    const to = [];
-    let n = 0, open = false;
-    for (const l of text.split("\n")) {
-      if (l.includes(opener)) { open = true; n++; to.push(l); continue; }
-      if (open && l.trim() === "fi") open = false;
-      if (open && l.trim() === line) { to.push(...[].concat(by).map((b) => l.match(/^ */)[0] + b)); continue; }
-      to.push(l);
-    }
-    assert.equal(n, times, `${JSON.stringify(opener)}: ${n} block(s), ${times} expected`);
-    return to.join("\n");
-  };
-  // Every block opened by a line containing `opener` dropped, up to and with its `fi`.
-  const dropBlock = (text, opener, times) => {
-    const to = [];
-    let n = 0, open = false;
-    for (const l of text.split("\n")) {
-      if (!open && l.includes(opener)) { open = true; n++; continue; }
-      if (open) { if (l.trim() === "fi") open = false; continue; }
-      to.push(l);
-    }
-    assert.equal(n, times, `${JSON.stringify(opener)}: ${n} block(s), ${times} expected`);
-    return to.join("\n");
-  };
-  // Each copy in a project of its own, the guard run on it (a second or two each).
-  const guard = async (label, text) => {
-    const dir = tmp();
-    await fs.promises.cp(pristine, dir, { recursive: true });
-    if (text !== undefined) await fs.promises.writeFile(path.join(dir, file), text);
-    return new Promise((resolve) => {
-      const child = spawn("bash", ["scripts/guards.d/40-auto-merge.sh"], { cwd: dir, env: { ...ENV, CI: "" } });
-      let stdout = "", stderr = "";
-      child.stdout.on("data", (d) => { stdout += d; });
-      child.stderr.on("data", (d) => { stderr += d; });
-      child.on("close", (status) => resolve({ label, status, stdout, stderr }));
-    });
-  };
-  // The runs with their concurrency bounded by the processor count: the same work, without a burst of
-  // processes on a small runner.
-  const bounded = async (jobs) => {
-    const results = [];
-    let next = 0;
-    const worker = async () => { for (let i = next++; i < jobs.length; i = next++) results[i] = await jobs[i](); };
-    const concurrency = Math.min(jobs.length, Math.max(1, os.availableParallelism()));
-    await Promise.all(Array.from({ length: concurrency }, worker));
-    return results;
-  };
-  // Exactly one occurrence of `from` (with its newline) replaced by `to`.
-  const once = (text, from, to) => {
-    assert.equal(text.split(from).length, 2, `${JSON.stringify(from.slice(0, 60))}: once expected`);
-    return text.replace(from, () => to);
-  };
-  // The last occurrence of `from` replaced by `to`.
-  const last = (text, from, to) => {
-    const i = text.lastIndexOf(from);
-    assert.ok(i >= 0, `${JSON.stringify(from.slice(0, 60))}: not found`);
-    return text.slice(0, i) + to + text.slice(i + from.length);
-  };
-  const ind = (n, line) => " ".repeat(n) + line + "\n";
-  const checkName = ind(6, "- name: Check what the merge wrote") + ind(8, "id: check");
-  const checkIf = ind(8, "if: ${{ !cancelled() && steps.merge.outputs.merged == 'true' }}");
-  const shaLine = ind(16, "echo \"sha=$(jq -r '.sha // empty' <<< \"$OUT\")\" >> \"$GITHUB_OUTPUT\"");
-  const verdict = 'if [ "$WROTE_COUNT" -ge 300 ] || [ "$HELD" != "0" ] || [ "$WEAKENED" != "0" ]; then';
-  const firstCheck = shipped.indexOf(checkName), slot = shipped.indexOf("      # Nothing is dispatched after the merge");
-  assert.ok(firstCheck > 0 && slot > firstCheck, "promote-from-ci's check step, then the dispatch slot");
-  const loopHead = ind(10, "for attempt in 1 2 3 4 5; do");
-  const ciLoop = ind(10, "# post-merge dispatch would use.") + loopHead;
-  const checkRun = ind(10, "set -euo pipefail") + ind(10, "# The commit the merge created, listed against its first parent: the");
-  const notShown = 'echo "::error::PR #${PR} is not shown merged by this workflow after its last merge call. A call can merge and answer an error, and the pull request can show it late: check whether it is merged. If github-actions[bot] merged it, read its merge commit — a re-run does not check it; if a person did, nothing is left to do here; if it is not merged, merge it by hand."';
-  const on409 = ind(18, "exit 0 ;;") + ind(14, "esac");
-  const methodsHead = loopHead + ind(12, "for method in squash merge; do");
-  const gateEnv = ind(8, "id: gate") + ind(8, "if: steps.find-pr.outputs.pr != '' && steps.signoff.outputs.ok == 'true'") + ind(8, "env:");
-  const cleanup = ind(6, "# Delete the head ref ourselves (see the header). `!cancelled()` keeps it");
-  // Every occurrence of `from` (`times` of them) replaced by `to`.
-  const every = (text, from, times, to) => {
-    assert.equal(text.split(from).length, times + 1, `${JSON.stringify(from.slice(0, 60))}: ${times} expected`);
-    return text.split(from).join(to);
-  };
-  // The CI workflow's name is a value of the installation: names the installer accepts, each rendered.
-  const named = ["Lambda function tests", "sudoers lint", "STATE machine tests", "CI MB", "PR merge base.sha lint.jq BASH_ENV", "sudo function STATE MB PUT TIP enable"].map((name) => {
-    const dir = tmp();
-    install(dir, ["auto-merge"], { given: { PROJECT_NAME: "demo-app", CI_WORKFLOW: name } });
-    return [name, read(dir, file)];
-  });
-  const sudoers = named.find(([name]) => name === "sudoers lint")[1];
-  // The dispatch § After the merge describes, written the usual ways: a step opened by its `if`, a run block, and
-  // names of its own that the gate and the merge step use too.
-  const dispatch = once(once(shipped, ind(6, "actions: read # the sign-offs: the runs of CI and of the review"), ind(6, "actions: write # the sign-offs, and the dispatch after a merge")), cleanup,
-    ind(6, "- name: Dispatch the deploy")
-    + ind(8, "if: ${{ !cancelled() && steps.merge.outputs.merged == 'true' && steps.check.outcome == 'success' }}")
-    + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "MERGE_SHA: ${{ steps.merge.outputs.sha }}")
-    + ind(8, 'run: gh workflow run deploy.yml --ref main -f merged_sha="$MERGE_SHA"') + "\n"
-    + ind(6, "- if: ${{ !cancelled() && steps.merge.outputs.merged == 'true' && steps.check.outcome == 'success' }}")
-    + ind(8, "name: Dispatch the end-to-end tests")
-    + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "MERGE_SHA: ${{ steps.merge.outputs.sha }}")
-    + ind(8, "run: |") + ind(10, "set -euo pipefail")
-    + ind(10, 'STATE=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e.yml" --jq .state)')
-    + ind(10, 'TIP=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)')
-    + ind(10, 'MB="$MERGE_SHA"')
-    + ind(10, 'if [ "$STATE" = active ] && [ "$TIP" = "$MB" ]; then gh workflow run e2e.yml --ref main -f merged_sha="$MERGE_SHA"; fi')
-    + "\n" + cleanup);
-  // A dispatch that retries in the merge loop's own words, with a message, a JSON body and a jq key of its own, and
-  // the gate's patterns named in its script: no YAML key, no definition, no merge loop.
-  const retried = once(once(shipped, ind(6, "actions: read # the sign-offs: the runs of CI and of the review"), ind(6, "actions: write # the sign-offs, and the dispatch after a merge")), cleanup,
-    ind(6, "- name: Dispatch the deploy, retried")
-    + ind(8, "if: ${{ !cancelled() && steps.merge.outputs.merged == 'true' && steps.check.outcome == 'success' }}")
-    + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "MERGE_SHA: ${{ steps.merge.outputs.sha }}")
-    + ind(8, "run: |") + ind(10, "set -euo pipefail")
-    + ind(10, 'echo "PROJECT_GATE_RE: $PROJECT_GATE_RE"')
-    + ind(10, 'HELD_TESTS="${TEST_HOLD_RE:-^$}"')
-    + ind(10, 'BODY=$(jq -n --arg k merged_sha --arg v "$MERGE_SHA" --arg h "$HELD_TESTS" \'{ref: "main", inputs: {"\\($k)": $v, held_tests: $h}}\')')
-    + ind(10, 'JSON="{\\"ref\\":\\"main\\",\\"inputs\\":{\\"merged_sha\\":\\"$MERGE_SHA\\"}}"')
-    + ind(10, "for attempt in 1 2 3 4 5; do")
-    + ind(12, 'if gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/dispatches" --input - <<< "$BODY"; then')
-    + ind(14, 'echo "::notice::Dispatched \\"deploy.yml\\": $MERGE_SHA ($JSON)"')
-    + ind(14, "exit 0")
-    + ind(12, "fi")
-    + ind(12, 'echo "attempt ${attempt}: dispatch failed, retrying in ${attempt}s"')
-    + ind(12, 'sleep "$attempt"')
-    + ind(10, "done")
-    + ind(10, "exit 1")
-    + "\n" + cleanup);
-  // The ways a head pushed since the validated commit ends: red after a call that answered a 5xx or nothing.
-  const movedRed = 'echo "::error::PR #${PR}: head moved since the validated SHA, after a merge call that answered an error — such a call can merge, and the pull request can show it late. Check whether it is merged: if github-actions[bot] merged it, read its merge commit — a re-run does not check it; if not, its new head gets its own run."';
-  const movedNotice = 'echo "::notice::PR #${PR}: head moved since the validated SHA — leaving it to its own run."';
-  const ifCalled = 'if [ -n "${CALLED:-}" ]; then';
-  const calledBlock = (n) => ind(n, ifCalled) + ind(n + 2, movedRed) + ind(n + 2, "exit 1") + ind(n, "fi");
-  const headCheck = 'if [ "$NOW_HEAD" != "$HEAD_SHA" ]; then';
-  const headBlock = (n) => ind(n, headCheck) + calledBlock(n + 2) + ind(n + 2, movedNotice) + ind(n + 2, "exit 0") + ind(n, "fi");
-  // A job-level env added after each `timeout-minutes: 10`, its lines as given.
-  const jobEnv = (...lines) => edit(shipped, "timeout-minutes: 10", 1, ["timeout-minutes: 10", ...lines]);
-  const cases = [
-    // Before each merge call: the pull request, the tip and the merge base, read again.
-    ["the merge base not compared when the tip moved", "AM-7", inBlock(shipped, 'if [ "$NOW_MB" != "$GATE_MB" ]; then', 1, "exit 0", "true")],
-    ["a failed read of the tip merges anyway", "AM-7", inBlock(shipped, 'if ! [[ "$NOW_TIP" =~ ^[0-9a-f]{40,64}$ ]]; then', 1, "exit 1", "true")],
-    ["an unreadable merge base taken as unchanged", "AM-7", inBlock(shipped, 'if ! [[ "$NOW_MB" =~ ^[0-9a-f]{40,64}$ ]]; then', 1, "exit 1", "true")],
-    ["a merge already made left unchecked", "AM-7", edit(shipped, 'echo "sha=${NOW_COMMIT}" >> "$GITHUB_OUTPUT"', 2, [])],
-    ["a merge made by hand adopted", "AM-7", inBlock(shipped, 'if [ "$NOW_BY" != "github-actions[bot]" ]; then', 1, "exit 0", "true")],
-    ["the head on the base branch taken for a moved merge base", "AM-7", edit(shipped, 'if [ "$NOW_MB" = "$HEAD_SHA" ]; then continue; fi', 1, [])],
-    ["the last call's merge never read back", "AM-7", dropBlock(shipped, 'if [ "$NOW_MERGED" = "true" ] && [ "$NOW_BY" = "github-actions[bot]" ]; then', 1)],
-    ["a merge by anyone adopted after the last call", "AM-7", edit(shipped, 'if [ "$NOW_MERGED" = "true" ] && [ "$NOW_BY" = "github-actions[bot]" ]; then', 1, 'if [ "$NOW_MERGED" = "true" ]; then')],
-    ["a failed merge ends green", "AM-7", edit(shipped, notShown, 1, [notShown, "exit 0"])],
-    ["a retarget not checked before each call", "AM-7", dropBlock(shipped, 'if [ -z "$BASE_REF" ] || [ "$NOW_BASE" != "$BASE_REF" ]; then', 1)],
-    ["a head pushed since the gate not checked before each call", "AM-7", every(shipped, headBlock(14), 1, "")],
-    // A head pushed since: red after a call that answered a 5xx or nothing (CALLED), which may have merged.
-    ["a head moved after a call that may have merged left green, before a call", "AM-7", every(shipped, calledBlock(16), 1, "")],
-    ["a head moved after a call that may have merged left green, at a 409", "AM-10", every(shipped, calledBlock(18), 1, "")],
-    ["a head moved after a call that may have merged left green, after the last call", "AM-7", every(shipped, calledBlock(12), 1, "")],
-    ["a head moved after a call that may have merged ending green", "AM-7", inBlock(shipped, ifCalled, 3, "exit 1", "exit 0")],
-    ["a head pushed after the last call called a failed merge", "AM-7", every(shipped, headBlock(10), 1, "")],
-    ["a call that answered a 5xx or nothing not noted", "AM-10", edit(shipped, "*) CALLED=1 ;;", 1, "*) ;;")],
-    ["every failed call taken for a refusal", "AM-10", edit(shipped, '*"(HTTP 4"[0-9][0-9]")"*) ;;', 1, '*"(HTTP "*) ;;')],
-    ["CALLED assigned outside its pinned lines", "AM-7", every(shipped, loopHead, 1, ind(10, 'CALLED=""') + loopHead)],
-    ["a closed pull request called anyway, or called failed after the last call", "AM-7", dropBlock(shipped, 'if [ "$NOW_STATE" = "closed" ]; then', 2)],
-    ["a hand merge called failed after the last call", "AM-7", (() => { const from = "\n" + ind(10, 'if [ "$NOW_MERGED" = "true" ]; then'); assert.equal(shipped.split(from).length, 2); return dropBlock(shipped.split(from).join("\n" + ind(10, 'if [ "$NOW_MERGED" = "by hand" ]; then')), 'if [ "$NOW_MERGED" = "by hand" ]; then', 1); })()],
-    ["an empty field shifts the next ones", "AM-7", edit(shipped, "map(if . == null or . == \"\" then \"-\" else tostring end) | @tsv'", 2, `STATE=$(gh api "repos/\${GITHUB_REPOSITORY}/pulls/\${PR}" --jq '[.state, .head.sha, .base.ref, (.merged | tostring), (.merge_commit_sha // ""), (.merged_by.login // "")] | @tsv') || STATE=""`)],
-    ["an exit between the loop's two heads", "AM-7", last(shipped, methodsHead, loopHead + ind(12, 'if [ "$attempt" -gt 1 ]; then exit 0; fi') + ind(12, "for method in squash merge; do"))],
-    ["the tip judged taken from the event", "AM-7", edit(shipped, "GATE_TIP: ${{ steps.gate.outputs.tip }}", 1, "GATE_TIP: ${{ github.event.workflow_run.head_sha }}")],
-    ["the merge base judged taken from the event", "AM-7", edit(shipped, "GATE_MB: ${{ steps.gate.outputs.merge_base }}", 1, "GATE_MB: ${{ github.event.workflow_run.head_sha }}")],
-    ["the tip not handed over by the gate", "AM-7", edit(shipped, 'echo "tip=${TIP}" >> "$GITHUB_OUTPUT"', 1, [])],
-    ["the tip judged read again before the loop", "AM-7", once(shipped, ciLoop, ind(10, "# post-merge dispatch would use.") + ind(10, 'GATE_TIP=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${BASE_REF}" --jq \'.object.sha\')') + loopHead)],
-    ["the gate's merge base not held when missing", "AM-7", inBlock(shipped, 'if ! [[ "$MB" =~ ^[0-9a-f]{40,64}$ ]]; then', 1, "exit 0", "true")],
-    ["a string left open around the stop", "AM-7", inBlock(shipped, 'if [ "$NOW_MB" != "$GATE_MB" ]; then', 1, "exit 0", ['echo "\\"', "exit 0", 'echo "\\"'])],
-    // The range, on copies the checks of the tip were written against.
-    ["the range from base.sha", "AM-7", shipped.split("compare/${TIP}...${HEAD_SHA}\"").join("compare/${BASE_SHA}...${HEAD_SHA}\"")],
-    ["a listing of 300 files trusted when the counts agree", "AM-7", edit(shipped, 'if [ "$LISTED" -ge 300 ] || [ "$LISTED" != "$CHANGED" ]; then', 1, 'if [ "$LISTED" != "$CHANGED" ]; then')],
-    ["a reversed range", "AM-7", once(shipped, "compare/${TIP}...${HEAD_SHA}\"", "compare/${HEAD_SHA}...${TIP}\"")],
-    ["the tip re-anchored on the pull request's stored base", "AM-7", once(shipped, `TIP=$(gh api "repos/\${GITHUB_REPOSITORY}/git/ref/heads/\${BASE_REF}" --jq '.object.sha') || TIP=""`, `TIP=$(gh api "repos/\${GITHUB_REPOSITORY}/pulls/\${PR}" --jq '.base.sha') || TIP=""`)],
-    ["a second listing that replaces the range", "AM-7", once(shipped, ind(10, `ROWS=$(jq -r '.files[] | @tsv' <<< "$RANGE")`), ind(10, `RANGE=$(gh api "repos/\${GITHUB_REPOSITORY}/compare/\${HEAD_SHA}^...\${HEAD_SHA}" --jq '{base: (.merge_base_commit.sha // ""), total: .total_commits, commits: [], files: [.files[]? | [.filename, (.previous_filename // "")]], changes: []}')`) + ind(10, `ROWS=$(jq -r '.files[] | @tsv' <<< "$RANGE")`))],
-    ["the hold of a listing of 300 files without its exit", "AM-7", once(shipped, ind(12, 'echo "merge=false" >> "$GITHUB_OUTPUT"') + ind(12, "exit 0") + ind(10, "fi") + ind(10, "# The merge base the range was listed from: what the merge writes is"), ind(12, 'echo "merge=false" >> "$GITHUB_OUTPUT"') + ind(10, "fi") + ind(10, "# The merge base the range was listed from: what the merge writes is"))],
-    // What the merge wrote, judged again.
-    ["promote-from-ci without the check", "AM-10", shipped.slice(0, firstCheck) + shipped.slice(slot)],
-    ["a step between the merge and the check", "AM-10", once(shipped, checkName + checkIf + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "PR: ${{ steps.find-pr.outputs.pr }}"), ind(6, "- name: Something else") + ind(8, "run: echo hi") + "\n" + checkName + checkIf + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "PR: ${{ steps.find-pr.outputs.pr }}"))],
-    ["an unnamed step between the merge and the check", "AM-10", once(shipped, checkName + checkIf + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "PR: ${{ steps.find-pr.outputs.pr }}"), ind(6, "- run: echo hi") + "\n" + checkName + checkIf + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "PR: ${{ steps.find-pr.outputs.pr }}"))],
-    ["the check skipped when a step before it failed", "AM-10", shipped.split(checkName + checkIf).join(checkName + ind(8, "if: steps.merge.outputs.merged == 'true'"))],
-    ["a held path only noticed", "AM-10", inBlock(shipped, verdict, 1, "exit 1", "exit 0")],
-    ["the held paths left out of the verdict", "AM-10", edit(shipped, verdict, 1, 'if [ "$WROTE_COUNT" -ge 300 ] || [ "$WEAKENED" != "0" ]; then')],
-    ["a listing of 300 files trusted", "AM-10", edit(shipped, verdict, 1, 'if [ "$HELD" != "0" ] || [ "$WEAKENED" != "0" ]; then')],
-    ["a listing without its files taken as empty", "AM-10", edit(shipped, `if [ -z "$WROTE" ] || [ "$(jq -r '.listed' <<< "$WROTE")" != "array" ]; then`, 1, 'if [ -z "$WROTE" ]; then')],
-    ["the listing of a range that is always empty", "AM-10", shipped.split("compare/${PARENT}...${MERGED}\"").join("compare/${PARENT}...${PARENT}\"")],
-    ["another selection of weakened files", "AM-10", edit(shipped, "WROTE_SHRUNK=$(jq -r", 1, "WROTE_SHRUNK=$(jq -r '.changes[] | select(.status == \"removed\") | .filename' <<< \"$WROTE\")")],
-    ["an unnamed merge commit passes", "AM-10", inBlock(shipped, 'if ! [[ "$MERGED" =~ ^[0-9a-f]{40,64}$ ]]; then', 1, "exit 1", "exit 0")],
-    ["a commit read once, without waiting", "AM-10", edit(shipped, "for delay in 0 5 10; do", 2, "for delay in 0; do")],
-    ["an early exit 0", "AM-10", shipped.split(checkRun).join(ind(10, "set -euo pipefail") + ind(10, "exit 0") + ind(10, "# The commit the merge created, listed against its first parent: the"))],
-    ["a message that leaves", "AM-10", shipped.split(checkRun).join(ind(10, "set -euo pipefail") + ind(10, 'echo "PR #${PR}: nothing to check" && exit 0') + ind(10, "# The commit the merge created, listed against its first parent: the"))],
-    ["a message that runs a command", "AM-10", shipped.split(checkRun).join(ind(10, "set -euo pipefail") + ind(10, 'echo "checked: $(true)"') + ind(10, "# The commit the merge created, listed against its first parent: the"))],
-    ["a string left open around the verdict's exit", "AM-10", inBlock(shipped, verdict, 1, "exit 1", ['echo "\\"', "exit 1", 'echo "\\"'])],
-    ["an expression in a comment of the check", "AM-10", shipped.split(checkRun).join(ind(10, "set -euo pipefail") + ind(10, `# \${{ fromJSON('"x"') }}`) + ind(10, "# The commit the merge created, listed against its first parent: the"))],
-    ["an expression in a comment of the merge loop", "AM-10", once(shipped, ciLoop, ind(10, "# post-merge dispatch would use.") + ind(10, `# \${{ fromJSON('"x"') }}`) + loopHead)],
-    ["the merge keeps its commit to itself", "AM-10", last(shipped, shaLine, "")],
-    ["a second sha written after the hand-over", "AM-10", last(shipped, shaLine, shaLine + ind(16, 'echo "sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"'))],
-    ["a failed check that lets the job go on", "AM-10", once(shipped, checkName + checkIf + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "PR: ${{ steps.find-pr.outputs.pr }}"), checkName + checkIf + ind(8, "continue-on-error: true") + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "PR: ${{ steps.find-pr.outputs.pr }}"))],
-    ["a job that lets its failures go", "AM-10", edit(shipped, "timeout-minutes: 10", 1, ["timeout-minutes: 10", "continue-on-error: true"])],
-    ["a step that sets the next ones' environment", "AM-10", edit(shipped, 'echo "merge_base=${MB}" >> "$GITHUB_OUTPUT"', 1, ['echo "merge_base=${MB}" >> "$GITHUB_OUTPUT"', 'echo "MERGED=${MB}" >> "$GITHUB_ENV"'])],
-    // What the text tools would not see as YAML or bash does.
-    ["a spaced continue-on-error key", "AM-10", edit(shipped, "timeout-minutes: 10", 1, ["timeout-minutes: 10", "continue-on-error : true"])],
-    ["a bare dash step between the merge and the check", "AM-10", once(shipped, checkName + checkIf + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "PR: ${{ steps.find-pr.outputs.pr }}"), ind(6, "-") + ind(8, "name: Note") + ind(8, "run: echo hi") + "\n" + checkName + checkIf + ind(8, "env:") + ind(10, "GH_TOKEN: ${{ github.token }}") + ind(10, "PR: ${{ steps.find-pr.outputs.pr }}"))],
-    ["an anchored run block with an expression", "AM-10", once(once(shipped, ind(10, "GATE_MB: ${{ steps.gate.outputs.merge_base }}") + ind(8, "run: |"), ind(10, "GATE_MB: ${{ steps.gate.outputs.merge_base }}") + ind(8, "run: &m |")), ciLoop, ind(10, "# post-merge dispatch would use.") + ind(10, `# \${{ fromJSON('"x"') }}`) + loopHead)],
-    ["a run block opened after two spaces, with an expression", "AM-10", once(once(shipped, ind(10, "GATE_MB: ${{ steps.gate.outputs.merge_base }}") + ind(8, "run: |"), ind(10, "GATE_MB: ${{ steps.gate.outputs.merge_base }}") + ind(8, "run:  |")), ciLoop, ind(10, "# post-merge dispatch would use.") + ind(10, `# \${{ fromJSON('"x"') }}`) + loopHead)],
-    ["a run-first step with an expression", "AM-10", once(shipped, cleanup, ind(6, "- run: |") + ind(10, `# \${{ fromJSON('"x"') }}`) + ind(10, "echo hi") + ind(8, "name: Note") + "\n" + cleanup)],
-    ["BASH_ENV in a job's env", "AM-10", edit(shipped, "timeout-minutes: 10", 1, ["timeout-minutes: 10", "env:", "  BASH_ENV: /tmp/x"])],
-    ["a merge call spelled apart", "AM-10", edit(shipped, 'gh pr ready "$PR" || echo "::warning::PR #${PR}: could not mark it ready — lift draft by hand."', 1, ['gh pr ready "$PR" || echo "::warning::PR #${PR}: could not mark it ready — lift draft by hand."', 'gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/mer""ge" -f merge_method=squash -f sha="$HEAD_SHA" > /dev/null || true'])],
-    ["a merge path continued on the next line", "AM-10", edit(shipped, 'gh pr ready "$PR" || echo "::warning::PR #${PR}: could not mark it ready — lift draft by hand."', 1, ['gh pr ready "$PR" || echo "::warning::PR #${PR}: could not mark it ready — lift draft by hand."', 'gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/mer\\', 'ge" -f merge_method=squash -f sha="$HEAD_SHA" > /dev/null || true'])],
-    ["leaving before the hand-over", "AM-10", (() => { const from = ind(16, 'echo "$OUT"') + ind(16, 'echo "merged via ${method}"'); assert.equal(shipped.split(from).length, 2); return shipped.split(from).join(ind(16, 'echo "$OUT"') + ind(16, '[ -n "$OUT" ] && exit 0') + ind(16, 'echo "merged via ${method}"')); })()],
-    ["merged=false written after the hand-over", "AM-10", last(shipped, shaLine, shaLine + ind(16, 'echo "merged=false" >> "$GITHUB_OUTPUT"'))],
-    ["a sha written under a split name", "AM-10", last(shipped, shaLine, shaLine + ind(16, 'echo "s""ha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"'))],
-    ["a stop on any moved tip", "AM-7", edit(shipped, 'NOW_MB=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${NOW_TIP}...${HEAD_SHA}"', 1, "exit 0")],
-    // What follows a failed merge call: only a 409 leaves, a merge commit only when squash is refused as a method.
-    ["an exit after the 409 case", "AM-10", every(shipped, on409, 1, on409 + ind(14, "exit 0"))],
-    ["any other failure leaves the 409 case", "AM-10", every(shipped, on409, 1, ind(18, "exit 0 ;;") + ind(16, "*) exit 0 ;;") + ind(14, "esac"))],
-    ["the 409 case widened to server errors", "AM-10", edit(shipped, '*"(HTTP 409)"*)', 1, '*"(HTTP 409)"*|*"(HTTP 5"*)')],
-    ["a merge commit after any failed squash", "AM-10", edit(shipped, '*"Squash merges are not allowed"*) ;;', 1, "*) ;;")],
-    ["the squash refusal not told apart", "AM-10", dropBlock(shipped, 'if [ "$method" = squash ]; then', 1)],
-    // One definition of each pattern, however its key is spelled: a job's env would shadow the workflow's.
-    ["the patterns shadowed by a job, keys double-quoted", "AM-1", edit(shipped, "timeout-minutes: 10", 1, ["timeout-minutes: 10", "env:", `  "CLAUDE_GATE_RE": '^$'`, `  "PROJECT_GATE_RE": '^$'`, `  "TEST_HOLD_RE": '^$'`])],
-    ["the patterns shadowed by a job, keys single-quoted", "AM-1", edit(shipped, "timeout-minutes: 10", 1, ["timeout-minutes: 10", "env:", `  'CLAUDE_GATE_RE': '^$'`, `  'PROJECT_GATE_RE': '^$'`, `  'TEST_HOLD_RE': '^$'`])],
-    ["the patterns shadowed by a job, keys spaced", "AM-1", edit(shipped, "timeout-minutes: 10", 1, ["timeout-minutes: 10", "env:", "  CLAUDE_GATE_RE : '^$'", "  PROJECT_GATE_RE : '^$'", "  TEST_HOLD_RE : '^$'"])],
-    ["the patterns shadowed by a job, in a flow mapping", "AM-1", edit(shipped, "timeout-minutes: 10", 1, ["timeout-minutes: 10", "env: { CLAUDE_GATE_RE: '^$', PROJECT_GATE_RE: '^$', TEST_HOLD_RE: '^$' }"])],
-    ["the test pattern shadowed by a job, key single-quoted", "AM-8", edit(shipped, "timeout-minutes: 10", 1, ["timeout-minutes: 10", "env:", `  'TEST_HOLD_RE': '^$'`])],
-    ["the pattern shadowed in the gate step's env, key quoted", "AM-1", once(shipped, gateEnv, gateEnv + ind(10, `"CLAUDE_GATE_RE": '^$'`))],
-    // …wherever YAML can start a key, its `:` on the line or the next one.
-    ["the patterns shadowed by a job, explicit keys in a flow mapping, `:` on the next line", "AM-1", jobEnv("env: { ? CLAUDE_GATE_RE", "  : '^$', ? PROJECT_GATE_RE", "  : '^$', ? TEST_HOLD_RE", "  : '^$' }")],
-    ["the patterns shadowed by a job, keys in a flow mapping, `:` on the next line", "AM-1", jobEnv("env: { CLAUDE_GATE_RE", "  : '^$', PROJECT_GATE_RE", "  : '^$', TEST_HOLD_RE", "  : '^$' }")],
-    ["the test pattern shadowed by a job, a comment before its `:`", "AM-8", jobEnv("env: {", "  TEST_HOLD_RE # note", "  : '^$' }")],
-    ["the patterns shadowed by a job, keys after `$,` in a flow mapping", "AM-1", jobEnv("env: { A: $,CLAUDE_GATE_RE: '^$', B: $,PROJECT_GATE_RE: '^$', C: $,TEST_HOLD_RE: '^$' }")],
-    // A tab would cut a line short for the text tools.
-    ["a tab hides the end of a line of the check", "AM-10", edit(shipped, verdict, 1, `${verdict}\ttrue; fi; if false; then`)],
-    ["a step opened by a dash and a tab between the merge and the check", "AM-10", every(shipped, checkName, 1, ind(6, "-\tname: Note") + ind(8, "run: echo hi") + "\n" + checkName)],
-    // A ${{ }} outside an if's value stays refused next to the `- if:` a step may open with.
-    ["an expression in a run line that opens a step", "AM-10", once(shipped, cleanup, ind(6, '- run: echo "${{ github.head_ref }}"') + "\n" + cleanup)],
-    ["an expression in a folded if", "AM-10", once(shipped, cleanup, ind(6, "- name: Note") + ind(8, "if: >-") + ind(10, "${{ !cancelled() }}") + ind(8, "run: echo hi") + "\n" + cleanup)],
-    // The CI workflow's name is read as a neutral word on its own three lines only.
-    ["a refused word on a second line in the shape of the CI name's", "AM-10", once(shipped, cleanup, ind(6, "- name: Note") + ind(8, "env:") + ind(10, "CI_NAME: 'x BASH_ENV'") + ind(8, "run: |") + ind(10, "set -- $CI_NAME") + ind(10, `printf 'def select(f): empty;\\n' > "$HOME/$2"`) + "\n" + cleanup)],
-    ["a refused word on a second line in the shape of the CI name's, the real line respelled", "AM-10", once(once(shipped, "CI_NAME: 'CI'", 'CI_NAME: "CI"'), cleanup, ind(6, "- name: Note") + ind(8, "env:") + ind(10, "CI_NAME: 'x BASH_ENV'") + ind(8, "run: |") + ind(10, "set -- $CI_NAME") + ind(10, `printf 'def select(f): empty;\\n' > "$HOME/$2"`) + "\n" + cleanup)],
-    ["a refused word on a second comment in the shape of the CI name's", "AM-10", edit(sudoers, "# CI: every run of a workflow named sudoers lint for this commit", 1, ["# CI: every run of a workflow named sudoers lint for this commit", "# CI: every run of a workflow named x BASH_ENV for this commit"])],
-    // Every merge waits for CI: no other trigger, however it is written.
-    ["a pull_request trigger added back, as the docs fast path had", "AM-11", once(shipped, "    types: [completed]\n", "    types: [completed]\n  pull_request:\n    paths: ['docs/**', '**.md']\n")],
-    ["a manual trigger next to workflow_run", "AM-11", once(shipped, "    types: [completed]\n", "    types: [completed]\n  workflow_dispatch:\n")],
-    ["the triggers in a flow form", "AM-11", once(shipped, "    types: [completed]\n", "    types: [completed]\n  pull_request_target: {}\n")],
-    ["the merge call taken out", "AM-11", every(shipped, 'pulls/${PR}/merge"', 1, 'pulls/${PR}"')],
-    ["a second on: key", "AM-11", once(shipped, "\npermissions: {}\n", "\n\"on\": [pull_request]\npermissions: {}\n")],
-  ];
-  // The project's own patterns may name anything, a jq script or a sudoers file included.
-  const widened = shipped
-    .replace(/^  PROJECT_GATE_RE: '.*'$/m, () => "  PROJECT_GATE_RE: '^tools/filter\\.jq$|(^|/)sudoers$'");
-  assert.notEqual(widened, shipped);
-  assert.ok(widened.includes("filter\\.jq"), "PROJECT_GATE_RE replaced");
-  const greens = [
-    ["as shipped", undefined],
-    ["the project's own patterns naming a .jq file and sudoers", widened],
-    ["a comment among the triggers", once(shipped, "    types: [completed]\n", "    types: [completed]\n  # The review's end starts it too.\n")],
-    ["the dispatch of § After the merge, written the usual ways", dispatch],
-    ["a dispatch retried in the merge loop's words, with a message, a JSON body and a jq key of its own", retried],
-    ...named.map(([name, text]) => [`rendered with a CI workflow named '${name}'`, text]),
-  ];
-  const results = await bounded([...greens.map(([label, text]) => () => guard(label, text)), ...cases.map(([label, , text]) => () => guard(label, text))]);
-  for (const r of results.slice(0, greens.length)) assert.equal(r.status, 0, `${r.label}: the guard must pass\n${r.stdout}\n${r.stderr}`);
-  for (const [i, r] of results.slice(greens.length).entries()) {
-    assert.equal(r.status, 1, `${r.label}: the guard must fail\n${r.stdout}\n${r.stderr}`);
-    assert.match(r.stderr, new RegExp(`FAIL\\s+${cases[i][1]}:`), `${r.label}\n${r.stdout}\n${r.stderr}`);
-  }
-});
-
-// ---- auto-merge's merge steps, replayed on git histories ----------------------------------------------------------
-// AM-7 and AM-8 read the workflow's text. These replays run its steps, as bash runs them on a runner, against a
-// stand-in for the API that answers from a scratch git repository (test/auto-merge-fake-gh.mjs), and look at what
-// they decide: the gate's `merge` output, whether the merge call is made, and whether the check of what the merge
-// wrote ends red. Each history runs twice, with the pull request's `changed_files` counted from its stored base and
-// from the tip. jq is called by the steps themselves: without it, nothing to run, as for AM-8.
-const REPLAY = {
-  gate: "Merge gate (Claude config, Dependabot breaking bumps and Action minors)",
-  merge: "Squash-merge",
-  check: "Check what the merge wrote",
-};
-const FAKE_GH = path.join(KIT_ROOT, "test", "auto-merge-fake-gh.mjs");
-
-// A step of the rendered workflow: its env (name → value as written) and its run block, dedented.
-function workflowStep(text, name) {
-  const lines = text.split("\n");
-  const start = lines.indexOf(`      - name: ${name}`);
-  assert.ok(start >= 0, `the workflow has no step "${name}"`);
-  let end = start + 1;
-  while (end < lines.length && !/^ {0,6}\S/.test(lines[end])) end++;
-  const step = lines.slice(start + 1, end);
-  const env = {};
-  const envAt = step.indexOf("        env:");
-  if (envAt >= 0) for (const l of step.slice(envAt + 1)) { const kv = /^ {10}([A-Z_]+): (.*)$/.exec(l); if (!kv) break; env[kv[1]] = kv[2]; }
-  const condition = step.find((l) => l.startsWith("        if: "))?.slice(12) ?? null;
-  const runAt = step.indexOf("        run: |");
-  assert.ok(runAt >= 0, `step "${name}" has no run block`);
-  const body = [];
-  for (const l of step.slice(runAt + 1)) { if (l.trim() && !l.startsWith(" ".repeat(10))) break; body.push(l.slice(10)); }
-  return { env, condition, script: `${body.join("\n")}\n` };
-}
-
-// The workflow-level env: the patterns, single-quoted YAML scalars.
-function workflowEnv(text) {
-  const env = {};
-  for (const m of text.matchAll(/^  ([A-Z_]+): '((?:[^']|'')*)'$/gm)) env[m[1]] = m[2].replaceAll("''", "'");
-  return env;
-}
-
-// A scratch history. Every commit gets its own date, a minute after the last one, unless one is given.
-function history() {
-  const dir = tmp("auto-merge-replay-");
-  let minute = 0;
-  const g = (args, date) => {
-    const when = date ?? new Date(Date.UTC(2026, 0, 1, 0, ++minute)).toISOString();
-    const r = run(dir, "git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { env: { ...ENV, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
-    assert.equal(r.status, 0, `git ${args.join(" ")}\n${output(r)}`);
-    return r.stdout.trim();
-  };
-  const h = {
-    dir,
-    put: (files) => { for (const [rel, text] of Object.entries(files)) { if (text === null) fs.rmSync(path.join(dir, rel)); else write(dir, rel, text); } },
-    commit: (message, files = {}, date) => { h.put(files); g(["add", "-A"]); g(["commit", "-q", "--allow-empty", "-m", message], date); return g(["rev-parse", "HEAD"]); },
-    branch: (name, from = "main") => g(["switch", "-q", "-c", name, from]),
-    on: (name) => g(["switch", "-q", name]),
-    merge: (name, date) => { g(["merge", "-q", "--no-ff", "-m", `merge ${name}`, name], date); return g(["rev-parse", "HEAD"]); },
-    sha: (rev) => g(["rev-parse", rev]),
-    ref: (name, rev) => g(["branch", name, rev]),
-  };
-  g(["init", "-q", "-b", "main"]);
-  return h;
-}
-
-// The start of every history: a held settings file, a convention page, ordinary sources.
-const seed = (h) => h.commit("M0", { ".claude/settings.json": "S0\n", "docs/conventions/page.md": "P0\n", "CLAUDE.md": "rules\n", "src/a.txt": "a\n", "src/b.txt": "b\n", "src/c.txt": "c\n", "tests/a.test.txt": "t1\nt2\n", "tools/deploy.sh": "d\n" });
-// One commit on a branch off main: the usual pull request.
-const onBranch = (files) => { const h = history(); const base = seed(h); h.branch("h"); const head = h.commit("h", files); return { h, base, head }; };
-const many = (n, dir) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${dir}/f${String(i + 1).padStart(3, "0")}.txt`, `${i}\n`]));
-
-// The history of a branch that landed while the head, which had merged it, set a held path back.
-function setBack(heldPath, before, after) {
-  const h = history();
-  const base = seed(h);
-  h.branch("y"); h.commit("y: a held file changed, merged by hand", { [heldPath]: after });
-  h.branch("h", "main"); h.merge("y"); const head = h.commit("h: the held file set back", { [heldPath]: before, "src/a.txt": "a2\n" });
-  h.on("main"); h.merge("y");
-  return { h, base, head };
-}
-
-// A criss-cross: the head and the tip have two merge bases, y1 and y2; y2 changed a held path, merged by hand, and
-// the head sets it back. git takes one of the two bases for a three-dot listing, by committer date, while the merge
-// starts from a virtual base built from both.
-function crissCross(y2Later) {
-  const h = history();
-  const base = seed(h);
-  const [early, late] = ["2026-03-01T10:00:00Z", "2026-03-02T10:00:00Z"];
-  h.branch("y2"); h.commit("y2: a held file changed, merged by hand", { ".claude/settings.json": "S1\n" }, y2Later ? late : early);
-  h.branch("y1", "main"); h.commit("y1: harmless", { "src/b.txt": "b2\n", "src/c.txt": "c2\n" }, y2Later ? early : late);
-  h.branch("h", "main"); h.merge("y2", "2026-03-03T10:00:00Z"); h.merge("y1", "2026-03-03T11:00:00Z");
-  const head = h.commit("h: the held file set back", { ".claude/settings.json": "S0\n", "src/a.txt": "a2\n", "src/c.txt": "c\n" }, "2026-03-03T12:00:00Z");
-  h.on("main"); h.merge("y2", "2026-03-04T10:00:00Z"); h.merge("y1", "2026-03-04T11:00:00Z");
-  return { h, base, head };
-}
-
-// gate: the gate's `merge` output ("" when it wrote none); called: a merge call was made; check: the exit status of
-// the check of what the merge wrote (null when it does not run). An expectation may differ with the way the pull
-// request's files are counted: { stored, tip }. Each history: { h, base, head, validated?, between? }, `between`
-// moving the base branch after the gate and before the merge step. The replays render the workflow with
-// TEST_HOLD_RE = (^|/)tests/ and PROJECT_GATE_RE = ^tools/deploy\.sh$.
-const SCENARIOS = [
-  ["an ordinary pull request whose base moved on", { gate: "true", called: true, check: 0 }, () => {
-    const h = history(); const base = seed(h);
-    h.branch("h"); const head = h.commit("h: a source change", { "src/a.txt": "a2\n" });
-    h.on("main"); h.commit("main moves on", { "src/b.txt": "b2\n" });
-    return { h, base, head };
-  }],
-  ["a branch the head had merged landed since, and the head sets a held path back", { gate: "false", called: false, check: null }, () => setBack(".claude/settings.json", "S0\n", "S1\n")],
-  ["a documentation-only pull request that sets a convention page back", { gate: "false", called: false, check: null }, () => setBack("docs/conventions/page.md", "P0\n", "P1\n")],
-  ["a stacked pull request whose lower branch, with a held change, landed with a merge commit", { gate: "true", called: true, check: 0 }, () => {
-    const h = history(); seed(h);
-    h.branch("lower"); const base = h.commit("lower: a held change, merged by hand", { ".claude/settings.json": "S1\n", "src/l.txt": "l\n" });
-    h.branch("upper"); const head = h.commit("upper: a source change", { "src/u.txt": "u\n" });
-    h.on("main"); h.merge("lower");
-    return { h, base, head };
-  }],
-  ["a held path renamed away", { gate: "false", called: false, check: null }, () => {
-    const h = history(); const base = seed(h);
-    h.branch("h"); const head = h.commit("h: a rename out of a held path", { "CLAUDE.md": null, "docs/legacy.md": "rules\n" });
-    return { h, base, head };
-  }],
-  // The count is the only thing that holds: the head merged a branch that landed since, nothing held in either.
-  // From the stored base the pull request counts that branch's file too, and the gap holds it; from the tip, the
-  // counts agree and it merges.
-  ["a branch the head had merged landed since, nothing held", { stored: { gate: "false", called: false, check: null }, tip: { gate: "true", called: true, check: 0 } }, () => {
-    const h = history(); const base = seed(h);
-    h.branch("y"); h.commit("y: a source file", { "src/y.txt": "y\n" });
-    h.branch("h", "main"); h.merge("y"); const head = h.commit("h: a source change", { "src/a.txt": "a2\n" });
-    h.on("main"); h.merge("y");
-    return { h, base, head };
-  }],
-  ["a test that only gains lines", { gate: "true", called: true, check: 0 }, () => onBranch({ "tests/a.test.txt": "t1\nt2\nt3\n" })],
-  ["a test line rewritten", { gate: "false", called: false, check: null }, () => onBranch({ "tests/a.test.txt": "t1\nt2 weaker\n" })],
-  ["a test deleted", { gate: "false", called: false, check: null }, () => onBranch({ "tests/a.test.txt": null })],
-  ["a test renamed, unchanged", { gate: "false", called: false, check: null }, () => onBranch({ "tests/a.test.txt": null, "tests/b.test.txt": "t1\nt2\n" })],
-  ["a path of PROJECT_GATE_RE changed", { gate: "false", called: false, check: null }, () => onBranch({ "tools/deploy.sh": "d2\n" })],
-  // The merge step reads the tip again before its call: an unrelated landing changes nothing, a commit of the head
-  // landed meanwhile moves the merge base and stops it.
-  ["the base branch moved on between the gate and the merge", { gate: "true", called: true, check: 0 }, () => {
-    const h = history(); const base = seed(h);
-    h.branch("other"); h.commit("other: a source change", { "src/c.txt": "c2\n" });
-    h.branch("h", "main"); const head = h.commit("h: a source change", { "src/a.txt": "a2\n" });
-    return { h, base, head, between: (git) => { git(["switch", "-q", "main"]); git(["merge", "-q", "--no-ff", "-m", "other lands", "other"]); } };
-  }],
-  ["a commit of the head landed between the gate and the merge", { gate: "true", called: false, check: null }, () => {
-    const h = history(); const base = seed(h);
-    h.branch("h"); const first = h.commit("h: first", { "src/a.txt": "a2\n" }); const head = h.commit("h: second", { "src/b.txt": "b2\n" });
-    h.ref("part", first);
-    return { h, base, head, between: (git) => { git(["switch", "-q", "main"]); git(["merge", "-q", "--no-ff", "-m", "part lands", "part"]); } };
-  }],
-  ["a range of 299 files", { gate: "true", called: true, check: 0 }, () => {
-    const h = history(); const base = seed(h);
-    h.branch("h"); const head = h.commit("h: 299 files", many(299, "gen"));
-    return { h, base, head };
-  }],
-  ["a range of 300 files, none held", { gate: "false", called: false, check: null }, () => {
-    const h = history(); const base = seed(h);
-    h.branch("h"); const head = h.commit("h: 300 files", many(300, "gen"));
-    return { h, base, head };
-  }],
-  ["a range of 301 files whose last one is held", { gate: "false", called: false, check: null }, () => {
-    const h = history(); const base = seed(h);
-    h.branch("h"); const head = h.commit("h: 301 files", { ...many(300, "gen"), "zz/CLAUDE.md": "nested rules\n" });
-    return { h, base, head };
-  }],
-  ["a head pushed since the validated commit", { gate: "", called: false, check: null }, () => {
-    const h = history(); const base = seed(h);
-    h.branch("h"); const validated = h.commit("h: validated", { "src/a.txt": "a2\n" }); const head = h.commit("h: pushed since", { "src/b.txt": "b2\n" });
-    return { h, base, head, validated };
-  }],
-  // Two merge bases. Listed from the one git takes, the held path is seen and held, or missed: then the merge
-  // writes it, and the check after the merge turns the run red (docs/conventions/auto-merge-policy.md § Residual risks).
-  ["two merge bases, git taking the one that changed the held path", { gate: "false", called: false, check: null }, () => crissCross(true)],
-  ["two merge bases, git taking the other one", { gate: "true", called: true, check: 1 }, () => crissCross(false)],
-];
-
-async function runStep(step, { cwd, bin, scenarioEnv, context, wfEnv }) {
-  const env = { ...ENV, ...wfEnv, ...scenarioEnv, PATH: `${bin}${path.delimiter}${ENV.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: path.join(cwd, "output") };
-  delete env.NODE_TEST_CONTEXT;
-  for (const [k, v] of Object.entries(step.env)) {
-    const expr = /^\$\{\{ (.+) \}\}$/.exec(v)?.[1];
-    if (expr === undefined) { env[k] = v.replace(/^'(.*)'$/, "$1"); continue; }
-    assert.ok(Object.hasOwn(context, expr), `the replay does not know the step's \${{ ${expr} }} (${k})`);
-    env[k] = context[expr];
-  }
-  fs.writeFileSync(path.join(cwd, "output"), "");
-  fs.writeFileSync(path.join(cwd, "step.sh"), step.script);
-  const r = await new Promise((resolve) => {
-    const child = spawn("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", path.join(cwd, "step.sh")], { cwd, env });
-    let stdout = "", stderr = "";
-    child.stdout.on("data", (d) => { stdout += d; });
-    child.stderr.on("data", (d) => { stderr += d; });
-    child.on("close", (status) => resolve({ status, stdout, stderr }));
-  });
-  const outputs = Object.fromEntries(read(cwd, "output").split("\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-  return { status: r.status, log: output(r), outputs };
-}
-
-// One history, one way of counting: the gate, then the merge if the gate says so, then the check if it merged.
-async function replay(wf, history, count) {
-  const cwd = tmp("auto-merge-replay-run-");
-  const repo = path.join(cwd, "repo");
-  fs.cpSync(history.h.dir, repo, { recursive: true });
-  const bin = path.join(cwd, "bin");
-  write(bin, "gh", `#!/usr/bin/env bash\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_GH)} "$@"\n`, 0o755);
-  write(bin, "sleep", "#!/usr/bin/env bash\nexit 0\n", 0o755);
-  write(cwd, "state.json", JSON.stringify({ merged: false }));
-  const scenarioEnv = { SCEN_REPO: repo, SCEN_HEAD: history.head, SCEN_BASE_SHA: history.base, SCEN_PR_MB: count, SCEN_AUTHOR: "someone", SCEN_STATE: path.join(cwd, "state.json"), SCEN_LOG: path.join(cwd, "calls.log") };
-  const steps = Object.fromEntries(Object.entries(REPLAY).map(([k, name]) => [k, workflowStep(wf, name)]));
-  const wfEnv = workflowEnv(wf);
-  const context = { "github.token": "x", "steps.find-pr.outputs.pr": "7", "steps.event.outputs.head_sha": history.validated ?? history.head, "github.event.repository.default_branch": "main" };
-  const at = { cwd, bin, scenarioEnv, context, wfEnv };
-  const result = { gate: await runStep(steps.gate, at), merge: null, check: null };
-  if (result.gate.outputs.merge === "true") {
-    if (history.between) history.between((args) => { const r = run(repo, "git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args]); assert.equal(r.status, 0, output(r)); });
-    Object.assign(context, { "steps.gate.outputs.base_ref": result.gate.outputs.base_ref ?? "", "steps.gate.outputs.tip": result.gate.outputs.tip ?? "", "steps.gate.outputs.merge_base": result.gate.outputs.merge_base ?? "" });
-    result.merge = await runStep(steps.merge, at);
-    if (result.merge.outputs.merged === "true") {
-      context["steps.merge.outputs.sha"] = result.merge.outputs.sha ?? "";
-      result.check = await runStep(steps.check, at);
-    }
-  }
-  result.called = fs.existsSync(path.join(cwd, "calls.log")) && read(cwd, "calls.log").split("\n").some((l) => l.includes('"PUT"'));
-  return result;
-}
-
-// The order the replay runs the steps in is the one their conditions give: a change to a condition must change the
-// replay with it.
-const REPLAY_CONDITIONS = {
-  gate: "steps.find-pr.outputs.pr != '' && steps.signoff.outputs.ok == 'true'",
-  merge: "steps.find-pr.outputs.pr != '' && steps.gate.outputs.merge == 'true'",
-  check: "${{ !cancelled() && steps.merge.outputs.merged == 'true' }}",
-};
-
-test("auto-merge: the merge steps, replayed on git histories, hold or merge as the policy says", async (t) => {
-  if (!kit.modules.has("auto-merge")) return;
-  if (run(KIT_ROOT, "jq", ["--version"]).status !== 0) { t.skip("jq is not installed: the steps call it"); return; }
-  const dir = tmp();
-  install(dir, ["auto-merge"], { given: { PROJECT_NAME: "demo-app", TEST_HOLD_RE: "(^|/)tests/", PROJECT_GATE_RE: "^tools/deploy\\.sh$" } });
-  const wf = read(dir, ".github/workflows/auto-merge.yml");
-  assert.doesNotMatch(wf, /__HARNESS_/, "the workflow is rendered");
-  for (const [k, name] of Object.entries(REPLAY)) assert.equal(workflowStep(wf, name).condition, REPLAY_CONDITIONS[k], `the condition of "${name}" changed: update the replay`);
-  const runs = SCENARIOS.flatMap(([label, expected, build]) => { const h = build(); return ["stored", "tip"].map((count) => ({ label, expected, h, count })); });
-  const results = await Promise.all(runs.map(({ h, count }) => replay(wf, h, count)));
-  const wrong = [];
-  for (const [i, { label, expected, count }] of runs.entries()) {
-    const r = results[i];
-    const where = `${label} (changed_files from the ${count === "stored" ? "stored base" : "tip"})`;
-    const want = expected.stored ? expected[count] : expected;
-    const seen = { gate: r.gate.outputs.merge ?? "", called: r.called, check: r.check?.status ?? null };
-    const logs = [r.gate, r.merge, r.check].filter(Boolean).map((s) => s.log).join("\n----\n");
-    const failed = r.gate.status !== 0 ? "the gate failed" : r.merge && r.merge.status !== 0 ? "the merge step failed" : null;
-    if (failed || JSON.stringify(seen) !== JSON.stringify(want)) wrong.push(`${where}: ${failed ?? `expected ${JSON.stringify(want)}, saw ${JSON.stringify(seen)}`}\n${logs}`);
-  }
-  // Every scenario that went wrong, not the first one only: a broken step shows which histories it lets through.
-  assert.equal(wrong.length, 0, `${wrong.length} replay(s) went wrong:\n\n${wrong.join("\n\n")}`);
 });
 
 // GA-2 runs zizmor from its release archive, checked against a sha256 pinned per platform, kept in a cache for

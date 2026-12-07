@@ -31,7 +31,7 @@ Private is not enough by itself. Anyone who can write in an issue of the reposit
 - **That rests on the action, not on the token**, which can write any branch. The hook holds as long as a session can neither change git's configuration, nor skip hooks, nor call the API by itself. As read at the pinned commit, a session gets the read tools, file edits and a few file commands inside the workspace (the `acceptEdits` permission mode), `git add`, `git commit`, `git rm` and the push wrapper: no other git subcommand, no network client. Claude Code asks before a write under `.git/`, a protected path, and an unattended run has nobody to approve it (by its documentation; not tested here). Re-read all of it on every bump. The hook stops a push made by mistake or by a steered session using its tools; it is not a boundary around the token.
 - **git is hardened.** `safe.bareRepository=explicit`: git will not adopt a repository layout found inside the workspace, whose configuration could run commands.
 - **Assume the session can read every credential the job holds** (the job token, the Claude token). What bounds the risk is the input, not the output: no third party's text reaches a session.
-- A session's branch **never merges unattended**. With the `auto-merge` module that is enforced (`claude/issue-*` heads and any change to `claude.yml` are held for a human); without it, do not auto-merge them.
+- A session's branch **never merges unattended**. With the `pr-lifecycle` module that is enforced (its unattended lane never takes a `claude/issue-*` head or a change to `claude.yml`; the merge waits for a repository admin's approval); without it, do not auto-merge them.
 
 ## Accepted, in writing
 

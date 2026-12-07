@@ -1,5 +1,17 @@
 {
   "name": "claude-template",
   "version": "0.14.0",
-  "repository": "DoColl/claude-template"
+  "repository": "DoColl/claude-template",
+  "retired": {
+    "auto-merge": {
+      "since": "1.0.0",
+      "reason": "pr-lifecycle merges on an admin's approval, and with none, once turned on, for Dependabot patches and minors and the paths a project names",
+      "replacedBy": "pr-lifecycle"
+    },
+    "ready-on-green": {
+      "since": "1.0.0",
+      "reason": "pr-lifecycle lifts the draft on the last run of every signal, and merges it itself",
+      "replacedBy": "pr-lifecycle"
+    }
+  }
 }
