@@ -456,8 +456,8 @@ const NOT_HELD_BY_MERGE_GATE = new Map([
   [".github/workflows/security.yml", "a workflow that calls the gate: auto-merge-policy.md § Residual risks"],
   [".github/workflows/weekly-digest.yml", "a workflow outside the kit's list: auto-merge-policy.md § Residual risks"],
   [".github/workflows/ready-on-green.yml", "a workflow outside the kit's list, and never installed with auto-merge"],
-  [".github/workflows/pr-lifecycle.yml", "a workflow outside the kit's list, never installed with auto-merge (PL-5)"],
-  [".github/workflows/pr-lifecycle-approval.yml", "a relay with no permission, never installed with auto-merge (PL-5)"],
+  [".github/workflows/pr-lifecycle.yml", "never installed with auto-merge (PL-5); pr-lifecycle's lane holds it (LANE_NEVER)"],
+  [".github/workflows/pr-lifecycle-approval.yml", "a relay with no permission, never installed with auto-merge (PL-5); pr-lifecycle's lane holds it (LANE_NEVER)"],
   [".github/workflows/eco-design.yml", "a workflow outside the kit's list, its shape pinned by ED-3; the code it fetches and runs is named in scripts/, which is held"],
   [".github/dependabot.yml", "a file AM-5 checks, not one that configures a check"],
 ]);
@@ -516,6 +516,14 @@ test("the weekly digest's built-in gate pattern is the one auto-merge ships", ()
   const shipped = /^  CLAUDE_GATE_RE: '(.*)'$/m.exec(read(kit.modules.get("auto-merge").dir, "files/.github/workflows/auto-merge.yml"))[1];
   const digest = read(kit.modules.get("weekly-digest").dir, "files/scripts/weekly-digest.mjs");
   const builtin = /^export const DEFAULT_GATE_RE = '(.*)';$/m.exec(digest)[1].replaceAll("\\\\", "\\");
+  assert.equal(builtin, shipped);
+});
+
+// pr-lifecycle's unattended lane holds what auto-merge's gate holds: one list, two files, until auto-merge is retired.
+test("pr-lifecycle's gate pattern is the one auto-merge ships", () => {
+  const shipped = /^  CLAUDE_GATE_RE: '(.*)'$/m.exec(read(kit.modules.get("auto-merge").dir, "files/.github/workflows/auto-merge.yml"))[1];
+  const lane = read(kit.modules.get("pr-lifecycle").dir, "files/scripts/pr-lifecycle.mjs");
+  const builtin = /^export const GATE_RE = '(.*)';$/m.exec(lane)[1].replaceAll("\\\\", "\\");
   assert.equal(builtin, shipped);
 });
 

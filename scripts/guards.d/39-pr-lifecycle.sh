@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PL-1..5 — pr-lifecycle, which lifts drafts and merges with a write token on
+# PL-1..6 — pr-lifecycle, which lifts drafts and merges with a write token on
 # runs a pull request started (docs/conventions/pr-lifecycle.md). What it can
 # do is pinned here; what scripts/pr-lifecycle.mjs decides is pinned by its
 # self-test.
@@ -24,6 +24,10 @@
 #         push is started after a merge or skipped with a reason.
 #   PL-5  neither auto-merge.yml nor ready-on-green.yml is here: two
 #         workflows lifting or merging the same pull requests.
+#   PL-6  with the Dependabot lane on (unattended.dependabot), version
+#         updates stay on direct dependencies: .github/dependabot.yml sets
+#         no `allow`, and no .github/dependabot.yaml stands beside it. The
+#         lane takes an indirect major as a security update.
 . "$(dirname "$0")/_lib.sh"
 
 W=.github/workflows/pr-lifecycle.yml
@@ -120,6 +124,31 @@ if [ -z "$others" ]; then
   ok "PL-5: no other workflow lifts or merges pull requests"
 else
   fail "PL-5: pr-lifecycle and$others would both lift or merge the same pull requests: remove the other module"
+fi
+
+# ─── PL-6 ───────────────────────────────────────────────────────────────
+lane=$(node --input-type=module -e "const { default: c } = await import('./scripts/pr-lifecycle.config.mjs'); process.stdout.write(String(c?.unattended?.dependabot === true))" 2>/dev/null || echo error)
+if [ "$lane" = error ]; then
+  fail "PL-6: scripts/pr-lifecycle.config.mjs could not be read"
+elif [ "$lane" != true ]; then
+  ok "PL-6: the Dependabot lane is off"
+else
+  bad=""
+  # Comments stripped: an `allow` key in any spelling (quoted, flow, `? allow`), or an escape that could spell one.
+  if [ -f .github/dependabot.yml ]; then
+    config=$(sed 's/#.*$//' .github/dependabot.yml)
+    grep -qiE "(^|[^A-Za-z0-9_-])[\"']?allow[\"']?[[:space:]]*:|\?[[:space:]]*[\"']?allow([^A-Za-z0-9_-]|$)" <<< "$config" && bad="$bad .github/dependabot.yml sets 'allow', and the lane reads a 'dependency-type: indirect' entry as a security update;"
+    grep -qE '\\[xuUN0-9]' <<< "$config" && bad="$bad .github/dependabot.yml holds an escape (\\x, \\u…), which could spell a key this check does not see;"
+    updates=$(grep -cE '^[[:space:]]*(-[[:space:]]*)?package-ecosystem:' <<< "$config" || true)
+    cooldowns=$(grep -cE '^[[:space:]]*cooldown:' <<< "$config" || true)
+    [ "$updates" = "$cooldowns" ] || note "PL-6: .github/dependabot.yml has $updates update entr(ies) and $cooldowns cooldown block(s) — without a cooldown, a version published minutes ago merges with no approval"
+  fi
+  [ -e .github/dependabot.yaml ] && bad="$bad a .github/dependabot.yaml, which PL-6 does not read;"
+  if [ -z "$bad" ]; then
+    ok "PL-6: the Dependabot lane is on, and version updates stay on direct dependencies"
+  else
+    fail "PL-6:$bad"
+  fi
 fi
 
 finish

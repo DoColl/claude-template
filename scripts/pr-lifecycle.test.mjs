@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import config from './pr-lifecycle.config.mjs';
 import {
   checkConfig, checkEnv, globToRegExp, signalApplies, runIsFor, judgeSignal, approvalOf, decide, WRITES,
+  bumpLevel, dependabotVerdict, laneOf, checkWritten, heldPaths, GATE_RE,
   findPull, passOn, onMain, dispatchAfterMerge, checkRepository, triggersOf, workflowName, listenedNames,
 } from './pr-lifecycle.mjs';
 
@@ -19,6 +20,8 @@ const REPO = 'acme/app';
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
 const MERGED = 'c'.repeat(40);
+const TIP = 'd'.repeat(40);
+const PARENT = 'e'.repeat(40);
 const BASE = { signals: [{ path: '.github/workflows/ci.yml' }] };
 const ENV = checkEnv({ MERGE_METHOD: 'squash', MANUAL_MERGE_RE: '^kit\\.json$' });
 
@@ -47,7 +50,8 @@ test('the project settings are read whole', () => {
   };
   for (const [why, [c, re]] of Object.entries(bad)) assert.throws(() => checkConfig(c), re, why);
   assert.throws(() => checkEnv({ MERGE_METHOD: 'fast' }), /MERGE_METHOD must be one of/);
-  assert.throws(() => checkEnv({ MERGE_METHOD: 'off', MANUAL_MERGE_RE: '(' }), /not a regular expression/);
+  assert.throws(() => checkEnv({ MERGE_METHOD: 'off', MANUAL_MERGE_RE: '(' }), /not a pattern this script reads/);
+  assert.throws(() => checkEnv({ MERGE_METHOD: 'off', MANUAL_MERGE_RE: '^v\\d+' }), /not a pattern this script reads/, '\\d is a d to grep');
 });
 
 test('path patterns, and the signals a pull request expects', () => {
@@ -129,6 +133,12 @@ test('decide: the draft comes off when every signal is green, the merge follows 
   assert.deepEqual(d({ declared: undefined, approval: { ok: true, by: 'owner' } }).steps, [], 'a caller that forgets the count fails closed');
 });
 
+// The compare listing from the tip to the head, as the fake API answers it by default: the pull request's files and commits.
+const rangeOf = (state) => {
+  const commits = (state.commits?.[7] ?? ['dev']).map((login) => ({ author: { login }, committer: { login: 'web-flow' }, commit: { message: state.message ?? 'x', verification: { verified: true } } }));
+  return { files: (state.files?.[7] ?? ['src/a.js']).map((filename) => ({ filename })), commits, total_commits: commits.length, merge_base_commit: { sha: OTHER } };
+};
+
 // A fake API: the reads answer from `state`, the writes are recorded and answer as GitHub would.
 function fakeApi(state) {
   const writes = [];
@@ -149,8 +159,14 @@ function fakeApi(state) {
       state.queries = [...(state.queries ?? []), query];
       return { workflow_runs: (state.runs ?? []).filter((r) => r.path.endsWith(`/${file}`) && (!/head_sha=/.test(query) || query.includes(r.head_sha)) && (!/branch=/.test(query) || r.head_branch === 'main')).sort((a, b) => b.run_number - a.run_number) };
     },
+    compare: async (base, head) => {
+      (state.compared ??= []).push(`${base}...${head}`);
+      if (base === TIP) return state.range ?? rangeOf(state);
+      return { files: (state.wrote ?? state.files?.[7] ?? ['src/a.js']).map((filename) => ({ filename })) };
+    },
+    commit: async () => ({ parents: [{ sha: PARENT }] }),
     branch: async () => (state.branchGone ? null : { protected: state.protectedBranch ?? false }),
-    ref: async (ref) => state.refs?.[ref] ?? HEAD,
+    ref: async (ref) => state.refs?.[ref] ?? (ref === 'main' ? TIP : HEAD),
     openIssues: async () => state.issues ?? [],
     linkedIssues: async (n) => state.linked?.[n] ?? [],
     ready: async (id) => { w('ready', id); const p = Object.values(state.pulls).find((x) => x.node_id === id); p.draft = false; return true; },
@@ -172,7 +188,7 @@ function fakeApi(state) {
 const pass = async (state, over = {}) => {
   const api = fakeApi(state);
   const lines = [];
-  const done = await passOn({ api, number: 7, config: checkConfig(over.config ?? BASE), env: over.env ?? ENV, defaultBranch: 'main', log: (l) => lines.push(l) });
+  const done = await passOn({ api, number: 7, config: checkConfig(over.config ?? BASE), env: over.env ?? ENV, defaultBranch: 'main', log: (l) => lines.push(l), sleep: async () => {} });
   return { done, writes: api.writes, lines };
 };
 
@@ -361,4 +377,214 @@ test('the dispatch and main jobs run without the merge settings, which only the 
   assert.match(r.stdout, /MERGED_SHA is not a commit/, `stops on its own input, before any call, not on MERGE_METHOD:\n${r.stdout}${r.stderr}`);
   const pass = spawnSync(process.execPath, [join(HERE, 'pr-lifecycle.mjs'), 'pass'], { env: { ...env, PR: '7' }, encoding: 'utf8' });
   assert.match(pass.stdout, /MERGE_METHOD must be one of/, 'the pass job still refuses missing settings');
+});
+
+// ── The unattended lane ─────────────────────────────────────────────────────
+
+// The auto-merge module's own table (AM-5), on commit bodies in the shapes Dependabot writes and on every shape that
+// must hold. MAJOR_HOLD_RE: ^mobile/.
+const AM5 = [
+  ["merge", "security update, indirect, no update-type", "api/package-lock.json", "Bumps [@scope/server](https://github.com/example/server) from 2.0.12 to 2.1.6.\n---\nupdated-dependencies:\n- dependency-name: \"@scope/server\"\n  dependency-type: indirect\n..."],
+  ["merge", "minor group", "api/package.json", "Bumps the api-minor group with 3 updates in the /api directory:\nUpdates `@scope/core` from 12.0.4 to 12.3.2\nUpdates `@types/node` from 24.13.5 to 24.19.2\nUpdates `globals` from 17.12.0 to 17.14.0\n---\nupdated-dependencies:\n- dependency-name: \"@scope/core\"\n  update-type: version-update:semver-minor\n- dependency-name: \"@types/node\"\n  update-type: version-update:semver-minor\n- dependency-name: globals\n  update-type: version-update:semver-minor\n..."],
+  ["merge", "patch group, header line carrying links", "api/package.json", "Bumps the api-patch group in /api with 3 updates: [@scope/sdk](https://github.com/example/sdk), [@scope/core](https://github.com/example/core) and [@scope/cli](https://github.com/example/cli).\nUpdates `@scope/sdk` from 1.32.1 to 1.32.2\nUpdates `@scope/core` from 12.0.3 to 12.0.5\nUpdates `@scope/cli` from 12.0.10 to 12.0.11\n---\nupdated-dependencies:\n- dependency-name: \"@scope/sdk\"\n  update-type: version-update:semver-patch\n- dependency-name: \"@scope/core\"\n  update-type: version-update:semver-patch\n- dependency-name: \"@scope/cli\"\n  update-type: version-update:semver-patch\n..."],
+  ["merge", "actions patch group", ".github/workflows/ci.yml", "Bumps the actions-patch group with 2 updates: [actions/upload-artifact](https://github.com/actions/upload-artifact) and [actions/download-artifact](https://github.com/actions/download-artifact).\nUpdates `actions/upload-artifact` from 7.0.1 to 7.0.2\nUpdates `actions/download-artifact` from 8.0.1 to 8.0.2\n---\nupdated-dependencies:\n- dependency-name: actions/upload-artifact\n  update-type: version-update:semver-patch\n- dependency-name: actions/download-artifact\n  update-type: version-update:semver-patch\n..."],
+  ["hold", "GitHub Action minor", ".github/workflows/ci.yml", "Updates `docker/login-action` from 4.6.0 to 4.7.0\n---\nupdated-dependencies:\n- dependency-name: docker/login-action\n  update-type: version-update:semver-minor\n..."],
+  ["hold", "major in the trailer", "api/package.json", "Bumps [lib-a](https://github.com/example/lib-a) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  update-type: version-update:semver-major\n..."],
+  ["hold", "trailer says major, pair looks minor", "api/package.json", "Bumps [x](u) from 1.2.0 to 1.3.0.\n---\nupdated-dependencies:\n- dependency-name: x\n  update-type: version-update:semver-major\n..."],
+  ["merge", "indirect major (security update: the only fix)", "api/package-lock.json", "Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n..."],
+  ["merge", "indirect major typed semver-major", "api/package-lock.json", "Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n  update-type: version-update:semver-major\n..."],
+  ["hold", "direct major without update-type", "api/package.json", "Bumps [lib-a](https://github.com/example/lib-a) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:development\n..."],
+  ["hold", "indirect move to a pre-release", "api/package-lock.json", "Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1-rc.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n..."],
+  ["hold", "indirect major touching .github/", ".github/workflows/ci.yml", "Bumps [x](u) from 1.0.0 to 2.0.0.\n---\nupdated-dependencies:\n- dependency-name: x\n  dependency-type: indirect\n..."],
+  ["hold", "indirect major under a MAJOR_HOLD_RE path", "mobile/package-lock.json", "Bumps [lib-b](u) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n..."],
+  ["merge", "indirect 0.x minor (rated major) outside MAJOR_HOLD_RE", "api/package-lock.json", "Bumps [x](u) from 0.3.1 to 0.4.0.\n---\nupdated-dependencies:\n- dependency-name: x\n  dependency-type: indirect\n..."],
+  ["hold", "type line outside the trailer block", "api/package-lock.json", "Bumps [lib-a](u) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:development\n...\n  dependency-type: indirect"],
+  ["hold", "same package direct in one manifest, indirect in another", "api/package-lock.json", "Updates `lib-a` from 17.4.2 to 18.0.9\nUpdates `lib-a` from 16.4.7 to 16.6.1\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:development\n- dependency-name: lib-a\n  dependency-type: indirect\n..."],
+  ["hold", "group: direct major next to an indirect one", "api/package-lock.json", "Updates `lib-b` from 9.0.5 to 11.0.1\nUpdates `lib-a` from 17.4.2 to 18.0.9\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n- dependency-name: lib-a\n  dependency-type: direct:production\n..."],
+  ["hold", "0.x minor typed semver-minor", "web/package.json", "Updates `foo` from 0.3.1 to 0.4.0\n---\nupdated-dependencies:\n- dependency-name: foo\n  update-type: version-update:semver-minor\n..."],
+  ["hold", "group: one entry without a pair", "api/package.json", "Updates `a` from 1.2.0 to 1.3.0\nUpdates `b` to 3.0.0\n---\nupdated-dependencies:\n- dependency-name: a\n  update-type: version-update:semver-minor\n- dependency-name: b\n..."],
+  ["hold", "SHAs starting with the same digits", "api/package.json", "Bumps foo from 1a2b3c4 to 1f0e9d8.\n---\nupdated-dependencies:\n- dependency-name: foo\n..."],
+  ["hold", "untyped Action minor (security update shape)", ".github/workflows/ci.yml", "Bumps [docker/login-action](https://github.com/docker/login-action) from 4.6.0 to 4.7.0.\n---\nupdated-dependencies:\n- dependency-name: docker/login-action\n  dependency-type: direct:production\n..."],
+  ["hold", "duplicate pair standing in for an entry without one", "api/package-lock.json", "Updates `a` from 1.0.0 to 1.0.1\nUpdates `a` from 2.0.0 to 2.0.1\nUpdates the requirements on [b](u) to permit the latest version.\n---\nupdated-dependencies:\n- dependency-name: a\n- dependency-name: b\n..."],
+  ["hold", "0.0.x patch", "api/package.json", "Bumps [foo](u) from 0.0.3 to 0.0.4.\n---\nupdated-dependencies:\n- dependency-name: foo\n  update-type: version-update:semver-patch\n..."],
+  ["hold", "stable to pre-release", "api/package.json", "Bumps [foo](u) from 1.2.3 to 1.3.0-beta.1.\n---\nupdated-dependencies:\n- dependency-name: foo\n  update-type: version-update:semver-minor\n..."],
+  ["merge", "docker base image minor", "api/Dockerfile", "Bumps node from 24.11-alpine to 24.12-alpine.\n---\nupdated-dependencies:\n- dependency-name: node\n  update-type: version-update:semver-minor\n..."],
+  ["hold", "no trailer", "api/package.json", "Bumps [x](u) from 1.0.0 to 1.0.1."],
+];
+
+test('Dependabot: patch and minor merge, a major only when indirect and outside MAJOR_HOLD_RE, the rest holds', () => {
+  for (const [want, label, path, body] of AM5) {
+    const got = dependabotVerdict(body, [path], '^mobile/');
+    assert.equal(got === 'merge' ? 'merge' : 'hold', want, `${label}: ${got}`);
+  }
+  assert.match(dependabotVerdict('Bumps [x](u) from 1.0.0 to 1.0.1.', ['api/package.json'], '.'), /^hold/, 'no trailer');
+  assert.match(dependabotVerdict('', ['api/package.json'], '.'), /^hold/, 'empty body');
+  const indirect = 'Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n...';
+  for (const [hold, want, label] of [['.', 'hold', 'as shipped, every path'], ['^$', 'merge', 'holding nothing beyond .github/'], ['(', 'hold', 'unusable'], ['', 'hold', 'empty'], [undefined, 'hold', 'unset']]) {
+    const got = dependabotVerdict(indirect, ['api/package-lock.json'], hold);
+    assert.equal(got === 'merge' ? 'merge' : 'hold', want, `indirect major, MAJOR_HOLD_RE ${label}: ${got}`);
+  }
+  assert.match(dependabotVerdict(indirect, [], '^mobile/'), /^hold/, 'no changed path to judge by');
+  assert.match(dependabotVerdict(indirect, ['Mobile/package-lock.json'], '^mobile/'), /^hold/, 'MAJOR_HOLD_RE ignores case, the stricter reading');
+  assert.equal(dependabotVerdict('Bumps [@scope/server](https://github.com/example/server) from 2.0.12 to 2.1.6.\n---\nupdated-dependencies:\n- dependency-name: "@scope/server"\n  dependency-type: indirect\n...', ['api/package-lock.json'], '.'), 'merge', 'an indirect minor, MAJOR_HOLD_RE as shipped');
+});
+
+test('bumpLevel reads versions as the auto-merge gate reads them', () => {
+  for (const [from, to, want] of [
+    ['2.0.12', '2.1.6', 'minor'], ['1.2.3', '1.2.4', 'patch'], ['v4.6.0', 'v4.7.0', 'minor'], ['24-alpine', '24.12-alpine', 'minor'],
+    ['1.2.3-rc.1', '1.2.3', 'patch'], ['17.4.2', '18.0.9', 'major'], ['0.3.1', '0.4.0', 'major'], ['0.0.3', '0.0.4', 'major'],
+    ['0.3.1', '0.3.2', 'patch'], ['1.2.3', '1.3.0-beta.1', 'prerelease'], ['de7274f', '77dd5b2', 'bad'], ['1a2b3c4', '1f0e9d8', 'bad'],
+    ['`1.2.3`', '`1.2.4`', 'bad'], ['1.2.3', '-', 'bad'],
+  ]) assert.equal(bumpLevel(from, to), want, `${from} -> ${to}`);
+});
+
+const LANE_ENV = checkEnv({ MERGE_METHOD: 'squash', MANUAL_MERGE_RE: '^$', PROJECT_GATE_RE: '^infra/', MAJOR_HOLD_RE: '.' });
+const PATCH = 'Bumps [x](u) from 1.0.0 to 1.0.1.\n---\nupdated-dependencies:\n- dependency-name: x\n  update-type: version-update:semver-patch\n...';
+const bot = { user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm/x-1.0.1' }, changed_files: 1 };
+const signed = (login = 'dependabot[bot]', over = {}) => ({ author: { login }, committer: { login: 'web-flow' }, commit: { message: PATCH, verification: { verified: true } }, ...over });
+const range = (files, commits = [signed()], over = {}) => ({ files: files.map((filename) => ({ filename })), commits, total: commits.length, mergeBase: OTHER, ...over });
+
+test('the lane: what it takes and what it never takes', () => {
+  const on = { dependabot: true, paths: ['docs/**'] };
+  const lane = (pr, r, u = on) => laneOf({ unattended: u, pr: { ...bot, ...pr }, range: r, env: LANE_ENV });
+  assert.deepEqual(lane({}, range(['package.json'])), { ok: true, kind: 'dependabot', why: 'a Dependabot bump the lane takes' });
+  assert.equal(lane({}, range(['package.json']), { dependabot: false, paths: [] }).ok, false, 'off as shipped');
+  assert.equal(lane({}, range(['package.json']), { dependabot: false, paths: ['docs/**'] }).ok, false, 'the Dependabot lane off');
+  assert.equal(lane({}, range(['package.json'], [signed('dev')])).ok, false, 'a commit another author pushed');
+  assert.equal(lane({}, range(['package.json'], [signed(undefined, { commit: { message: PATCH, verification: { verified: false } } })])).ok, false, "a commit written in Dependabot's name, unsigned");
+  assert.equal(lane({}, range(['package.json'], [signed(undefined, { committer: { login: 'mallory' } })])).ok, false, 'a commit someone else committed');
+  assert.equal(lane({}, range(['package.json'], undefined, { total: 2 })).ok, false, 'a commit list cut short');
+  assert.equal(lane({ changed_files: 2 }, range(['package.json'])).ok, false, 'a count that differs from the range');
+  assert.equal(lane({ changed_files: 300 }, range(Array.from({ length: 300 }, (_, i) => `f${i}`))).ok, false, 'a listing of 300 may be cut short');
+  assert.equal(lane({}, range(['package.json'], undefined, { mergeBase: null })).ok, false, 'no merge base');
+  assert.equal(lane({}, range(['.github/workflows/pr-lifecycle.yml'])).ok, false, 'this workflow');
+  assert.equal(lane({}, range(['infra/compose.yml'])).ok, false, 'PROJECT_GATE_RE');
+  const dev = { user: { login: 'dev' }, head: { sha: HEAD, ref: 'feature' } };
+  assert.deepEqual(lane(dev, range(['docs/guide.md'])), { ok: true, kind: 'paths', why: 'every file is in unattended.paths' });
+  assert.equal(lane(dev, range(['docs/guide.md', 'src/a.js'])).ok, false, 'one file outside');
+  assert.equal(lane(dev, { ...range([]), files: [{ filename: 'docs/new.md', previous_filename: 'CLAUDE.md' }] }).ok, false, 'a rename out of a held path');
+  assert.equal(lane(dev, range(['docs/conventions/local-gate.md'])).ok, false, 'the gate reads docs/conventions/');
+  assert.equal(lane(dev, range(['openspec/specs/a/spec.md']), { dependabot: false, paths: ['openspec/**'] }).ok, false, 'openspec/ never');
+  assert.equal(lane(dev, range(['docs/.Claude/x.md'])).ok, false, 'case ignored, as grep -iE');
+  assert.equal(lane({ ...dev, head: { sha: HEAD, ref: 'claude/issue-3' } }, range(['docs/guide.md'])).ok, false, 'a CI Claude branch');
+  assert.equal(lane(dev, range(['package.json'])).ok, false, 'not Dependabot, not in the paths');
+  for (const p of ['.claude/settings.json', 'CLAUDE.md', 'scripts/pr-lifecycle.mjs', 'scripts/pr-lifecycle.config.mjs', '.github/CODEOWNERS', '.github/dependabot.yml', 'SECURITY_REVIEW.md']) {
+    assert.deepEqual(heldPaths([p], LANE_ENV), [p], `${p} is never in the lane`);
+  }
+  assert.ok(new RegExp(GATE_RE, 'i').test('scripts/guards.d/39-pr-lifecycle.sh'));
+});
+
+test('the lane settings are read whole', () => {
+  assert.deepEqual(checkConfig(BASE).unattended, { dependabot: false, paths: [] }, 'off by default');
+  for (const [u, re] of [
+    [{ dependabot: 'yes' }, /dependabot is true or false/], [{ other: 1 }, /unknown key "other"/], [[], /unattended is an object/],
+    [{ paths: ['**'] }, /none that is only \* and \//], [{ paths: ['.github/workflows/*.yml'] }, /none under \.github/], [{ paths: ['docs/[a]'] }, /path patterns/],
+  ]) assert.throws(() => checkConfig({ ...BASE, unattended: u }), re, JSON.stringify(u));
+  // A lane pattern this script cannot read holds the lane, never the pass (a value carried over from auto-merge).
+  const unusable = checkEnv({ MERGE_METHOD: 'off', PROJECT_GATE_RE: '^infra/[[:alpha:]]+' });
+  assert.equal(unusable.projectGate, null);
+  assert.deepEqual(heldPaths(['docs/a.md'], unusable), ['docs/a.md'], 'every path held');
+  assert.doesNotThrow(() => checkEnv({ MERGE_METHOD: 'off', MAJOR_HOLD_RE: '(' }));
+  assert.match(dependabotVerdict('Bumps [b](u) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: b\n  dependency-type: indirect\n...', ['api/package-lock.json'], '^[[:digit:]]'), /^hold/, 'an indirect major under a POSIX MAJOR_HOLD_RE holds');
+});
+
+test('decide: the lane merges with no approval, unless an admin asked for changes', () => {
+  const d = (over) => decide({ pr: pull({ draft: false }), repo: REPO, defaultBranch: 'main', declared: 1, verdicts: green, approval: { ok: false, why: 'none' }, lane: { ok: true, why: 'lane' }, otherReady: null, manualHeld: null, method: 'squash', queue: false, ...over });
+  assert.deepEqual(d().steps, ['merge']);
+  assert.equal(d().unattended, true);
+  assert.deepEqual(d({ approval: { ok: false, held: true, why: 'changes' } }).steps, [], 'changes requested');
+  assert.deepEqual(d({ method: 'off' }).steps, [], 'MERGE_METHOD off');
+  assert.deepEqual(d({ manualHeld: 'kit.json' }).steps, [], 'MANUAL_MERGE_RE');
+  assert.deepEqual(d({ verdicts: [{ path: 'x', verdict: 'red', why: '' }] }).steps, [], 'a red signal');
+  assert.deepEqual(d({ pr: pull({ labels: [{ name: 'session-active' }] }) }).steps, [], 'a session at work');
+  assert.equal(d({ lane: { ok: false, why: 'no' } }).why, 'none; no');
+  assert.deepEqual(d({ verdicts: [] }).steps, [], 'no signal ran: every one filtered out by its paths or authors');
+  assert.deepEqual(d({ method: 'rebase' }).steps, [], 'a rebase: the check after it would read the last commit only');
+  assert.deepEqual(d({ method: 'rebase', approval: { ok: true, by: 'owner' } }).steps, ['merge'], 'an approval merges with rebase');
+});
+
+const DEPENDABOT_LANE = { ...BASE, unattended: { dependabot: true } };
+const botPull = () => pull({ draft: false, user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm/x', repo: { full_name: REPO } } });
+
+test('a pass merges a Dependabot patch with no approval, judged on the range from the tip, then checks what it wrote', async () => {
+  const state = { pulls: { 7: botPull() }, runs: [run()], files: { 7: ['package.json'] }, commits: { 7: ['dependabot[bot]'] }, message: PATCH };
+  const r = await pass(state, { config: DEPENDABOT_LANE, env: LANE_ENV });
+  assert.deepEqual(r.writes.map((x) => x[0]), ['merge', 'deleteBranch']);
+  assert.ok(state.compared.includes(`${TIP}...${HEAD}`), 'judged from the tip, not from the pull request');
+  assert.ok(state.compared.includes(`${PARENT}...${MERGED}`), 'what the merge wrote, against its first parent');
+  assert.ok(r.lines.some((l) => /stays within the unattended lane/.test(l)));
+  assert.ok(!r.done.checkFailed);
+  assert.deepEqual((await pass({ ...structuredClone(state), pulls: { 7: botPull() } }, { config: BASE, env: LANE_ENV })).writes, [], 'the lane off');
+  assert.deepEqual((await pass({ ...structuredClone(state), pulls: { 7: botPull() }, message: PATCH.replace('1.0.1', '2.0.0') }, { config: DEPENDABOT_LANE, env: LANE_ENV })).writes, [], 'a major');
+  assert.deepEqual((await pass({ ...structuredClone(state), pulls: { 7: botPull() }, reviews: { 7: [review('owner', 'CHANGES_REQUESTED')] } }, { config: DEPENDABOT_LANE, env: LANE_ENV })).writes, [], 'changes requested');
+});
+
+test('a merge by the lane that wrote a held path goes red and says so on the pull request', async () => {
+  const state = { pulls: { 7: botPull() }, runs: [run()], files: { 7: ['package.json'] }, commits: { 7: ['dependabot[bot]'] }, message: PATCH, wrote: ['package.json', '.claude/settings.json'] };
+  const r = await pass(state, { config: DEPENDABOT_LANE, env: LANE_ENV });
+  assert.equal(r.done.merged, MERGED, 'the merge stands');
+  assert.ok(r.done.checkFailed);
+  assert.ok(r.lines.some((l) => /^::error::#7 was merged with no approval/.test(l)));
+  assert.ok(r.writes.some((w) => w[0] === 'comment' && w[1] === 7 && /\.claude\/settings\.json/.test(w[2])));
+  const out = [];
+  const api = fakeApi({ ...structuredClone(state), pulls: { 7: botPull() } });
+  await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: () => {}, onMerged: (sha) => out.push(sha), sleep: async () => {} });
+  assert.deepEqual(out, [], 'nothing is started after a merge that wrote what the lane does not take');
+  assert.deepEqual(checkWritten({ files: [{ filename: 'docs/a.md' }, { filename: 'src/b.js' }], kind: 'paths', unattended: { paths: ['docs/**'] }, env: LANE_ENV }), ['src/b.js is outside unattended.paths']);
+  assert.deepEqual(checkWritten({ files: [{ filename: 'docs/a.md' }], kind: 'paths', unattended: { paths: ['docs/**'] }, env: LANE_ENV }), []);
+});
+
+test('the lane is judged again just before the merge: a tip that moved can change it', async () => {
+  const state = { pulls: { 7: botPull() }, runs: [run()], files: { 7: ['package.json'] }, commits: { 7: ['dependabot[bot]'] }, message: PATCH };
+  const api = fakeApi(state);
+  const compare = api.compare;
+  let n = 0;
+  api.compare = async (base, head) => (base === TIP && ++n === 2 ? { ...rangeOf(state), files: [{ filename: 'package.json' }, { filename: 'CLAUDE.md' }] } : compare(base, head));
+  const lines = [];
+  await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: (l) => lines.push(l), sleep: async () => {} });
+  assert.deepEqual(api.writes, [], 'not merged');
+  assert.ok(lines.some((l) => /not merged/.test(l)));
+});
+
+test('a lane merge: retargeted since the read, merged by a call that answered an error, or unreadable', async () => {
+  const base = () => ({ pulls: { 7: botPull() }, runs: [run()], files: { 7: ['package.json'] }, commits: { 7: ['dependabot[bot]'] }, message: PATCH });
+  // Retargeted between the read and the merge call.
+  let state = base();
+  let api = fakeApi(state);
+  const pullOnce = api.pull;
+  let calls = 0;
+  api.pull = async (n) => (++calls === 1 ? pullOnce(n) : { ...(await pullOnce(n)), base: { ref: 'release' } });
+  await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: () => {}, sleep: async () => {} });
+  assert.deepEqual(api.writes, [], 'not merged into a branch nothing judged');
+  // A merge call that answers 502 but merged: checked, then handed out.
+  state = base();
+  api = fakeApi(state);
+  api.merge = async (n) => { Object.assign(state.pulls[n], { state: 'closed', merged: true, merged_by: { login: 'github-actions[bot]' }, merge_commit_sha: MERGED }); return { status: 502, data: null }; };
+  const out = [];
+  let done = await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: () => {}, onMerged: (sha) => out.push(sha), sleep: async () => {} });
+  assert.equal(done.merged, MERGED);
+  assert.deepEqual(out, [MERGED]);
+  assert.ok(state.compared.includes(`${PARENT}...${MERGED}`), 'what it wrote is checked');
+  // On approval, a call that answered an error: merged, maybe by another pass whose check held the dispatch.
+  state = { pulls: { 7: pull({ draft: false }) }, runs: [run()], reviews: { 7: [review('owner', 'APPROVED')] } };
+  api = fakeApi(state);
+  api.merge = async (n) => { Object.assign(state.pulls[n], { state: 'closed', merged: true, merged_by: { login: 'github-actions[bot]' }, merge_commit_sha: MERGED }); return { status: 502, data: null }; };
+  const none = [];
+  done = await passOn({ api, number: 7, config: checkConfig(BASE), env: ENV, defaultBranch: 'main', log: () => {}, onMerged: (sha) => none.push(sha), sleep: async () => {} });
+  assert.equal(done.merged, MERGED);
+  assert.deepEqual(none, [], 'nothing is started on a merge this pass did not check');
+  // Merged by a person meanwhile: not this pass's merge.
+  state = base();
+  api = fakeApi(state);
+  api.merge = async (n) => { Object.assign(state.pulls[n], { state: 'closed', merged: true, merged_by: { login: 'owner' } }); return { status: 405, data: { message: 'merged' } }; };
+  done = await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: () => {}, sleep: async () => {} });
+  assert.equal(done.merged, null);
+  // A lane that cannot be read: the pass goes on, nothing merges.
+  state = base();
+  api = fakeApi(state);
+  api.compare = async () => { throw new Error('GET compare: HTTP 502'); };
+  const lines = [];
+  done = await passOn({ api, number: 7, config: checkConfig(DEPENDABOT_LANE), env: LANE_ENV, defaultBranch: 'main', log: (l) => lines.push(l), sleep: async () => {} });
+  assert.deepEqual(api.writes, []);
+  assert.ok(lines.some((l) => /the lane could not be judged/.test(l)));
 });

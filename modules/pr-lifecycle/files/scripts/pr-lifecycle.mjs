@@ -43,7 +43,7 @@ const PAGE = 100;
 export function checkConfig(c) {
   const where = 'pr-lifecycle.config.mjs';
   if (!c || typeof c !== 'object' || Array.isArray(c)) throw new Error(`${where} must export an object`);
-  const known = ['signals', 'postMergeDispatch', 'postMergeSkip', 'queue'];
+  const known = ['signals', 'postMergeDispatch', 'postMergeSkip', 'queue', 'unattended'];
   for (const k of Object.keys(c)) if (!known.includes(k)) throw new Error(`${where}: unknown key "${k}"`);
   const list = (k) => { if (!Array.isArray(c[k] ?? [])) throw new Error(`${where}: ${k} must be an array`); return c[k] ?? []; };
   const entry = (k, e, keys) => {
@@ -76,19 +76,41 @@ export function checkConfig(c) {
   }
   for (const d of dispatch) if (skip.some((s) => s.path === d.path)) throw new Error(`${where}: ${d.path} is both dispatched and skipped`);
   if (c.queue !== undefined && typeof c.queue !== 'boolean') throw new Error(`${where}: queue is true or false`);
-  return { signals, postMergeDispatch: dispatch, postMergeSkip: skip, queue: c.queue ?? false };
+  const u = c.unattended ?? {};
+  if (!u || typeof u !== 'object' || Array.isArray(u)) throw new Error(`${where}: unattended is an object`);
+  for (const k of Object.keys(u)) if (!['dependabot', 'paths'].includes(k)) throw new Error(`${where}: unattended: unknown key "${k}"`);
+  if (u.dependabot !== undefined && typeof u.dependabot !== 'boolean') throw new Error(`${where}: unattended.dependabot is true or false`);
+  const paths = u.paths ?? [];
+  if (!Array.isArray(paths) || paths.some((g) => typeof g !== 'string' || !GLOB.test(g) || g.startsWith('.github/') || /^[*/]+$/.test(g))) throw new Error(`${where}: unattended.paths lists path patterns (ASCII letters and digits, _ . - @ /, * and **), none under .github/ and none that is only * and /, which would take every file`);
+  return { signals, postMergeDispatch: dispatch, postMergeSkip: skip, queue: c.queue ?? false, unattended: { dependabot: u.dependabot ?? false, paths } };
 }
 
-/** MERGE_METHOD and MANUAL_MERGE_RE, as the workflow renders them. */
+/**
+ * A path pattern of the workflow, read as the merge gates read theirs, `grep -iE`: case ignored. null when this
+ * script would read it otherwise than grep: a POSIX class, a word anchor, a JavaScript escape (\d, \w, \s, \b and
+ * their capitals mean a letter to grep), a backslash inside brackets, or what JavaScript cannot parse.
+ */
+export function usablePattern(source) {
+  if (/\[\[:|\\[<>dDwWsSbB]|\[[^\]]*\\/.test(source)) return null;
+  try { return new RegExp(source, 'i'); } catch { return null; }
+}
+function pattern(name, source) {
+  const re = usablePattern(source);
+  if (!re) throw new Error(`${name} is not a pattern this script reads as grep -iE does: write [0-9]-style ranges, no POSIX classes, word anchors, \\d-style escapes or backslashes in brackets`);
+  return re;
+}
+
+/** MERGE_METHOD and the path patterns, as the workflow renders them. */
 export function checkEnv(env) {
   const method = env.MERGE_METHOD ?? '';
   if (!MERGE_METHODS.includes(method)) throw new Error(`MERGE_METHOD must be one of ${MERGE_METHODS.join(', ')} (got ${JSON.stringify(method)})`);
-  let manual = null;
-  const source = env.MANUAL_MERGE_RE ?? '^$';
-  // Read as the merge gates read their patterns, `grep -iE`: case ignored; a POSIX class would mean something else here.
-  if (/\[\[:|\\[<>]/.test(source)) throw new Error('MANUAL_MERGE_RE: write [0-9]-style ranges, not POSIX classes or word anchors');
-  try { manual = new RegExp(source, 'i'); } catch { throw new Error('MANUAL_MERGE_RE is not a regular expression this script can use'); }
-  return { method, manual };
+  const manual = pattern('MANUAL_MERGE_RE', env.MANUAL_MERGE_RE ?? '^$');
+  // The lane's patterns: one this script cannot read holds the lane (heldPaths, dependabotVerdict), never the pass,
+  // so that a value carried over from another module does not stop the merges on approval.
+  const projectGate = usablePattern(env.PROJECT_GATE_RE ?? '^$');
+  // Kept as text: dependabotVerdict joins it to ^\.github/, and an empty or unusable one holds every major.
+  const majorHold = env.MAJOR_HOLD_RE ?? '.';
+  return { method, manual, projectGate, majorHold };
 }
 
 // ── Pure judgement ──────────────────────────────────────────────────────────
@@ -155,17 +177,163 @@ export function approvalOf({ reviews, head, roles, authors }) {
   for (const [login, r] of last) {
     const admin = roles.get(login) === 'admin' && r.user.type === 'User';
     if (!admin) continue;
-    if (r.state === 'CHANGES_REQUESTED') return { ok: false, why: `${login} requested changes` };
+    // Changes requested by an admin hold the unattended lane too.
+    if (r.state === 'CHANGES_REQUESTED') return { ok: false, held: true, why: `${login} requested changes` };
     if (r.state === 'APPROVED' && r.commit_id === head && !authors.has(login)) by ??= login;
   }
   return by ? { ok: true, by } : { ok: false, why: 'no approval by a repository admin on this head, other than its authors' };
+}
+
+// ── The unattended lane ─────────────────────────────────────────────────────
+// A merge with no approval: a Dependabot patch or minor (a major only for an indirect dependency, a security update,
+// outside MAJOR_HOLD_RE), or a pull request whose every file matches unattended.paths. Off until the project turns it
+// on in scripts/pr-lifecycle.config.mjs. Ported from the auto-merge module's gate (AM-5, AM-7, AM-10).
+
+// What the gate runs or reads, and the instructions every session loads: never merged without an approval. The same
+// list as CLAUDE_GATE_RE in the auto-merge module (a kit test holds them equal), read as grep -iE reads it.
+export const GATE_RE = '(^|/)\\.claude(/|$)|(^|/)\\.agents(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|dependency-freezes(\\.test)?\\.mjs|dependency-freezes\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json|pr-lifecycle(\\.test|\\.config)?\\.mjs)$|^security_review[^/]*\\.md$|^docs/conventions/';
+// Never in the lane either, whatever the project's patterns: this workflow and its relay, who reviews what, and what
+// Dependabot is allowed to do.
+export const LANE_NEVER = /^\.github\/(workflows\/pr-lifecycle[^/]*\.ya?ml|CODEOWNERS|dependabot\.ya?ml)$|^(docs\/)?CODEOWNERS$|^openspec\//i;
+export const DEPENDABOT = 'dependabot[bot]';
+// Who commits a Dependabot commit, as the API names them: GitHub's web-flow, or the bot itself.
+const COMMITTERS = ['web-flow', DEPENDABOT];
+// The compare API lists 300 files at most: a listing that long may be cut short.
+const COMPARE_FILES = 300;
+
+/**
+ * patch | minor | major (a different major; below 1.0 a different minor, below 0.1 a different patch: breaking by
+ * semver) | prerelease (the new version carries a suffix the old one does not) | bad (not a whole version: a SHA, a
+ * digest, an empty field).
+ */
+export function bumpLevel(from, to) {
+  const re = /^v?([0-9]+)(\.([0-9]+))?(\.([0-9]+))?(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+  const f = re.exec(from ?? ''); const t = re.exec(to ?? '');
+  if (!f || !t) return 'bad';
+  const [fa, fb, fc, fp] = [f[1], f[3] ?? '0', f[5] ?? '0', f[6] ?? ''];
+  const [ta, tb, tc, tp] = [t[1], t[3] ?? '0', t[5] ?? '0', t[6] ?? ''];
+  if (tp && tp !== fp) return 'prerelease';
+  if (fa !== ta) return 'major';
+  if (fa === '0' && fb !== tb) return 'major';
+  if (fa === '0' && fb === '0' && fc !== tc) return 'major';
+  if (fb !== tb) return 'minor';
+  return 'patch';
+}
+
+/**
+ * Whether a Dependabot pull request may merge with no approval, from its commit messages and changed paths:
+ * 'merge', or 'hold: <reason>'. Each entry of the updated-dependencies trailer is paired, by name, with its
+ * "from A to B" line; a major (trailer or pair), a move to a pre-release, an unreadable version, a GitHub Action
+ * minor (it runs with the workflow's token) or an entry without its pair holds. An entry typed indirect is a
+ * security update (version updates cover direct dependencies only: PL-6 keeps dependabot.yml so): its major goes
+ * through unless a changed path matches .github/ or MAJOR_HOLD_RE.
+ */
+export function dependabotVerdict(msgs, paths, majorHold) {
+  const entries = [];
+  let inTrailer = false; let cur = null;
+  const flush = () => { if (cur && cur.name) entries.push(cur); cur = null; };
+  for (const line of String(msgs ?? '').split('\n')) {
+    if (line === 'updated-dependencies:') { inTrailer = true; continue; }
+    if (line === '...') { inTrailer = false; flush(); continue; }
+    if (!inTrailer) continue;
+    if (line.startsWith('- ')) { flush(); cur = { name: '', type: '-', update: '-' }; }
+    let m;
+    if (cur && (m = /^- dependency-name: (\S+)/.exec(line))) cur.name = m[1].replaceAll('"', '');
+    else if (cur && (m = /^ {2}dependency-type: (\S+)/.exec(line))) cur.type = m[1];
+    else if (cur && (m = /^ {2}update-type: (\S+)/.exec(line))) cur.update = m[1];
+  }
+  flush();
+  // By name: a package with any entry not typed indirect (direct in one manifest, indirect in another) is direct.
+  const direct = new Set(entries.filter((e) => e.type !== 'indirect').map((e) => e.name));
+  for (const e of entries) if (e.update === 'version-update:semver-major' && direct.has(e.name)) return `hold: the trailer says semver-major for ${e.name}`;
+  const pairs = [];
+  for (const raw of String(msgs ?? '').split('\n')) {
+    if (!/^(Bumps|Updates) /.test(raw)) continue;
+    const line = raw.replace(/\.$/, '');
+    const m = /^Bumps \[([^\]]+)\]\([^)]*\) from ([^ ]+) to ([^ ]+)$/.exec(line)
+      ?? /^Bumps ([^ [\]]+) from ([^ ]+) to ([^ ]+)$/.exec(line)
+      ?? /^Updates `([^`]+)` from ([^ ]+) to ([^ ]+)$/.exec(line);
+    if (m) pairs.push({ name: m[1], from: m[2], to: m[3] });
+  }
+  const names = [...new Set(entries.map((e) => e.name))].sort();
+  const paired = [...new Set(pairs.map((p) => p.name))].sort();
+  if (!names.length || names.join('\n') !== paired.join('\n')) return 'hold: the version pairs do not match the trailer entries';
+  for (const { name, from, to } of pairs) {
+    const level = bumpLevel(from, to);
+    if (level === 'patch') continue;
+    if (level === 'minor') {
+      if (paths.some((p) => p.startsWith('.github/'))) return `hold: minor bump of the GitHub Action ${name}`;
+      continue;
+    }
+    if (level === 'major') {
+      // Only "no path matched" lets an indirect major through: a match, an unusable pattern or no path holds.
+      const re = usablePattern(`^\\.github/|${majorHold || '.'}`);
+      const held = !re || !paths.length || paths.some((p) => re.test(p));
+      if (held || direct.has(name)) return `hold: major bump of ${name}: ${from} -> ${to}`;
+      continue;
+    }
+    return `hold: ${level} bump of ${name}: ${from} -> ${to}`;
+  }
+  return 'merge';
+}
+
+/** The paths of a compare listing, a rename's old path included: a rename out of a held path is still seen. */
+const pathsOf = (files) => files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
+
+/** The paths no unattended merge may touch: the gate's, the project's own (PROJECT_GATE_RE: every path when unusable), and LANE_NEVER. */
+export function heldPaths(paths, env) {
+  const gate = new RegExp(GATE_RE, 'i');
+  return paths.filter((p) => gate.test(p) || !env.projectGate || env.projectGate.test(p) || LANE_NEVER.test(p));
+}
+
+/**
+ * Whether this pull request may merge with no approval. range: the compare listing from the default branch's tip to
+ * the head (AM-7: what the merge brings in, not what the pull request shows), as { files, commits, total, mergeBase }.
+ */
+export function laneOf({ unattended, pr, range, env }) {
+  const no = (why) => ({ ok: false, why });
+  if (!unattended.dependabot && !unattended.paths.length) return no('no unattended lane is set');
+  if (range.files.length >= COMPARE_FILES || range.files.length !== pr.changed_files) return no(`${range.files.length} file(s) listed from the tip, ${pr.changed_files} on the pull request: not judged unattended`);
+  if (!SHA.test(range.mergeBase ?? '')) return no('the range from the tip came back without its merge base');
+  const paths = pathsOf(range.files);
+  const held = heldPaths(paths, env);
+  if (held.length) return no(`touches ${held[0]}, never merged without an approval`);
+  if (pr.user?.login === DEPENDABOT) {
+    if (!unattended.dependabot) return no('the Dependabot lane is off');
+    // Every commit Dependabot's: a commit pushed onto its branch would ride the lane unreviewed.
+    if (range.total !== range.commits.length) return no('Dependabot: commit list incomplete');
+    if (range.commits.some((c) => c.author?.login !== DEPENDABOT)) return no('Dependabot: a commit another author wrote');
+    // The author is read from an e-mail anyone can write. A commit Dependabot made is signed by GitHub, which also
+    // commits it: anything else is someone writing in Dependabot's name.
+    if (range.commits.some((c) => c.commit?.verification?.verified !== true || !COMMITTERS.includes(c.committer?.login))) return no('Dependabot: a commit not signed and committed by GitHub for Dependabot');
+    const verdict = dependabotVerdict(range.commits.map((c) => c.commit?.message ?? '').join('\n'), paths, env.majorHold);
+    return verdict === 'merge' ? { ok: true, kind: 'dependabot', why: 'a Dependabot bump the lane takes' } : no(`Dependabot: ${verdict.replace(/^hold: /, '')}`);
+  }
+  if (!unattended.paths.length) return no('no unattended path is set');
+  if (CLAUDE_HEAD.test(pr.head.ref)) return no(`${pr.head.ref} is a branch a CI Claude session wrote`);
+  const res = unattended.paths.map(globToRegExp);
+  const outside = paths.find((p) => p.startsWith('.github/') || !res.some((re) => re.test(p)));
+  if (outside !== undefined) return no(`${outside} is outside unattended.paths`);
+  return { ok: true, kind: 'paths', why: 'every file is in unattended.paths' };
+}
+
+/** What a merge by the lane wrote, judged again (AM-10): the problems found, none when it holds. */
+export function checkWritten({ files, kind, unattended, env }) {
+  if (files.length >= COMPARE_FILES) return [`${files.length} files changed: the listing may be cut short`];
+  const paths = pathsOf(files);
+  const problems = heldPaths(paths, env).map((p) => `${p} is never merged without an approval`);
+  if (kind === 'paths') {
+    const res = unattended.paths.map(globToRegExp);
+    for (const p of paths) if (p.startsWith('.github/') || !res.some((re) => re.test(p))) problems.push(`${p} is outside unattended.paths`);
+  }
+  return problems;
 }
 
 /**
  * What a pass does, from what it read. Steps: 'ready' (lift the draft), 'merge'. A pass that lifts a draft an
  * admin already approved merges it too: nothing else would start a pass after the lift.
  */
-export function decide({ pr, repo, defaultBranch, declared, verdicts, approval, otherReady, manualHeld, method, queue }) {
+export function decide({ pr, repo, defaultBranch, declared, verdicts, approval, lane = { ok: false, why: '' }, otherReady, manualHeld, method, queue }) {
   const stop = (state, why) => ({ state, steps: [], why });
   if (pr.state !== 'open') return stop('closed', `#${pr.number} is ${pr.merged ? 'merged' : 'closed'}`);
   if (pr.base.ref !== defaultBranch) return stop('other-base', `#${pr.number} goes into ${pr.base.ref}, not ${defaultBranch}`);
@@ -185,9 +353,14 @@ export function decide({ pr, repo, defaultBranch, declared, verdicts, approval, 
   }
   if (method === 'off') return { state: 'ready', steps, why: 'MERGE_METHOD is off: a person merges' };
   if (manualHeld) return { state: 'ready', steps, why: `#${pr.number} touches ${manualHeld}, merged by hand here (MANUAL_MERGE_RE)` };
-  if (!approval.ok) return { state: 'ready', steps, why: approval.why };
-  steps.push('merge');
-  return { state: 'merging', steps, why: `approved by ${approval.by}` };
+  if (approval.ok) return { state: 'merging', steps: [...steps, 'merge'], why: `approved by ${approval.by}` };
+  // No approval: the unattended lane, unless an admin requested changes. Never on no signal (every one filtered
+  // out by its paths or authors: nothing ran), nor with a rebase, whose last commit alone the check after it reads.
+  const ran = verdicts.some((v) => v.verdict === 'green');
+  if (lane.ok && !ran) return { state: 'ready', steps, why: `${approval.why}; no signal ran on this pull request, so the lane does not take it` };
+  if (lane.ok && method === 'rebase') return { state: 'ready', steps, why: `${approval.why}; the lane does not merge with rebase` };
+  if (!approval.held && lane.ok) return { state: 'merging', steps: [...steps, 'merge'], unattended: true, why: `unattended: ${lane.why}` };
+  return { state: 'ready', steps, why: lane.why ? `${approval.why}; ${lane.why}` : approval.why };
 }
 
 // ── The API ─────────────────────────────────────────────────────────────────
@@ -239,6 +412,8 @@ export function makeApi({ token, repo, fetch = globalThis.fetch }) {
       if (res.status !== 200) throw new Error(`GET the role of ${login}: HTTP ${res.status}`);
       return res.data?.role_name ?? null;
     },
+    compare: (base, head) => get(`${r}/compare/${base}...${head}`),
+    commit: (sha) => get(`${r}/git/commits/${sha}`),
     runs: (file, query) => get(`${r}/actions/workflows/${encodeURIComponent(file)}/runs?per_page=${PAGE}&${query}`),
     branch: async (ref) => {
       const res = await call('GET', `${r}/branches/${encodeURIComponent(ref)}`);
@@ -309,6 +484,18 @@ async function readApproval({ api, number, head, authors }) {
   return approvalOf({ reviews, head, roles, authors });
 }
 
+/** The unattended lane, judged on what the merge would bring in: the range from the default branch's tip to the head (AM-7). */
+async function readLane({ api, pr, config, env, defaultBranch }) {
+  const u = config.unattended;
+  if (!u.dependabot && !u.paths.length) return { ok: false, why: '' };
+  const tip = await api.ref(defaultBranch);
+  if (!SHA.test(tip ?? '')) throw new Error(`the tip of ${defaultBranch} could not be read`);
+  const c = await api.compare(tip, pr.head.sha);
+  if (!Array.isArray(c?.files) || !Array.isArray(c?.commits) || !Number.isInteger(c?.total_commits)) throw new Error(`#${pr.number}: the range from the tip of ${defaultBranch} could not be read`);
+  const range = { files: c.files, commits: c.commits, total: c.total_commits, mergeBase: c.merge_base_commit?.sha };
+  return laneOf({ unattended: u, pr, range, env });
+}
+
 /** Everything a decision needs, read fresh. */
 export async function gatherPull({ api, number, config, env, defaultBranch }) {
   const pr = await api.pull(number);
@@ -340,13 +527,15 @@ export async function gatherPull({ api, number, config, env, defaultBranch }) {
     verdicts.push({ path: signal.path, ...judgeSignal(runs) });
   }
   const approval = await readApproval({ api, number, head, authors });
+  // A lane that cannot be read is no lane: the pass goes on, and the draft is still lifted for an approval.
+  const lane = approval.ok || approval.held ? { ok: false, why: '' } : await readLane({ api, pr, config, env, defaultBranch }).catch((e) => ({ ok: false, why: `the lane could not be judged: ${e.message}` }));
   const manualHeld = files.find((f) => env.manual.test(f)) ?? null;
   let otherReady = null;
   if (config.queue && pr.draft) {
     const open = list(await api.openPulls(), 'open pull requests');
     otherReady = open.find((p) => p.number !== pr.number && !p.draft && p.base.ref === defaultBranch && p.head.repo?.full_name === repo)?.number ?? null;
   }
-  return { pr, verdicts, approval, authors, manualHeld, otherReady };
+  return { pr, verdicts, approval, lane, authors, manualHeld, otherReady };
 }
 
 async function deleteBranch({ api, pr, defaultBranch, log }) {
@@ -374,15 +563,33 @@ async function closeLinked({ api, pr, log }) {
   }
 }
 
+/** What a merge by the lane wrote, listed against its first parent (the tip it landed on) and judged again: AM-10. */
+async function writtenBy({ api, merged, kind, config, env, sleep }) {
+  // A commit just written can take a moment to be readable: three reads, five and ten seconds apart.
+  const retry = async (read) => {
+    for (const delay of [0, 5000, 10000]) {
+      await sleep(delay);
+      try { const v = await read(); if (v) return v; } catch { /* read again */ }
+    }
+    return null;
+  };
+  const parent = await retry(async () => { const p = (await api.commit(merged))?.parents?.[0]?.sha; return SHA.test(p ?? '') ? p : null; });
+  if (!parent) return [`could not be read (${merged.slice(0, 7)})`];
+  const files = await retry(async () => { const c = await api.compare(parent, merged); return Array.isArray(c?.files) ? c.files : null; });
+  if (!files) return ['could not be listed'];
+  return checkWritten({ files, kind, unattended: config.unattended, env });
+}
+
 /** One pass on one pull request. Returns what it did; `merged` holds the merge commit when it merged. */
-export async function passOn({ api, number, config, env, defaultBranch, log, liftOnly = false, onMerged = () => {} }) {
+export async function passOn({ api, number, config, env, defaultBranch, log, liftOnly = false, onMerged = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const read = await gatherPull({ api, number, config, env, defaultBranch });
   const d = decide({ ...read, repo: api.repo, defaultBranch, declared: config.signals.length, method: liftOnly ? 'off' : env.method, queue: config.queue });
   log(`#${number}: ${d.state} — ${plain(d.why)}`);
   const head = read.pr.head.sha;
   const again = async () => {
     const now = await api.pull(number);
-    return now.state === 'open' && now.head.sha === head && !now.labels.some((l) => l.name === HOLD_LABEL) ? now : null;
+    // Retargeted since the read, it would land where nothing judged it.
+    return now.state === 'open' && now.head.sha === head && now.base.ref === defaultBranch && now.head.repo?.full_name === api.repo && !now.labels.some((l) => l.name === HOLD_LABEL) ? now : null;
   };
   let done = { number, state: d.state, lifted: false, merged: null };
   if (d.steps.includes('ready')) {
@@ -396,17 +603,54 @@ export async function passOn({ api, number, config, env, defaultBranch, log, lif
     if (!now || now.draft) { log(`#${number}: moved since it was read — its next pass decides`); return done; }
     // A review submitted since the read (changes requested, a dismissal) counts: read it again, last thing.
     const approval = await readApproval({ api, number, head, authors: read.authors });
-    if (!approval.ok) { log(`#${number}: ${plain(approval.why)} — not merged`); return done; }
-    const res = await api.merge(number, head, env.method);
-    if (res.status !== 200 || !SHA.test(res.data?.sha ?? '')) {
-      const after = await api.pull(number);
-      if (after.merged) { log(`#${number}: already merged`); return done; }
-      log(`::warning::#${number}: GitHub refused the merge (HTTP ${res.status}: ${plain(res.data?.message)}) — merge it by hand`);
-      return { ...done, state: 'blocked' };
+    let lane = null;
+    if (!approval.ok) {
+      // The lane, judged again on the tip as it is now: a branch landed since can change what the merge writes.
+      lane = d.unattended && !approval.held ? await readLane({ api, pr: now, config, env, defaultBranch }).catch((e) => ({ ok: false, why: `the lane could not be judged: ${e.message}` })) : null;
+      if (!lane?.ok) { log(`#${number}: ${plain(lane?.why || approval.why)} — not merged`); return done; }
     }
-    log(`#${number}: merged at ${head.slice(0, 7)} as ${res.data.sha.slice(0, 7)}`);
-    done = { ...done, state: 'merged', merged: res.data.sha };
-    onMerged(res.data.sha);
+    const res = await api.merge(number, head, env.method);
+    let sha = res.data?.sha;
+    let answered = true;
+    if (res.status !== 200 || !SHA.test(sha ?? '')) {
+      // A call can merge and answer an error. Merged by this job's token, it is this pass's merge, and what
+      // follows a merge follows it; merged by anyone else, it is not.
+      const after = await api.pull(number);
+      if (!after.merged) {
+        log(`::warning::#${number}: GitHub refused the merge (HTTP ${res.status}: ${plain(res.data?.message)}) — merge it by hand`);
+        return { ...done, state: 'blocked' };
+      }
+      if (after.merged_by?.login !== 'github-actions[bot]') { log(`#${number}: merged by someone else meanwhile`); return done; }
+      sha = after.merge_commit_sha;
+      if (!SHA.test(sha ?? '')) {
+        done.checkFailed = true;
+        log(`::error::#${number} was merged by this job, and GitHub names no merge commit: read by hand what it changed`);
+        return { ...done, state: 'merged' };
+      }
+      answered = false;
+      log(`#${number}: the merge call answered HTTP ${res.status}, and it merged`);
+    }
+    log(`#${number}: merged at ${head.slice(0, 7)} as ${sha.slice(0, 7)}`);
+    done = { ...done, state: 'merged', merged: sha };
+    // A merge by the lane is checked before anything starts after it: a merge that wrote what the lane does not
+    // take starts no postMergeDispatch workflow (a deploy among them).
+    let clean = true;
+    if (lane) {
+      const problems = await writtenBy({ api, merged: sha, kind: lane.kind, config, env, sleep });
+      if (problems.length) {
+        clean = false;
+        done.checkFailed = true;
+        log(`::error::#${number} was merged with no approval as ${sha.slice(0, 7)}, and what that commit wrote is not what the lane takes: ${plain(problems.slice(0, 5).join('; '))}. Read it and revert what nobody reviewed; nothing was started after the merge.`);
+        try {
+          const said = await api.comment(number, `Merged with no approval by pr-lifecycle as ${sha}, and what that commit wrote is not what the unattended lane takes: ${problems.slice(0, 5).join('; ')}. Read it and revert what nobody reviewed. No workflow was started after this merge.`);
+          if (said.status !== 201) log(`::warning::#${number}: could not comment (HTTP ${said.status})`);
+        } catch (e) { log(`::warning::#${number}: could not comment: ${plain(e.message)}`); }
+      } else log(`#${number}: what the merge wrote stays within the unattended lane`);
+    }
+    // A merge seen only after an error answer may be another pass's, whose check held what follows it: only a
+    // merge this pass checked itself hands out its commit then.
+    if (clean && (answered || lane)) onMerged(sha);
+    else if (clean) log(`::warning::#${number}: merged, but the merge call answered an error: start the postMergeDispatch workflows by hand if they did not run`);
     // What follows a merge never undoes it, nor stops the rest: a failure is a warning to finish by hand.
     for (const [what, step] of [['delete the branch', deleteBranch], ['close the issues it names', closeLinked]]) {
       try { await step({ api, pr: read.pr, defaultBranch, log }); } catch (e) { log(`::warning::#${number} merged, but could not ${what}: ${plain(e.message)} — do it by hand`); }
@@ -570,6 +814,8 @@ async function main(mode) {
   // The merge commit goes out as soon as it exists: whatever fails after it, the dispatch job still starts.
   const onMerged = (sha) => { if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `merged_sha=${sha}\n`); };
   const done = await passOn({ api, number, config, env, defaultBranch, log, onMerged });
+  // A merge by the lane that wrote what the lane does not take: the run goes red, after everything else.
+  if (done.checkFailed) process.exitCode = 1;
   if (done.merged) {
     try { await advanceQueue({ api, config, env, defaultBranch, log }); } catch (e) { log(`::warning::the queue did not move: ${plain(e.message)} — the next pass moves it`); }
   }
