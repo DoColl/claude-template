@@ -1,0 +1,38 @@
+# weekly-digest Specification
+
+## Purpose
+Once a week, when something waits, one issue assigned to the repository owner lists what waits on a human, from titles only. Module `weekly-digest`.
+
+## Requirements
+
+### Requirement: One digest issue a week
+`weekly-digest.yml` SHALL, once a week, open one `weekly-digest` issue when something waits (none otherwise), assigned to the owner and closing the previous digest,.
+Enforced by: exercised live only (opening, assignment, closing the previous one).
+
+#### Scenario: nothing waits
+- **WHEN** the week leaves nothing for a human
+- **THEN** no issue is opened
+
+### Requirement: What the digest lists
+The digest SHALL list pull requests to merge by hand, conflicts, red or missing CI, failed or skipped scheduled workflows (every `schedule:` workflow watched automatically), Dependabot alert issues untriaged for 7 days, and `deadline` issues that are overdue or have no readable `Due: YYYY-MM-DD` line.
+Enforced by: WD-1 (`node --test scripts/weekly-digest.test.mjs`, run by the gate).
+
+#### Scenario: a scheduled workflow failed
+- **WHEN** a workflow with a `schedule:` failed during the week
+- **THEN** the digest lists it
+
+### Requirement: Titles only
+The digest SHALL copy titles only, mention-proofed, on one line and truncated, never the body of a pull request or an issue; a `deadline` body is read for its date only.
+Enforced by: WD-1 (the `safeText` test); body exclusion holds by construction, not asserted by a test.
+
+#### Scenario: a body with instructions
+- **WHEN** an issue body holds text meant for a reader
+- **THEN** the digest shows its title only, with no mention left live
+
+### Requirement: A red test never silences a digest
+The digest workflow SHALL NOT run WD-1 itself, so that a failing test never stops the weekly issue.
+Enforced by: the workflow's structure, not tested.
+
+#### Scenario: WD-1 red
+- **WHEN** the digest's tests fail on the default branch
+- **THEN** the weekly issue is still opened
