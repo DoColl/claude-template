@@ -6,7 +6,8 @@ A module that the kit stops shipping, or that another module takes over, leaves 
 
 - `module.json` gains `replaces`: the modules this one takes the place of, never installed beside it.
 - `kit.json` gains `retired`: a tombstone per module the kit no longer ships (`since`, `reason`, optional `replacedBy`), checked against `replaces` both ways.
-- `update` swaps a retired module for its successor, or drops it; the values both declare are kept, the old module's untouched files are removed, its fragments count as the successor's at the same slot. `add` of a module drops the one it replaces.
+- `update` swaps a retired module for its successor, or drops it; the values both declare are kept, the old module's untouched files are removed. While the kit still ships the old module, its sections and appended blocks are taken out as `remove` would; once retired, its sections are listed to remove by hand. `add` of a module drops the one it replaces.
+- `--all` leaves out a module another one replaces; a module cannot replace one that is always installed.
 - Selecting a retired module, or a module with one it replaces, is refused; `remove` waits for the update; `status` names the retired modules still listed.
 
 ## Capabilities

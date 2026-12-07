@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A retired or replaced module is carried over
-`update` SHALL install the successor of a retired module, or drop it when none replaces it, keep the values both declare, remove its untouched files and count its fragments as the successor's at the same slot. `add` SHALL drop the module the new one replaces; selecting both, or a retired module, SHALL be refused.
+`update` SHALL install the successor of a retired module, or drop it, keep the values both declare and remove its untouched files. A replaced module still shipped SHALL have its sections and blocks taken out; a retired one's sections SHALL be listed. Selecting a module with one it replaces, or a retired one, SHALL be refused.
 Enforced by: `test/install.test.mjs` "update swaps a retired module for the one that replaces it…" and "adding a module that replaces an installed one swaps them…".
 
 #### Scenario: a module retired for a successor

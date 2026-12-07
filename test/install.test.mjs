@@ -299,14 +299,16 @@ test("update swaps a retired module for the one that replaces it, keeps the shar
   assert.ok(!("OLD_ONLY" in plan.values), "a value only the old module declared goes");
   assert.equal(plan.files.get("tools/a.txt").action, "update", "a file both ship, untouched here, is the successor's");
   assert.deepEqual(plan.removed, ["tools/b.txt", "tools/lone.txt"], "the retired modules' files left untouched go");
-  assert.equal(plan.fragments.find((f) => f.key === "new:CLAUDE.md#delegation").status, "done", "the old module's fragment at the same slot is not inserted again");
+  assert.equal(plan.fragments.find((f) => f.key === "new:CLAUDE.md#delegation").status, "insert", "the successor's own section goes in");
+  assert.deepEqual(plan.carriedOut.fragmentsLeft.map((f) => f.key), ["old:CLAUDE.md#delegation"], "a retired module's section is no longer known to the kit: listed, to remove by hand");
+  assert.throws(() => buildPlan({ kit, target: dir, mode: "update", select: () => true }), /run a full `update` first/, "a partial update would leave the carry-over half done");
   applyPlan(plan);
   assert.equal(read(dir, "tools/a.txt"), "new a kept\n");
   assert.ok(!fs.existsSync(path.join(dir, "tools/b.txt")) && fs.existsSync(path.join(dir, "tools/c.txt")));
   const m = readManifest(dir);
   assert.ok(m.modules.includes("new") && !m.modules.includes("old") && !m.modules.includes("lone"));
   assert.ok(m.fragments.includes("new:CLAUDE.md#delegation") && !m.fragments.some((k) => k.startsWith("old:")));
-  assert.equal(read(dir, "CLAUDE.md").split("the old section").length, 2, "the section stays once");
+  assert.match(read(dir, "CLAUDE.md"), /the new section/);
   assert.equal(buildPlan({ kit, target: dir, mode: "update" }).replaced.length, 0, "and the next update has nothing to carry");
 });
 
@@ -314,10 +316,10 @@ test("adding a module that replaces an installed one swaps them; selecting both 
   const root = kitCopy(), dir = tmp();
   const mod = (id, manifest, files = {}) => {
     write(root, `modules/${id}/module.json`, JSON.stringify({ id, title: id, summary: id, phase: "pr-flow", order: 60, requires: ["core"], ...manifest }));
-    for (const [rel, text] of Object.entries(files)) write(root, `modules/${id}/files/${rel}`, text);
+    for (const [rel, text] of Object.entries(files)) write(root, `modules/${id}/${rel.startsWith("fragments/") || rel.startsWith("append/") ? "" : "files/"}${rel}`, text);
   };
-  mod("old", {}, { "tools/old.txt": "old\n" });
-  mod("new", { replaces: ["old"] }, { "tools/new.txt": "new\n" });
+  mod("old", { append: [{ file: ".gitignore", from: "append/gitignore", marker: "claude-template:old" }] }, { "tools/old.txt": "old\n", "fragments/CLAUDE.md/delegation.frag": "- the old section\n", "append/gitignore": "old-cache/\n" });
+  mod("new", { replaces: ["old"] }, { "tools/new.txt": "new\n", "fragments/CLAUDE.md/delegation.frag": "- the new section\n" });
   const kit = loadKit(root);
   assert.throws(() => buildPlan({ kit, target: dir, moduleIds: ["old", "new"], given: { PROJECT_NAME: "demo-app" } }), /new replaces old: select one of them/);
   applyPlan(buildPlan({ kit, target: dir, moduleIds: ["old"], given: { PROJECT_NAME: "demo-app" } }));
@@ -325,7 +327,11 @@ test("adding a module that replaces an installed one swaps them; selecting both 
   assert.deepEqual(plan.replaced.map((n) => [n.module, n.by]), [["old", "new"]]);
   assert.ok(plan.selected.includes("new") && !plan.selected.includes("old"));
   assert.deepEqual(plan.deferredDrops, ["tools/old.txt"], "an add lists the old module's files; the next update removes them");
+  assert.deepEqual([plan.carriedOut.fragmentsRemoved, plan.carriedOut.blocksRemoved], [["CLAUDE.md  (old:CLAUDE.md#delegation)"], [".gitignore  (# >>> claude-template:old)"]], "a module still shipped has its section and block taken out");
   applyPlan(plan);
+  assert.doesNotMatch(read(dir, "CLAUDE.md"), /the old section/);
+  assert.match(read(dir, "CLAUDE.md"), /the new section/);
+  assert.doesNotMatch(read(dir, ".gitignore"), /old-cache/);
   assert.deepEqual(buildPlan({ kit, target: dir, mode: "update" }).removed, ["tools/old.txt"]);
   mod("other", { requires: ["core", "old"] });
   assert.throws(() => buildPlan({ kit: loadKit(root), target: dir, moduleIds: ["other"] }), /new replaces old, which the selection still needs \(other\)/, "a module that still requires the replaced one is refused");

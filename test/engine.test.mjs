@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { loadKit, resolveSelection, carryForward, listModules, PHASES, KIT_ROOT } from "../lib/kit.mjs";
+import { loadKit, resolveSelection, carryForward, everyModule, listModules, PHASES, KIT_ROOT } from "../lib/kit.mjs";
 import { walk } from "../lib/install.mjs";
 import { TOOL_OUTPUT, readToolOutput, loadToolOutputs, pinnedVersion } from "../lib/tool-output.mjs";
 import { render, tokensIn, insertAtSlot, removeFromSlot, slotsIn, appendBlock, removeBlock } from "../lib/render.mjs";
@@ -138,6 +138,7 @@ test("loadKit: a module replaces another module or a retired one, and kit.json s
     "not an array": [{ a: base("a", { replaces: "b" }) }, {}, /"replaces" must be an array/],
     "neither shipped nor retired": [{ a: base("a", { replaces: ["ghost"] }) }, {}, /names "ghost", which is neither a module nor retired/],
     "a requirement": [{ a: base("a", { requires: ["b"], replaces: ["b"] }), b: base("b") }, {}, /names "b", which it requires/],
+    "always installed": [{ a: base("a", { replaces: ["b"] }), b: base("b", { required: true }) }, {}, /names "b", which is always installed/],
     "also incompatible": [{ a: base("a", { replaces: ["b"], incompatible: [{ module: "b", guard: "AB-1", reason: "r" }] }), b: base("b", { incompatible: [{ module: "a", guard: "AB-1", reason: "r" }] }) }, {}, /"replaces" and "incompatible" both name "b"/],
     "retired and shipped": [{ a: base("a") }, { retired: { a: gone() } }, /"retired" a: is still shipped/],
     "no since": [{ z: base("z") }, { retired: { old: { reason: "r" } } }, /needs "since"/],
@@ -156,6 +157,7 @@ test("loadKit: a module replaces another module or a retired one, and kit.json s
   assert.throws(() => carryForward(k, [], ["a", "b"]), /a replaces b: select one of them/);
   assert.throws(() => resolveSelection(k, ["a", "c"]), /a replaces b, which the selection still needs \(c\)/);
   assert.deepEqual(carryForward(k, ["a"]), { ids: ["a"], notes: [] }, "a project already carried over has nothing left to do");
+  assert.deepEqual(everyModule(k), ["a", "c"], "`--all` leaves out what another module replaces");
 });
 
 test("resolveSelection adds requirements and required modules, in install order", () => {
