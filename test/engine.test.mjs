@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { loadKit, resolveSelection, listModules, PHASES, KIT_ROOT } from "../lib/kit.mjs";
+import { loadKit, resolveSelection, carryForward, everyModule, listModules, PHASES, KIT_ROOT } from "../lib/kit.mjs";
 import { walk } from "../lib/install.mjs";
 import { TOOL_OUTPUT, readToolOutput, loadToolOutputs, pinnedVersion } from "../lib/tool-output.mjs";
 import { render, tokensIn, insertAtSlot, removeFromSlot, slotsIn, appendBlock, removeBlock } from "../lib/render.mjs";
@@ -82,9 +82,9 @@ test("appendBlock appends once, whatever the file ends with", () => {
 });
 
 // ── kit loading ─────────────────────────────────────────────────────────────
-function fixtureKit(modules) {
+function fixtureKit(modules, meta = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "harness-kit-"));
-  fs.writeFileSync(path.join(root, "kit.json"), JSON.stringify({ name: "fixture", version: "1.0.0" }));
+  fs.writeFileSync(path.join(root, "kit.json"), JSON.stringify({ name: "fixture", version: "1.0.0", ...meta }));
   for (const [id, manifest] of Object.entries(modules)) {
     fs.mkdirSync(path.join(root, "modules", id), { recursive: true });
     if (manifest !== null) fs.writeFileSync(path.join(root, "modules", id, "module.json"), typeof manifest === "string" ? manifest : JSON.stringify(manifest));
@@ -128,6 +128,36 @@ test("loadKit: an incompatibility is declared on both sides, with one guard, bet
   };
   for (const [why, [modules, re]] of Object.entries(bad)) assert.throws(() => loadKit(fixtureKit(modules)), re, why);
   assert.equal(loadKit(fixtureKit({ a: base("a", { incompatible: [inc("b")] }), b: base("b", { incompatible: [inc("a")] }) })).modules.size, 2);
+});
+
+test("loadKit: a module replaces another module or a retired one, and kit.json says where a retired module went", () => {
+  const gone = (extra = {}) => ({ since: "1.0.0", reason: "r", ...extra });
+  const bad = {
+    "itself": [{ a: base("a", { replaces: ["a"] }) }, {}, /"replaces" entry "a" must be the id of another module/],
+    "twice": [{ a: base("a", { replaces: ["b", "b"] }), b: base("b") }, {}, /"replaces" names a module twice/],
+    "not an array": [{ a: base("a", { replaces: "b" }) }, {}, /"replaces" must be an array/],
+    "neither shipped nor retired": [{ a: base("a", { replaces: ["ghost"] }) }, {}, /names "ghost", which is neither a module nor retired/],
+    "a requirement": [{ a: base("a", { requires: ["b"], replaces: ["b"] }), b: base("b") }, {}, /names "b", which it requires/],
+    "always installed": [{ a: base("a", { replaces: ["b"] }), b: base("b", { required: true }) }, {}, /names "b", which is always installed/],
+    "also incompatible": [{ a: base("a", { replaces: ["b"], incompatible: [{ module: "b", guard: "AB-1", reason: "r" }] }), b: base("b", { incompatible: [{ module: "a", guard: "AB-1", reason: "r" }] }) }, {}, /"replaces" and "incompatible" both name "b"/],
+    "retired and shipped": [{ a: base("a") }, { retired: { a: gone() } }, /"retired" a: is still shipped/],
+    "no since": [{ z: base("z") }, { retired: { old: { reason: "r" } } }, /needs "since"/],
+    "no reason": [{ z: base("z") }, { retired: { old: gone({ reason: " " }) } }, /needs a "reason"/],
+    "an unknown key": [{ z: base("z") }, { retired: { old: gone({ when: "x" }) } }, /unknown key "when"/],
+    "not an object": [{ z: base("z") }, { retired: ["old"] }, /"retired" must be an object/],
+    "replacedBy without replaces": [{ a: base("a") }, { retired: { old: gone({ replacedBy: "a" }) } }, /"replacedBy" must name a module whose "replaces" lists old/],
+    "replaces without replacedBy": [{ a: base("a", { replaces: ["old"] }) }, { retired: { old: gone() } }, /"replacedBy" must be "a"/],
+  };
+  for (const [why, [modules, meta, re]] of Object.entries(bad)) assert.throws(() => loadKit(fixtureKit(modules, meta)), re, why);
+  const k = loadKit(fixtureKit({ a: base("a", { replaces: ["old", "b"] }), b: base("b"), c: base("c", { requires: ["b"] }) }, { retired: { old: gone({ replacedBy: "a" }), lone: gone() } }));
+  assert.deepEqual(carryForward(k, ["old", "lone"]).ids, ["a"], "a retired module gives way to its successor; one retired alone goes");
+  assert.deepEqual(carryForward(k, ["b"], ["a"]).ids, ["a"], "adding a module drops the one it replaces");
+  assert.throws(() => carryForward(k, [], ["old"]), /old was retired in 1\.0\.0: r — select a instead/);
+  assert.throws(() => carryForward(k, [], ["lone"]), /lone was retired in 1\.0\.0: r$/);
+  assert.throws(() => carryForward(k, [], ["a", "b"]), /a replaces b: select one of them/);
+  assert.throws(() => resolveSelection(k, ["a", "c"]), /a replaces b, which the selection still needs \(c\)/);
+  assert.deepEqual(carryForward(k, ["a"]), { ids: ["a"], notes: [] }, "a project already carried over has nothing left to do");
+  assert.deepEqual(everyModule(k), ["a", "c"], "`--all` leaves out what another module replaces");
 });
 
 test("resolveSelection adds requirements and required modules, in install order", () => {

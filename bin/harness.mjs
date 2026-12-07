@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { loadKit, listModules, resolveSelection, PHASES } from "../lib/kit.mjs";
+import { loadKit, listModules, resolveSelection, carryForward, everyModule, PHASES } from "../lib/kit.mjs";
 import { byHandBetween } from "../lib/changelog.mjs";
 import { readFragments, FRAGMENTS } from "../lib/release.mjs";
 import { buildPlan, applyPlan, buildRemoval, applyRemoval, summarize, readManifest, resolveValues, pendingWork, drift, selector, kitVersion, MANIFEST } from "../lib/install.mjs";
@@ -120,7 +120,7 @@ async function askModules(kit, rl) {
   const recommended = listModules(kit).filter((m) => m.required || m.recommended).map((m) => m.id);
   const answer = (await rl.question(`\nModules to install — ids separated by commas, "all", or Enter for the day-1 set [${recommended.join(", ")}]: `)).trim();
   if (!answer) return recommended;
-  if (answer === "all") return [...kit.modules.keys()];
+  if (answer === "all") return everyModule(kit);
   return answer.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
@@ -144,6 +144,9 @@ function report(kit, plan, { dryRun, mode }) {
   out(`${kit.name} ${kit.version}${kit.commit ? ` (${kit.commit.slice(0, 7)}${kit.commit.endsWith("-dirty") ? ", uncommitted changes" : ""})` : ""} → ${plan.target}${dryRun ? "  (dry run, nothing written)" : ""}`);
   out(`modules: ${plan.selected.join(", ")}${plan.added.length && plan.previous ? `  (new: ${plan.added.join(", ")})` : ""}`);
   const line = (label, items) => { if (items.length) { out(`\n${label} (${items.length})`); for (const i of items) out(`  ${i}`); } };
+  line(`modules ${verb}replaced or dropped — their files left untouched go, the values both declare stay`, (plan.replaced ?? []).map((n) => `${n.module}${n.by ? ` → ${n.by}` : ""}  (${n.why})`));
+  line(`sections and blocks of replaced modules ${verb}taken out`, [...(plan.carriedOut?.fragmentsRemoved ?? []), ...(plan.carriedOut?.blocksRemoved ?? [])]);
+  line("sections and blocks of replaced or retired modules NOT taken out — not found as inserted, or no longer known to the kit; remove them by hand", [...(plan.carriedOut?.fragmentsLeft ?? []).map((f) => `${f.target}  (${f.key})`), ...(plan.carriedOut?.blocksLeft ?? [])]);
   line(`${verb}created`, s.created);
   line(`${verb}updated`, s.updated);
   line(`${verb}merged — the project's changes and the kit's, to read before committing`, s.merged);
@@ -182,7 +185,7 @@ async function install(kit, cmd, dir, opt) {
   const interactive = process.stdin.isTTY && process.stdout.isTTY;
   let moduleIds;
   if (opt.all && opt.modules) throw new Usage("--all and --modules are exclusive");
-  if (opt.all) moduleIds = [...kit.modules.keys()];
+  if (opt.all) moduleIds = everyModule(kit);
   else if (opt.modules !== undefined) moduleIds = opt.modules.split(",").map((s) => s.trim()).filter(Boolean);
   else if (previous && cmd === "init") moduleIds = [];
   else if (!interactive) throw new Usage("pass --modules <ids> or --all (no terminal to ask)");
@@ -190,7 +193,7 @@ async function install(kit, cmd, dir, opt) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     try {
       moduleIds ??= await askModules(kit, rl);
-      const selected = resolveSelection(kit, [...(previous?.modules ?? []), ...moduleIds]);
+      const selected = resolveSelection(kit, carryForward(kit, previous?.modules ?? [], moduleIds).ids);
       await askValues(kit, selected, given, previous?.values, target, rl);
     } finally { rl.close(); }
   }
@@ -216,7 +219,11 @@ function update(kit, dir, opt) {
   if (opt.check && opt.force) throw new Usage("--check writes nothing: it does not go with --force");
   const modules = (opt.modules ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if (opt.modules !== undefined && !modules.length) throw new Usage("--modules expects module ids");
-  for (const id of modules) if (!installed.modules.includes(id)) throw new Usage(`${id} is not installed here (installed: ${installed.modules.join(", ")}); \`add\` installs a module`);
+  const carriedIds = carryForward(kit, installed.modules).ids;
+  for (const id of modules) {
+    if (kit.retired?.[id] && !kit.modules.has(id)) throw new Usage(`${id} was retired in ${kit.retired[id].since}: \`update\` without --modules carries the project over`);
+    if (!carriedIds.includes(id)) throw new Usage(`${id} is not installed here (installed: ${carriedIds.join(", ")}); \`add\` installs a module`);
+  }
   const only = opt.only ?? [];
   const select = selector({ modules, only });
   const plan = buildPlan({ kit, target, given: parseSets(opt.set), mode: "update", force: Boolean(opt.force), select, merge: Boolean(opt.merge) });
@@ -295,7 +302,7 @@ function show(kit, dir, file, opt) {
   const target = requireDir(dir);
   if (!file) throw new Usage("show expects <dir> <file>");
   if (opt.all && opt.modules) throw new Usage("--all and --modules are exclusive");
-  const moduleIds = opt.all ? [...kit.modules.keys()] : (opt.modules ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const moduleIds = opt.all ? everyModule(kit) : (opt.modules ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if (!readManifest(target) && !moduleIds.length) throw new Usage(`${target} is not initialised: name the modules with --modules or --all`);
   if (!readerGone) process.stdout.write(kitVersion({ kit, target, moduleIds, given: parseSets(opt.set), rel: file }));
   return 0;
@@ -307,11 +314,14 @@ function status(kit, dir, opt) {
   if (!manifest) throw new Usage(`${target} is not initialised (no ${MANIFEST})`);
   const d = drift(target, manifest);
   const todos = pendingWork(target, manifest);
-  const available = listModules(kit).map((m) => m.id).filter((id) => !manifest.modules.includes(id));
-  if (opt.json) { out(JSON.stringify({ kit: manifest.kit, current: kit.version, modules: manifest.modules, available, values: manifest.values, ...d, todos }, null, 2)); return 0; }
+  const carried = carryForward(kit, manifest.modules);
+  const available = listModules(kit).map((m) => m.id).filter((id) => !carried.ids.includes(id) && !manifest.modules.includes(id));
+  if (opt.json) { out(JSON.stringify({ kit: manifest.kit, current: kit.version, modules: manifest.modules, retired: carried.notes, available, values: manifest.values, ...d, todos }, null, 2)); return 0; }
   out(`${target}`);
   out(`installed from ${manifest.kit?.name ?? "?"} ${manifest.kit?.version ?? "?"}${typeof manifest.kit?.commit === "string" ? ` (${manifest.kit.commit.slice(0, 7)})` : ""}${manifest.kit?.version !== kit.version ? `  (this kit is ${kit.version}: \`update\` refreshes untouched files)` : ""}`);
   out(`modules:   ${manifest.modules.join(", ")}`);
+  const notes = carried.notes;
+  if (notes.length) out(`retired:   ${notes.map((n) => `${n.module}${n.by ? ` → ${n.by}` : ""}`).join(", ")} — \`update\` carries the project over (${notes.map((n) => n.why).join("; ")})`);
   out(`available: ${available.join(", ") || "(all installed)"}`);
   const line = (label, items) => { if (items.length) { out(`\n${label} (${items.length})`); for (const i of items) out(`  ${i}`); } };
   line("kit files edited in the project", d.modified);

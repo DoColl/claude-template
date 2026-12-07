@@ -260,9 +260,82 @@ test("a removed slot leaves the fragment pending until the slot is back", () => 
 // A copy of the kit that the test can change, to play a kit upgrade.
 function kitCopy() {
   const root = tmp("harness-kitcopy-");
-  for (const rel of ["kit.json", "modules/core"]) fs.cpSync(path.join(KIT_ROOT, rel), path.join(root, rel), { recursive: true });
+  for (const rel of ["kit.json", "modules/core", "bin", "lib"]) fs.cpSync(path.join(KIT_ROOT, rel), path.join(root, rel), { recursive: true });
   return root;
 }
+
+// replaces and kit.json "retired": a module that takes another's place, and a module the kit no longer ships. A
+// project carries over at its next update: the successor installed, the values both declare kept, the old module's
+// files left untouched removed, its fragment counted as the successor's when it sits at the same slot.
+test("update swaps a retired module for the one that replaces it, keeps the shared values, and drops one retired alone", () => {
+  const root = kitCopy(), dir = tmp();
+  const mod = (id, manifest, files = {}, frags = {}) => {
+    write(root, `modules/${id}/module.json`, JSON.stringify({ id, title: id, summary: id, phase: "pr-flow", order: 60, requires: ["core"], ...manifest }));
+    for (const [rel, text] of Object.entries(files)) write(root, `modules/${id}/files/${rel}`, text);
+    for (const [rel, text] of Object.entries(frags)) write(root, `modules/${id}/fragments/${rel}`, text);
+  };
+  const shared = { SHARED_NAME: { prompt: "a name", default: "plain", pattern: "[a-z]+" } };
+  mod("old", { placeholders: { ...shared, OLD_ONLY: { prompt: "x", default: "x", pattern: "[a-z]+" } } }, { "tools/a.txt": "old a __HARNESS_SHARED_NAME__\n", "tools/b.txt": "old b\n" }, { "CLAUDE.md/delegation.frag": "- the old section\n" });
+  mod("lone", {}, { "tools/lone.txt": "lone\n" });
+  const install = (ids, given = {}) => applyPlan(buildPlan({ kit: loadKit(root), target: dir, moduleIds: ids, given: { PROJECT_NAME: "demo-app", ...given } }));
+  install(["old", "lone"], { SHARED_NAME: "kept" });
+  assert.match(read(dir, "CLAUDE.md"), /the old section/);
+
+  // The kit retires both: old is replaced by new, which ships a.txt again and keeps the same fragment slot.
+  fs.rmSync(path.join(root, "modules/old"), { recursive: true }); fs.rmSync(path.join(root, "modules/lone"), { recursive: true });
+  mod("new", { placeholders: shared, replaces: ["old"] }, { "tools/a.txt": "new a __HARNESS_SHARED_NAME__\n", "tools/c.txt": "new c\n" }, { "CLAUDE.md/delegation.frag": "- the new section\n" });
+  const meta = JSON.parse(read(root, "kit.json"));
+  write(root, "kit.json", JSON.stringify({ ...meta, retired: { old: { since: meta.version, reason: "new does it", replacedBy: "new" }, lone: { since: meta.version, reason: "no longer needed" } } }));
+  const kit = loadKit(root);
+
+  assert.throws(() => buildRemoval({ kit, target: dir, moduleIds: ["core"] }), /run `update` first: .*old was retired/, "remove waits for the update that carries the project over");
+  assert.throws(() => buildPlan({ kit, target: dir, moduleIds: ["old"] }), /old was retired in [\d.]+: new does it — select new instead/, "asking for a retired module says what replaces it");
+  const status = spawnSync(process.execPath, [path.join(root, "bin/harness.mjs"), "status", dir], { encoding: "utf8" });
+  assert.match(status.stdout + status.stderr, /retired: .*old was retired/, `status names the retired modules: ${status.stdout}${status.stderr}`);
+  const plan = buildPlan({ kit, target: dir, mode: "update" });
+  assert.deepEqual(plan.replaced.map((n) => [n.module, n.by ?? null]), [["lone", null], ["old", "new"]]);
+  assert.ok(plan.selected.includes("new") && !plan.selected.includes("old") && !plan.selected.includes("lone"));
+  assert.equal(plan.values.SHARED_NAME, "kept", "a value both modules declare is kept");
+  assert.ok(!("OLD_ONLY" in plan.values), "a value only the old module declared goes");
+  assert.equal(plan.files.get("tools/a.txt").action, "update", "a file both ship, untouched here, is the successor's");
+  assert.deepEqual(plan.removed, ["tools/b.txt", "tools/lone.txt"], "the retired modules' files left untouched go");
+  assert.equal(plan.fragments.find((f) => f.key === "new:CLAUDE.md#delegation").status, "insert", "the successor's own section goes in");
+  assert.deepEqual(plan.carriedOut.fragmentsLeft.map((f) => f.key), ["old:CLAUDE.md#delegation"], "a retired module's section is no longer known to the kit: listed, to remove by hand");
+  assert.throws(() => buildPlan({ kit, target: dir, mode: "update", select: () => true }), /run a full `update` first/, "a partial update would leave the carry-over half done");
+  applyPlan(plan);
+  assert.equal(read(dir, "tools/a.txt"), "new a kept\n");
+  assert.ok(!fs.existsSync(path.join(dir, "tools/b.txt")) && fs.existsSync(path.join(dir, "tools/c.txt")));
+  const m = readManifest(dir);
+  assert.ok(m.modules.includes("new") && !m.modules.includes("old") && !m.modules.includes("lone"));
+  assert.ok(m.fragments.includes("new:CLAUDE.md#delegation") && !m.fragments.some((k) => k.startsWith("old:")));
+  assert.match(read(dir, "CLAUDE.md"), /the new section/);
+  assert.equal(buildPlan({ kit, target: dir, mode: "update" }).replaced.length, 0, "and the next update has nothing to carry");
+});
+
+test("adding a module that replaces an installed one swaps them; selecting both is refused", () => {
+  const root = kitCopy(), dir = tmp();
+  const mod = (id, manifest, files = {}) => {
+    write(root, `modules/${id}/module.json`, JSON.stringify({ id, title: id, summary: id, phase: "pr-flow", order: 60, requires: ["core"], ...manifest }));
+    for (const [rel, text] of Object.entries(files)) write(root, `modules/${id}/${rel.startsWith("fragments/") || rel.startsWith("append/") ? "" : "files/"}${rel}`, text);
+  };
+  mod("old", { append: [{ file: ".gitignore", from: "append/gitignore", marker: "claude-template:old" }] }, { "tools/old.txt": "old\n", "fragments/CLAUDE.md/delegation.frag": "- the old section\n", "append/gitignore": "old-cache/\n" });
+  mod("new", { replaces: ["old"] }, { "tools/new.txt": "new\n", "fragments/CLAUDE.md/delegation.frag": "- the new section\n" });
+  const kit = loadKit(root);
+  assert.throws(() => buildPlan({ kit, target: dir, moduleIds: ["old", "new"], given: { PROJECT_NAME: "demo-app" } }), /new replaces old: select one of them/);
+  applyPlan(buildPlan({ kit, target: dir, moduleIds: ["old"], given: { PROJECT_NAME: "demo-app" } }));
+  const plan = buildPlan({ kit, target: dir, moduleIds: ["new"] });
+  assert.deepEqual(plan.replaced.map((n) => [n.module, n.by]), [["old", "new"]]);
+  assert.ok(plan.selected.includes("new") && !plan.selected.includes("old"));
+  assert.deepEqual(plan.deferredDrops, ["tools/old.txt"], "an add lists the old module's files; the next update removes them");
+  assert.deepEqual([plan.carriedOut.fragmentsRemoved, plan.carriedOut.blocksRemoved], [["CLAUDE.md  (old:CLAUDE.md#delegation)"], [".gitignore  (# >>> claude-template:old)"]], "a module still shipped has its section and block taken out");
+  applyPlan(plan);
+  assert.doesNotMatch(read(dir, "CLAUDE.md"), /the old section/);
+  assert.match(read(dir, "CLAUDE.md"), /the new section/);
+  assert.doesNotMatch(read(dir, ".gitignore"), /old-cache/);
+  assert.deepEqual(buildPlan({ kit, target: dir, mode: "update" }).removed, ["tools/old.txt"]);
+  mod("other", { requires: ["core", "old"] });
+  assert.throws(() => buildPlan({ kit: loadKit(root), target: dir, moduleIds: ["other"] }), /new replaces old, which the selection still needs \(other\)/, "a module that still requires the replaced one is refused");
+});
 
 test("update refreshes the kit files left untouched and leaves edited ones alone", () => {
   const root = kitCopy(), dir = tmp();

@@ -27,7 +27,8 @@ modules/<id>/
   "seed": ["docs/runbook/release.md"],
   "append": [{ "file": ".gitignore", "from": "append/gitignore", "marker": "claude-template:weekly-digest" }],
   "postInstall": ["What the project owner must do or fill after installing, one line each."],
-  "incompatible": [{ "module": "other-module", "guard": "AB-1", "reason": "Why AB-1 refuses what the other module's tool writes." }]
+  "incompatible": [{ "module": "other-module", "guard": "AB-1", "reason": "Why AB-1 refuses what the other module's tool writes." }],
+  "replaces": ["older-module"]
 }
 ```
 
@@ -35,7 +36,20 @@ modules/<id>/
 - `requires` lists modules installed along with this one. `core` is flagged `required` and always installed; list it anyway.
 - `recommended` puts the module in the default day-1 selection.
 - `incompatible` lists the modules this one cannot be installed with, and the check that goes red when both are (§ A pinned tool's output). Rare, and the last resort.
+- `replaces` lists the modules this one takes the place of: never installed beside it, never one it requires or declares `incompatible`. Each names a module the kit still ships or one retired in `kit.json` (below).
 - Unknown keys are rejected.
+
+### Retiring a module
+
+A module the kit stops shipping leaves its directory and gets an entry in `kit.json`, so that a project that still lists it is told what happened instead of meeting an unknown module:
+
+```json
+"retired": { "older-module": { "since": "2.0.0", "reason": "One sentence on why.", "replacedBy": "newer-module" } }
+```
+
+`since` is the kit version that dropped it; `replacedBy`, optional, names a module whose `replaces` lists it, and a module that `replaces` a retired one must be its `replacedBy`. At its next `update` a project swaps a retired module for its successor, or drops it when there is none: the values both modules declare are kept, the retired module's files left untouched are removed like any file the kit no longer ships, and the successor's sections go in. A partial `update` (`--modules`, `--only`) waits for that full one. Selecting a retired module, or a module together with one it replaces, is refused; `remove` waits for that update; `status` names the retired modules still listed. The tombstone stays as long as a project may still list the module.
+
+Retire in two releases. In the first, the successor `replaces` the old module while the kit still ships it: an `update` or `add` then takes the old module's sections and appended blocks out, as `remove` would. In the second, the old module's directory goes and the tombstone comes in. A project that skips the first release meets a module whose texts the kit no longer has: its sections are listed, to remove by hand, and its appended blocks stay unnoticed.
 
 ## Files: kit-owned or seed
 
