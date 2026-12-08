@@ -41,7 +41,7 @@ jobs:
       pull-requests: read
     outputs:
       pr: ${{ steps.pr.outputs.pr }}
-      verdict: ${{ steps.claude.outputs.structured_output }}
+      verdict: ${{ steps.verdict.outputs.verdict }}
     steps:
       # The pull request whose head is the commit CI validated, into the
       # default branch. None, or more than one, is a hold: nothing to bind the
@@ -144,6 +144,35 @@ jobs:
 
             Return "hold" when the diff has at least one blocking finding: a defect that would ship a bug, a security weakness, a rule of CLAUDE.md broken, a check or a test deleted or weakened, or a change whose purpose cannot be told from the diff. Return "pass" otherwise. A minor finding (naming, style, a missing comment) never holds. Each finding names its file and its line in the new version when there is one, and says what is wrong in one or two sentences. The summary is two sentences at most. Never quote a secret or personal data you come across.
 
+      # The verdict, bounded before it leaves the job. The report job receives
+      # it as one environment variable, which Linux caps at 128 KiB: a longer
+      # review would stop that step before it posts anything. It is read from
+      # the action's execution file, never from structured_output through an
+      # environment variable, which has the same cap. The first result message
+      # is the one structured_output comes from (the action stops reading at
+      # it). Long fields are cut and the last findings dropped until it fits;
+      # the verdict itself is never touched. Anything unreadable fails the
+      # job, which the report turns into a hold.
+      - name: Bound the verdict
+        id: verdict
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          bounded=$(jq -c '
+            first(.[] | select(.type == "result")) | .structured_output
+            | if (type == "object") and (.verdict == "pass" or .verdict == "hold") and (.summary | type == "string") and (.findings | type == "array") then . else error("no usable verdict") end
+            | .summary |= .[:4000]
+            | .findings |= map(.file |= .[:500] | .finding |= .[:4000])
+            | .omitted = 0
+            | until((tojson | utf8bytelength) <= 56000; .findings |= .[:-1] | .omitted += 1)
+          ' "$EXECUTION_FILE")
+          if [ -z "$bounded" ]; then
+            echo "::error::The review returned no result. Held for a human."
+            exit 1
+          fi
+          printf 'verdict=%s\n' "$bounded" >> "$GITHUB_OUTPUT"
+
   report:
     # No Claude here: this job turns the verdict into a comment and a status.
     # A review that failed, timed out or returned nothing usable is a hold.
@@ -176,7 +205,7 @@ jobs:
             # would end before the verdict is posted. The cut counts bytes, as
             # head -c did: in characters, text quoted from the diff in a
             # multi-byte script could pass the comment's size limit.
-            text=$(jq -r '"Verdict: \(.verdict)\n\n\(.summary)\n" + ([.findings[] | "\n- [\(.severity)] \(.file)\(if .line then ":\(.line)" else "" end): \(.finding)"] | join(""))' <<< "$VERDICT_JSON")
+            text=$(jq -r '"Verdict: \(.verdict)\n\n\(.summary)\n" + ([.findings[] | "\n- [\(.severity)] \(.file)\(if .line then ":\(.line)" else "" end): \(.finding)"] | join("")) + (if (.omitted // 0) > 0 then "\n\n\(.omitted) more finding(s) not shown: the review was too long to pass on whole." else "" end)' <<< "$VERDICT_JSON")
             text=${text//\`/\'}
             cut_bytes() { local LC_ALL=C; text=${text:0:60000}; }
             cut_bytes

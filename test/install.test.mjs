@@ -2509,3 +2509,69 @@ test("NA-3: a Node runtime other than the pinned major is noted, never a failure
   const r = run(dir, "bash", ["scripts/guards.d/na3-only.sh"], { env: { ...ENV, GITHUB_ACTIONS: "true" } });
   assert.match(r.stdout, /^::warning::NA-3: runtime mismatch/m, "a warning annotation on a runner");
 });
+
+// claude-review's two shell steps, run as written: the review job bounds the verdict it reads from the action's
+// execution file, the report job posts it with a stand-in `gh`. The verdict reaches the report as one environment
+// variable, which Linux caps at 128 KiB: a review of any length must still be posted, and its verdict kept.
+test("claude-review bounds a verdict of any length, keeps the verdict, posts it and holds on anything but a pass", (t) => {
+  for (const tool of ["jq"]) if (!run(os.tmpdir(), "bash", ["-c", `type -P ${tool}`]).stdout.trim()) {
+    if (process.env.CI) assert.fail(`${tool} is missing on this runner`);
+    return t.skip(`${tool} is not installed here`);
+  }
+  const yml = read(KIT_ROOT, "modules/claude-review/files/.github/workflows/claude-review.yml");
+  const step = (name) => {
+    const m = new RegExp(`- name: ${name}\\n(?: {8}.*\\n)*? {8}run: \\|\\n((?: {10}.*\\n|\\n)+)`).exec(yml);
+    assert.ok(m, `claude-review.yml has the step "${name}"`);
+    return m[1].split("\n").map((l) => l.slice(10)).join("\n");
+  };
+  const dir = tmp();
+  write(dir, "bound.sh", step("Bound the verdict"));
+  write(dir, "post.sh", step("Post the verdict, fail unless it is a pass"));
+  write(dir, "bin/gh", '#!/usr/bin/env bash\n[ "$1 $2" = "pr comment" ] && [ "$4" = "--body-file" ] && cp "$5" "$COMMENT"\n', 0o755);
+  const execution = (structured) => JSON.stringify([
+    { type: "system", subtype: "init", session_id: "s" },
+    { type: "assistant", message: "x".repeat(1000) },
+    ...(structured === undefined ? [] : [{ type: "result", subtype: "success", is_error: false, structured_output: structured }]),
+  ]);
+  const review = (structured) => {
+    const out = path.join(dir, "out"), rt = tmp();
+    fs.writeFileSync(path.join(dir, "exec.json"), execution(structured));
+    fs.writeFileSync(out, "");
+    const bound = run(dir, "bash", ["bound.sh"], { env: { ...ENV, EXECUTION_FILE: path.join(dir, "exec.json"), GITHUB_OUTPUT: out } });
+    const output = fs.readFileSync(out, "utf8");
+    if (bound.status !== 0) return { bound };
+    assert.match(output, /^verdict=[^\n]*\n$/, "one line of output, the JSON on it");
+    const verdict = output.slice("verdict=".length, -1);
+    const comment = path.join(dir, "comment.md");
+    fs.rmSync(comment, { force: true });
+    const post = run(dir, "bash", ["post.sh"], { env: { ...ENV, PATH: `${path.join(dir, "bin")}:${ENV.PATH}`, LANG: "C.UTF-8", COMMENT: comment, RUNNER_TEMP: rt, PR: "12", HEAD_SHA: "abc", REVIEW_RESULT: "success", VERDICT_JSON: verdict } });
+    return { bound, verdict, post, comment: fs.existsSync(comment) ? fs.readFileSync(comment, "utf8") : null, kept: JSON.parse(read(rt, "verdict/verdict.json")) };
+  };
+  const finding = (i, text) => ({ severity: i === 0 ? "blocking" : "minor", file: `f${i}`, line: i + 1, finding: text });
+
+  // A hold of 300 KB in a multi-byte script: bounded in bytes, the verdict kept, the dropped findings counted.
+  const long = review({ verdict: "hold", summary: "S".repeat(10000), findings: Array.from({ length: 100 }, (_, i) => finding(i, "é".repeat(3000))) });
+  assert.equal(long.bound.status, 0, long.bound.stderr);
+  assert.ok(Buffer.byteLength(long.verdict) <= 56000, `bounded to 56 kB, got ${Buffer.byteLength(long.verdict)}`);
+  const bounded = JSON.parse(long.verdict);
+  assert.equal(bounded.verdict, "hold");
+  assert.ok(bounded.omitted > 0 && bounded.omitted + bounded.findings.length === 100, "every finding is kept or counted");
+  assert.equal(bounded.findings[0].severity, "blocking", "the first findings are the ones kept");
+  assert.equal(long.post.status, 1, "a hold fails the run");
+  assert.match(long.comment, /^Automated review of abc\n\n````text\nVerdict: hold\n/);
+  assert.match(long.comment, new RegExp(`\\n${bounded.omitted} more finding\\(s\\) not shown`), "the comment says how many findings were not shown");
+  assert.equal(long.kept.verdict, "hold");
+
+  // A pass with backticks: posted as text inside the fence, the run green.
+  const pass = review({ verdict: "pass", summary: "fine ````", findings: [finding(1, "a `name`")] });
+  assert.equal(pass.post.status, 0, pass.post.stderr);
+  assert.equal(JSON.parse(pass.verdict).omitted, 0);
+  assert.match(pass.comment, /Verdict: pass\n\nfine ''''\n\n- \[minor\] f1:2: a 'name'\n````\n$/);
+  assert.doesNotMatch(pass.comment, /not shown/);
+
+  // Nothing usable: the review job fails, which the report turns into a hold.
+  for (const [structured, why] of [[undefined, "no result message"], [{ verdict: "PASS", summary: "", findings: [] }, "a verdict outside the schema"], ["pass", "not an object"], [{ verdict: "pass", summary: "x", findings: "none" }, "findings not a list"]]) {
+    const r = review(structured);
+    assert.notEqual(r.bound.status, 0, `${why}: the review job fails`);
+  }
+});
