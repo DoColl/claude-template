@@ -201,7 +201,7 @@ problems=""
 [ "$others" -le "$all_dero" ] || [ "$others" -gt "$total_dero" ] || problems="$problems; $others review pass(es) marked not run and $all_dero \`Derogation:\` line(s) for anything but the device run: a derogation for the device run does not cover a skipped pass"
 [ "$notrun" -le "$derogations" ] || problems="$problems; $notrun line(s) that are no run of a commit of the head's history (an open point, not run, pending, failed, no commit named), $derogations \`Derogation:\` line(s) naming the device run: the owner runs the app and the line names the commit, or the owner grants a derogation"
 [ "$stale" -eq 0 ] || problems="$problems; $stale run(s) on a commit after which the client app changed again: run it again on the head"
-[ "$undated" -eq 0 ] || [ "$notrun" -le "$derogations" ] || problems="$problems; $undated \`Derogation: device run\` line(s) not in the dated form, which cover nothing: write \`Derogation: device run — <reason> — review by YYYY-MM-DD\`, a day at most a year ahead"
+[ "$undated" -eq 0 ] || [ "$notrun" -le "$derogations" ] || problems="$problems; $undated \`Derogation: device run\` line(s) not in the dated form, which cover nothing: write \`Derogation: device run — <reason> — review by YYYY-MM-DD\` with em dashes (—), a day at most a year ahead"
 if [ -z "$problems" ]; then
   ok "AV-2: $current current run(s), $notrun line(s) covered by a derogation"
   [ "$lapsed" -eq 0 ] || note "AV-2: $lapsed derogation(s) for the device run with a review date already past: look at the device run again"

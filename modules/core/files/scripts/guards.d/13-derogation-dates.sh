@@ -17,16 +17,36 @@ US=$(printf '\037') # a separator that is not whitespace: an empty cell stays a 
 for f in SECURITY_REVIEW.md SECURITY_REVIEW_*.md; do
   [ -f "$f" ] || continue
   seen=$((seen + 1))
-  # The rows of the table under `## Derogations`, up to the next heading:
-  # line number, then the ID cell and the last cell, comments left out.
-  # A reader that fails fails the check, never reads as no row.
-  if ! out=$(tr -d '\r' < "$f" | awk -v us="$US" '
-    /<!--/ { c = 1 }
-    c { if (/-->/) c = 0; next }
-    /^##[ \t]/ { s = ($0 ~ /^##[ \t]+Derogations[ \t]*$/); h = 0; next }
-    !s || $0 !~ /^[ \t]*\|/ { next }
+  fs=$(printf '%s' "$f" | tr -c 'A-Za-z0-9_.-' '?')
+  # The rows of the table under the Derogations heading (any level, `#`
+  # or underlined, any case), up to the next heading of the same or a
+  # higher level: line number, then the ID cell and the last cell. A row is
+  # any line holding a `|`; the first is the header, the separator goes by
+  # its shape. An HTML comment opened at the start of a line hides its
+  # lines. A reader that fails fails the check, never reads as no row.
+  if ! out=$(tr '\r\f\v' '   ' < "$f" | awk -v us="$US" '
+    function title(t) {
+      sub(/^[ \t]*#+/, "", t); sub(/[ \t]+#+[ \t]*$/, "", t)
+      gsub(/^[ \t]+|[ \t]+$/, "", t); return tolower(t)
+    }
+    function open_section(t, lvl) {
+      if (s && lvl > lv) return
+      s = (title(t) == "derogations"); lv = lvl; h = 0
+    }
+    c { if (/-->/) c = 0; prev = ""; next }
+    /^[ \t]*<!--/ { if ($0 !~ /-->/) c = 1; prev = ""; next }
+    /^ ? ? ?#+([ \t]|$)/ {
+      l = $0; sub(/^ */, "", l); lvl = match(l, /[^#]/) ? RSTART - 1 : length(l)
+      if (lvl <= 6) { open_section($0, lvl); prev = ""; next }
+    }
+    /^ ? ? ?(=+|-+)[ \t]*$/ && prev != "" && prev !~ /\|/ {
+      open_section(prev, ($0 ~ /=/) ? 1 : 2); prev = ""; next
+    }
+    { prev = ($0 ~ /^[ \t]*$/) ? "" : $0 }
+    !s || $0 !~ /\|/ { next }
+    $0 ~ /^[ \t|:-]+$/ && $0 ~ /-/ { next }  # the separator
     { h++ }
-    h <= 2 { next }  # the header and its separator
+    h <= 1 { next }  # the header
     {
       line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t]*$/, "", line)
       n = split(line, cell, "|")
@@ -34,7 +54,7 @@ for f in SECURITY_REVIEW.md SECURITY_REVIEW_*.md; do
       gsub(/^[ \t]+|[ \t]+$/, "", id); gsub(/^[ \t]+|[ \t]+$/, "", last)
       print NR us id us last
     }'); then
-    problems="$problems; $f could not be read"
+    problems="$problems; $fs could not be read"
     continue
   fi
   while IFS="$US" read -r nr id date; do
@@ -43,9 +63,9 @@ for f in SECURITY_REVIEW.md SECURITY_REVIEW_*.md; do
     shown=$(printf '%s' "$id" | tr -c 'A-Za-z0-9_.-' '?' | cut -c1-20)
     case "$(review_date "$date")" in
       ok) ;;
-      past) past=$((past + 1)); note "DD-1: $f line $nr, derogation ${shown:-?}: review date $date is past — look at it again, then move the date or close the finding" ;;
-      far) problems="$problems; $f line $nr (${shown:-?}): the review date is more than a year ahead" ;;
-      *) problems="$problems; $f line $nr (${shown:-?}): the Review by cell is not a YYYY-MM-DD day that exists" ;;
+      past) past=$((past + 1)); note "DD-1: $fs line $nr, derogation ${shown:-?}: review date $date is past — look at it again, then move the date or close the finding" ;;
+      far) problems="$problems; $fs line $nr (${shown:-?}): the review date is more than a year ahead" ;;
+      *) problems="$problems; $fs line $nr (${shown:-?}): the Review by cell is not a YYYY-MM-DD day that exists" ;;
     esac
   done <<ROWS
 $out

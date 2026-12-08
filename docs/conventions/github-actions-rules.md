@@ -50,7 +50,7 @@ zizmor runs with its own `--offline` flag in both places: no GitHub token, so th
 
 - **GA-1** — every non-local `uses:` under `.github/` names a 40-char SHA or a sha256 digest. Pure grep: it runs everywhere, with no tool.
 - **GA-2** — zizmor at the pinned version reports nothing on `.github/workflows/`. Fails when the archive does not match its pinned sha256, on any machine. Skipped on a platform with no pinned archive, when the download fails, and offline without a cached archive; a failure on a CI runner in each of those cases, since it is mandatory there.
-- **GA-3** — every triage decision of `.github/zizmor.yml` (or `zizmor.yml` at the root, `.yaml` too) carries its review date at the end of its line, a day that exists at most a year ahead; an `ignore:` flow list fails, since its items cannot carry one. A date past is a note. The `# zizmor: ignore[...]` comments inside a workflow are not read: they sit on the line they silence.
+- **GA-3** — every triage decision of `.github/zizmor.yml` (or `zizmor.yml` at the root, `.yaml` too) carries its review date at the end of its line, a day that exists at most a year ahead. The file is read in plain block YAML only: a flow list, an anchor, an alias, a tag, a block scalar, an explicit key, an escape, a tab or a second document fails, since the check cannot tell what zizmor would make of it; and `disable:` set to anything but `false` is a decision. A date past is a note. A configuration passed with `--config` or `ZIZMOR_CONFIG` is not read. The `# zizmor: ignore[...]` comments inside a workflow are not read: they sit on the line they silence.
 
 Both are in `scripts/guards.d/30-github-actions.sh`.
 

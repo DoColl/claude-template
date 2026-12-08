@@ -15,9 +15,12 @@
 #         comment that ends `review by YYYY-MM-DD`, a day that exists at most
 #         a year ahead. An `ignore:` written as a flow list fails: its items
 #         cannot carry their date. A date already past is a note, never a
-#         failure: the gate does not turn red on a calendar date. Not
+#         failure: the gate does not turn red on a calendar date. The file
+#         is read as plain block YAML only: any other form (flow, anchor,
+#         alias, tag, block scalar, explicit key, escape, tab) fails. Not
 #         checked: the `# zizmor: ignore[...]` comments inside a workflow,
-#         which sit on the line they silence and are read with it.
+#         which sit on the line they silence and are read with it, and a
+#         config named by ZIZMOR_CONFIG or --config, which GA-2 never sets.
 #
 # zizmor is the release archive of the pinned version for this platform,
 # checked against the sha256 recorded below before anything is unpacked
@@ -71,23 +74,36 @@ ga3_bad="" ga3_n=0
 for cfg in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do
   [ -f "$cfg" ] || continue
   # A reader that fails fails the check, never reads as no decision.
+  # Block YAML only, read whole: a form this reader does not read (a flow
+  # collection, an anchor, an alias, a tag, a block scalar, an explicit key,
+  # an escape, a tab, a second document) fails, never reads as no decision.
   if ! items=$(tr -d '\r' < "$cfg" | awk '
     function ind(s) { match(s, /^ */); return RLENGTH }
     {
       l = $0
       if (l ~ /^[ \t]*(#|$)/) next
+      if (l ~ /\t/ && l !~ /^[^\t]*[ ]#/) { print NR "\tunread\t"; next }
+      if (l ~ /["\047][^"\047]*[ \t]#/ || l ~ /"[^"]*\\/) { print NR "\tunread\t"; next }
+      code = l; sub(/(^|[ \t])#.*$/, "", code)
+      bare = code; gsub(/"[^"]*"|\047[^\047]*\047/, "\"\"", bare)
+      if (bare ~ /[{}\[\]\\]/ || bare ~ /(^|[ \t:-])[&*!]/ || bare ~ /(:|^[ \t]*-)[ \t]+[|>]/ || bare ~ /^[ \t]*(- +)?\?([ \t]|$)/ || bare ~ /^(---|\.\.\.)([ \t]|$)/ || bare ~ /^[ \t]*(- +)?:([ \t]|$)/) { print NR "\tunread\t"; next }
+      k = tolower(code)
       # The list ends at a key at the depth of ignore: or above; its items may
       # sit at that depth too (an indentless sequence).
       if (inl && (ind(l) < base || (ind(l) == base && l !~ /^ *-/))) inl = 0
-      if (l ~ /^[ \t]*["\047]?ignore["\047]?[ \t]*:/) {
-        v = l; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t]*#.*$/, "", v)
+      d = ""
+      if (match(l, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/) && l ~ /#/) { d = substr(l, RSTART + 10, 10) }
+      if (k ~ /^[ \t]*(- +)?["\047]?ignore["\047]?[ \t]*:/) {
+        v = code; sub(/^[^:]*:[ \t]*/, "", v)
         if (v != "") { print NR "\tflow\t"; next }
         inl = 1; base = ind(l); next
       }
-      d = ""
-      if (match(l, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/) && l ~ /#/) { d = substr(l, RSTART + 10, 10) }
       if (inl && l ~ /^[ \t]*-/) { print NR "\titem\t" d; next }
-      if (l ~ /^[ \t]*["\047]?disable["\047]?[ \t]*:[ \t]*["\047]?(true|yes|on)/) print NR "\tdisable\t" d
+      # Any value of disable but a plain false is a decision, dated.
+      if (k ~ /^[ \t]*(- +)?["\047]?disable["\047]?[ \t]*:/) {
+        v = k; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+        if (v != "false") print NR "\tdisable\t" d
+      }
     }'); then
     ga3_bad="$ga3_bad; $cfg could not be read"
     continue
@@ -95,6 +111,7 @@ for cfg in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do
   while IFS="$(printf '\t')" read -r nr kind date; do
     [ -n "$nr" ] || continue
     if [ "$kind" = flow ]; then ga3_bad="$ga3_bad; $cfg line $nr: an \`ignore:\` flow list, whose items cannot carry their date"; continue; fi
+    if [ "$kind" = unread ]; then ga3_bad="$ga3_bad; $cfg line $nr: a YAML form this check does not read (flow, anchor, alias, tag, block scalar, explicit key, escape, tab or a second document): write it in plain block style"; continue; fi
     ga3_n=$((ga3_n + 1))
     case "$(review_date "$date")" in
       ok) ;;

@@ -52,7 +52,7 @@ D=.green-claude/decisions.md
 # mawk lacks. A reader that fails fails the check, never reads as no line.
 if [ -f "$D" ]; then
   ed4_bad="" ed4_n=0
-  if ! ed4_lines=$(tr -d '\r' < "$D" | awk '/^[ \t]*ECO-[A-Z]+-[0-9]+[ \t]+[^ \t]+[ \t]+ACCEPTED/ {
+  if ! ed4_lines=$(tr '\r\f\v' '   ' < "$D" | awk '/^[ \t]*ECO-[A-Z]+-[0-9]+[ \t]+[^ \t]+[ \t]+ACCEPTED/ {
       d = ""; if (match($0, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/)) d = substr($0, RSTART + 10, 10)
       print NR "\t" d }'); then
     ed4_bad="; it could not be read"

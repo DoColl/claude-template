@@ -46,6 +46,7 @@ review_date() {
     *) echo bad; return 0 ;;
   esac
   { [ "$y" -lt 2000 ] || [ "$dd" -lt 1 ] || [ "$dd" -gt "$last" ]; } && { echo bad; return 0; }
+  # Same-width ISO days: string order is date order, whatever the locale.
   if [[ $d > "$((10#${today:0:4} + 1))${today:4}" ]]; then echo far
   elif [[ $d < "$today" ]]; then echo past
   else echo ok

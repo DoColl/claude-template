@@ -91,7 +91,7 @@
     },
     "scripts/guards.d/13-derogation-dates.sh": {
       "module": "core",
-      "sha256": "94cf7aad27576b216dec6f771d1d9149d8255a35860d0005058750998f8685dd"
+      "sha256": "0dd5e2f198b5a530667f88ae34ee4085e498701ecca3678773902afc1cf7163a"
     },
     "scripts/guards.d/50-project.sh": {
       "module": "core",
@@ -107,7 +107,7 @@
     },
     "scripts/guards.d/_lib.sh": {
       "module": "core",
-      "sha256": "e50d9061bdbf5abc0a3cae6c0782a5133f67018df5a9ed11db4d2794153d8500"
+      "sha256": "a79aa3b2754de22ba918836b9eebb1f914134966386689067149afc753b08371"
     },
     "scripts/security-checks.sh": {
       "module": "core",
@@ -159,7 +159,7 @@
     },
     "docs/conventions/github-actions-rules.md": {
       "module": "ci-security",
-      "sha256": "79e893b57f5796bd25cf27615df8beaa288b4a733ae6b9fd33ba47656fd1be5a"
+      "sha256": "cb93df9560685fcdaff3050d04c5ff284769a5e9ac8bd963bf30c45992e3eeff"
     },
     "docs/conventions/security-workflow.md": {
       "module": "ci-security",
@@ -187,7 +187,7 @@
     },
     "scripts/guards.d/30-github-actions.sh": {
       "module": "ci-security",
-      "sha256": "56b5f7bc34ae819c01667d58fe89e3b9733f029ad076914af69e79cab7857410"
+      "sha256": "face34e672a4cfa55c04f9f43397787a20ad7914046e6bcd5e350991c3e0bbc2"
     },
     ".github/workflows/pr-lifecycle-approval.yml": {
       "module": "pr-lifecycle",
@@ -287,7 +287,7 @@
     },
     "scripts/guards.d/49-eco-design.sh": {
       "module": "eco-design",
-      "sha256": "c1fe3c9a4667f9014d0e2793d8f2e6654aee67fbea4de704dcccb0f7ba091966"
+      "sha256": "efc06e50c7cc6a7568600a057cea5c2a39a3d824fc1c85df713883bdfd16fed7"
     }
   },
   "fragments": [
