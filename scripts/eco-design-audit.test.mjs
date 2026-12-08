@@ -26,7 +26,7 @@ const write = (dir, rel, text, mode) => {
 // The stand-in: ECO-T-01 (High) on a line holding BAD, ECO-T-02 (Low) on a
 // file holding WARN, a crash on CRASH, exit 141 on a line PIPE<n> (its first
 // n runs, counted in FAKE_PIPE_COUNT; killed by the signal with
-// FAKE_PIPE_SIGNAL). It refuses to run next to the detector
+// FAKE_PIPE_SIGNAL); with FAKE_FILE_LINE, the file as path:line. It refuses to run next to the detector
 // that runs a command, or with a GREEN_CLAUDE_ variable of the caller.
 const FAKE_AUDIT = `#!/bin/bash
 set -euo pipefail
@@ -47,7 +47,12 @@ for f in "$@"; do
     if [ -f .green-claude/decisions.md ] && grep -qF "ECO-T-01 \${f#./} ACCEPTED" .green-claude/decisions.md; then
       hidden=$((hidden + 1))
     else
-      printf '[High] ECO-T-01 — Bad pattern\\n  File           : %s\\n  Line           : %s\\n  Category       : 1. Test\\n  RGESN          : 1.1\\n  Recommendation : Do the cheap thing\\n\\n' "$f" "$(grep -n BAD "$f" | head -1)"
+      if [ -n "\${FAKE_FILE_LINE:-}" ]; then
+        # Newer audits give the file as path:line and the other lines apart.
+        printf '[High] ECO-T-01 — Bad pattern\\n  File           : %s:%s\\n  Also at lines  : 9 12\\n  Category       : 1. Test\\n  RGESN          : 1.1\\n  Recommendation : Do the cheap thing\\n\\n' "$f" "$(grep -n BAD "$f" | cut -d: -f1 | sed -n 1p)"
+      else
+        printf '[High] ECO-T-01 — Bad pattern\\n  File           : %s\\n  Line           : %s\\n  Category       : 1. Test\\n  RGESN          : 1.1\\n  Recommendation : Do the cheap thing\\n\\n' "$f" "$(grep -n BAD "$f" | head -1)"
+      fi
       n=$((n + 1))
     fi
   fi
@@ -118,6 +123,16 @@ test("a finding the change adds is reported; one the file already had is not", (
   assert.match(a.summary, /\| High \| ECO-T-01 \| ` b\.py ` \| 2 \|/);
   assert.match(a.summary, /CC BY 4\.0/);
   assert.equal(r.git("worktree", "list").split("\n").length, 1, "the checkout of the base is removed");
+});
+
+test("a file given as path:line is that file at that line, and a finding that moved is not new", () => {
+  const r = repo({ "a.py": "ok\nBAD\n", "b:7.py": "fine\n" });
+  r.commit({ "a.py": "new\nlines\nok\nBAD\n", "b:7.py": "fine\nBAD\n" });
+  const a = audit(r, ["--base", r.base], { FAKE_FILE_LINE: "1" });
+  assert.equal(a.code, 0, a.err);
+  assert.doesNotMatch(a.out, /file=a\.py/, "the same rule on the same file, four lines down");
+  assert.match(a.out, /^::warning file=b%3A7\.py,line=2,title=ECO-T-01 \(High\)::/m);
+  assert.match(a.summary, /\| High \| ECO-T-01 \| ` b:7\.py ` \| 2 \|/);
 });
 
 test("a renamed file keeps what it had; an added file brings its own", () => {

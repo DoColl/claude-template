@@ -7,7 +7,7 @@
     "`fail_on`: none (report only), or high, medium, low — a new finding of that impact or above fails the check."
   ],
   "repository": "Institut-du-Numerique-Responsable/green-claude",
-  "commit": "bc2a1cf2c543434ce3678b2d2bc07ffb85c15e1e",
-  "read": "2026-11-13",
+  "commit": "dcf784fa7cd88346503f018dcbb0f99ffad6198d",
+  "read": "2026-12-08",
   "fail_on": "none"
 }

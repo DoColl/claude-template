@@ -299,15 +299,15 @@
     },
     "docs/conventions/eco-design.md": {
       "module": "eco-design",
-      "sha256": "3aa07fc5b42b27067d184d813b5966180a6f3237e4d178194cdece65b7d12cb1"
+      "sha256": "bc4d233338dcfc433dcad5b64832973f883c74b5648c3a680d22b141d7f9ae9c"
     },
     "scripts/eco-design-audit.mjs": {
       "module": "eco-design",
-      "sha256": "00cb4a2a05037fb9cbe4771b4e9cdba59c9e9971ade420fb9f8130fa38b481b5"
+      "sha256": "aafec30883b8027339c78788bbb440555bc40e10eb3fb0877ec6211ba35bff87"
     },
     "scripts/eco-design-audit.test.mjs": {
       "module": "eco-design",
-      "sha256": "962414dd1433d6bcbb8d93a6c92bdd2d8286429523ac4a0a2a498b25371fe4de"
+      "sha256": "ab04daffd87be95b207ae40de414dbb709457d401655689797637674bfc71466"
     },
     "scripts/eco-design.config.json": {
       "module": "eco-design",
