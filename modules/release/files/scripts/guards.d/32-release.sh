@@ -80,6 +80,8 @@ if [ "$saw" -eq 0 ] || { [ "$rc" -ne 0 ] && [ "$failures" -eq 0 ]; }; then
 fi
 
 # RL-5, advisory. The repository: GITHUB_REPOSITORY in CI, else origin's URL.
+# A network that hangs must not hang the gate: each call gets 20 seconds where `timeout` exists.
+gh_api() { if command -v timeout >/dev/null 2>&1; then timeout 20 gh api "$@"; else gh api "$@"; fi; }
 rl5() {
   offline && { note "RL-5: offline, the tag ruleset is not checked"; return; }
   command -v gh >/dev/null 2>&1 || { note "RL-5: no GitHub CLI, the tag ruleset is not checked"; return; }
@@ -89,7 +91,7 @@ rl5() {
     repo=$(printf '%s\n' "$url" | sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\2#p' | sed -E 's/\.git$//')
   fi
   [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { note "RL-5: no GitHub repository found (origin), the tag ruleset is not checked"; return; }
-  ids=$(gh api "repos/$repo/rulesets?includes_parents=true&per_page=100" \
+  ids=$(gh_api "repos/$repo/rulesets?includes_parents=true&per_page=100" \
     --jq '.[] | select(.target == "tag" and .enforcement == "active") | .id' 2>/dev/null) \
     || { note "RL-5: the rulesets of $repo cannot be read with this token, the tag ruleset is not checked"; return; }
   # Each active tag ruleset that covers v* (an include that names it or every tag, and no
@@ -97,7 +99,7 @@ rl5() {
   covered=""
   for id in $ids; do
     [[ "$id" =~ ^[0-9]+$ ]] || continue
-    covered="$covered $(gh api "repos/$repo/rulesets/$id" --jq '
+    covered="$covered $(gh_api "repos/$repo/rulesets/$id" --jq '
       def v: . == "~ALL" or . == "refs/tags/v*" or . == "refs/tags/*";
       select(any(.conditions.ref_name.include[]?; v) and (any(.conditions.ref_name.exclude[]?; v) | not))
       | [.rules[]?.type | select(. == "creation" or . == "update" or . == "deletion")] | join(" ")' 2>/dev/null || true)"

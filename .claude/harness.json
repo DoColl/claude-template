@@ -195,7 +195,7 @@
     },
     "docs/conventions/release.md": {
       "module": "release",
-      "sha256": "c305836ce9a5c6f5e64ca57ee3b40d79ac1a8b3e94e0c07bc7d1dad5fd56c427"
+      "sha256": "8c86e23d93f5ec6320231bdac697634e1c918fe27f937493f007054f2b0740f2"
     },
     "docs/runbook/release.md": {
       "module": "release",
@@ -203,15 +203,15 @@
     },
     "scripts/guards.d/32-release/release-tags.mjs": {
       "module": "release",
-      "sha256": "5dfea4aa8c21d22a8f906248c54cbde1c8782d01316ba3486b89bc866c8d7815"
+      "sha256": "19be654b23060e8d0d616acecd238262153c15ce5f55b6e7aab097b3fd148a61"
     },
     "scripts/guards.d/32-release/release-tags.test.mjs": {
       "module": "release",
-      "sha256": "96c9f763c6a583b3dfd618659e90103db8aea0b3e05124837f85a9cfcb508ca2"
+      "sha256": "fecbb82be3e59e91daaa467e629a8407357e5196a06162362f70653d9a9fbc35"
     },
     "scripts/guards.d/32-release.sh": {
       "module": "release",
-      "sha256": "b501733d78d26549ddc666b7e3bcc739b58770a0ec3c6ceb599965f6b01ceb95"
+      "sha256": "0afe1d30c22b993ffc91543d82a638f89e05796020b178ff0f7c2b698941b13b"
     },
     ".github/workflows/pr-lifecycle-approval.yml": {
       "module": "pr-lifecycle",

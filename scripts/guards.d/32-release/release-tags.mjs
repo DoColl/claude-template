@@ -37,14 +37,19 @@ export function shown(s) {
 const indentOf = (l) => l.match(/^ */)[0].length;
 const KEY = /^(?:"([^"\\]+)"|'([^']+)'|([A-Za-z_][\w-]*))\s*:(?:\s+(.*))?$/;
 
-/** The line less its comment: a `#` at the start or after a space, outside quotes. */
-function stripComment(line) {
+/**
+ * The line less its comment: a `#` at the start or after a space, outside quotes.
+ * Throws on a backslash inside double quotes (an escape GitHub decodes and this reader would
+ * read as written) and on a quoted scalar left open at the end of the line (its next line is
+ * text GitHub folds into it, `#` included).
+ */
+function stripComment(line, where) {
   let q = '';
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     if (q === '"') {
-      if (c === '\\') i++; // an escaped character, a quote included
-      else if (c === '"') q = '';
+      if (c === '\\') throw new Error(`${where}: a backslash escape in a double-quoted scalar, which this reader does not read`);
+      if (c === '"') q = '';
     } else if (q === "'") {
       if (c === "'" && line[i + 1] === "'") i++; // '' is a quote inside the scalar
       else if (c === "'") q = '';
@@ -54,6 +59,7 @@ function stripComment(line) {
       return line.slice(0, i).trimEnd();
     }
   }
+  if (q) throw new Error(`${where}: a quoted scalar that goes on to the next line, which this reader does not read`);
   return line.trimEnd();
 }
 
@@ -80,6 +86,10 @@ function flowList(v, where) {
 function linesOf(yml, name) {
   const out = [];
   let blockAt = -1; // indent of the key that opened a block scalar
+  // YAML breaks a line on a lone CR and on NEL, LS and PS too: a reader that did not would take
+  // what follows one for the rest of a line (a comment's, say). Refused.
+  const nl = yml.search(/\r(?!\n)|[\u0085\u2028\u2029]/);
+  if (nl >= 0) throw new Error(`${name}:${yml.slice(0, nl).split('\n').length}: a line break other than LF or CRLF, which this reader does not read`);
   const raw = yml.replace(/^\uFEFF/, '').split(/\r?\n/);
   for (let i = 0; i < raw.length; i++) {
     const line = raw[i];
@@ -91,7 +101,7 @@ function linesOf(yml, name) {
       blockAt = -1;
     }
     if (/^\s*\t/.test(line)) throw new Error(`${name}:${i + 1}: a tab in the indentation, which this reader does not read`);
-    const text = stripComment(line);
+    const text = stripComment(line, `${name}:${i + 1}`);
     if (text.trim() === '') continue;
     if (/^(---|\.\.\.)(\s|$)/.test(text)) {
       if (out.length) throw new Error(`${name}:${i + 1}: a second YAML document, which this reader does not read`);
@@ -119,6 +129,11 @@ function childrenOf(lines, i) {
   return out;
 }
 
+/** Throws when the line at `i`, which holds an inline value, has deeper lines that are not block text: a plain scalar going on there changes the value GitHub reads. */
+function single(lines, i, where) {
+  if (childrenOf(lines, i).some((j) => !lines[j].block)) throw new Error(`${where}:${lines[i].n}: a value that goes on to the next line, which this reader does not read`);
+}
+
 /** The direct keys of a block mapping made of `lines[idx]`: [{ key, value, i }]. Throws on a line that is no key at that depth. */
 function mappingOf(lines, idx, where) {
   const yaml = idx.filter((j) => !lines[j].block);
@@ -143,6 +158,7 @@ function readOn(lines, i, name) {
   const value = lines[i].text.match(KEY)[4]?.trim() ?? '';
   const where = `${name}:${lines[i].n}`;
   if (value.startsWith('{')) throw new Error(`${where}: \`on:\` as a flow mapping, which this reader does not read`);
+  if (value) single(lines, i, name);
   if (value.startsWith('[')) return Object.fromEntries(flowList(value, where).map((e) => [e, []]));
   if (value) return { [unquote(value)]: [] };
   const kids = childrenOf(lines, i).filter((j) => !lines[j].block);
@@ -151,6 +167,7 @@ function readOn(lines, i, name) {
     const out = {};
     for (const j of kids) {
       if (lines[j].indent !== lines[kids[0]].indent || !lines[j].text.startsWith('- ')) throw new Error(`${name}:${lines[j].n}: an \`on:\` list item this reader does not read`);
+      single(lines, j, name);
       const e = unquote(lines[j].text.slice(2));
       if (!/^[a-z_]+$/.test(e)) throw new Error(`${name}:${lines[j].n}: an \`on:\` list item this reader does not read`);
       out[e] = [];
@@ -159,6 +176,7 @@ function readOn(lines, i, name) {
   }
   const out = {};
   for (const { key, value: v, i: j } of mappingOf(lines, kids, name)) {
+    if (v) single(lines, j, name);
     if (v === '{}') { out[key] = []; continue; }
     if (v.startsWith('{')) throw new Error(`${name}:${lines[j].n}: \`${shown(key)}:\` as a flow mapping, which this reader does not read`);
     if (v && v !== 'null' && v !== '~') throw new Error(`${name}:${lines[j].n}: \`${shown(key)}:\` with a value this reader does not read`);
@@ -168,7 +186,12 @@ function readOn(lines, i, name) {
       if (TAG_EVENTS.includes(key)) throw new Error(`${name}:${lines[j].n}: \`${key}:\` holds a list, which this reader does not read`);
       out[key] = [];
     } else {
-      out[key] = mappingOf(lines, sub, name).map((e) => e.key);
+      // A filter counts only when it holds something: GitHub may read an empty one as none.
+      out[key] = mappingOf(lines, sub, name).filter((e) => {
+        if (e.value) single(lines, e.i, name);
+        const holds = childrenOf(lines, e.i).some((k) => !lines[k].block);
+        return holds || !['', '[]', 'null', '~', '""', "''"].includes(e.value);
+      }).map((e) => e.key);
     }
   }
   return out;
@@ -190,14 +213,36 @@ export function tagTriggered(events) {
   return hit;
 }
 
-/** The secrets the expressions of a text read: names, or ALL. An expression may span lines; one left open throws. */
+/**
+ * The expressions of a text: what lies between `${{` and the `}}` that closes it, outside the
+ * single-quoted strings of the expression language (`''` an escaped quote). One left open throws.
+ */
+function expressionsIn(text, name) {
+  const out = [];
+  let at = text.indexOf('${{');
+  while (at >= 0) {
+    let i = at + 3, q = false, end = -1;
+    for (; i < text.length; i++) {
+      if (q) {
+        if (text[i] === "'" && text[i + 1] === "'") i++;
+        else if (text[i] === "'") q = false;
+      } else if (text[i] === "'") q = true;
+      else if (text[i] === '}' && text[i + 1] === '}') { end = i; break; }
+    }
+    if (end < 0) throw new Error(`${name}: an expression \`\${{\` that is never closed, which this reader does not read`);
+    out.push(text.slice(at + 3, end));
+    at = text.indexOf('${{', end + 2);
+  }
+  return out;
+}
+
+/** The secrets the expressions of a text read: names, or ALL. Context names ignore case. */
 function secretsIn(text, name = 'workflow') {
   const found = new Set();
-  if (/\$\{\{(?![\s\S]*?\}\})/.test(text)) throw new Error(`${name}: an expression \`\${{\` that is never closed, which this reader does not read`);
-  for (const [, expr] of text.matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
-    for (const m of expr.matchAll(/\bsecrets\b(\s*\.\s*([A-Za-z_][\w-]*)|\s*\[\s*(?:'([^']*)'|"([^"]*)")\s*\]|)/g)) {
-      const name = m[2] ?? m[3] ?? m[4];
-      found.add(name === undefined ? ALL : name.toUpperCase());
+  for (const expr of expressionsIn(text, name)) {
+    for (const m of expr.matchAll(/\bsecrets\b(\s*\.\s*([A-Za-z_][\w-]*)|\s*\[\s*(?:'([^']*)'|"([^"]*)")\s*\]|)/gi)) {
+      const n = m[2] ?? m[3] ?? m[4];
+      found.add(n === undefined ? ALL : n.toUpperCase());
     }
   }
   return found;
@@ -241,8 +286,13 @@ export function readWorkflow(yml, name = 'workflow') {
     for (const s of secretsIn(textOf(body), name)) secrets.add(s);
     let environment = null, environmentExpr = false, reusable = null;
     for (const { key, value: v, i: j } of keys) {
+      if (['uses', 'secrets', 'environment'].includes(key) && v) single(lines, j, name);
       if (key === 'uses') reusable = unquote(v);
       if (key === 'secrets' && unquote(v) === 'inherit') secrets.add(ALL);
+      if (key === 'secrets' && !v) {
+        const sub = childrenOf(lines, j).filter((k) => !lines[k].block);
+        if (sub.length && !KEY.test(lines[sub[0]].text)) throw new Error(`${name}:${lines[j].n}: \`secrets:\` with a value on the next line, which this reader does not read`);
+      }
       if (key !== 'environment') continue;
       let envName = v;
       if (v.startsWith('{') || v.startsWith('[')) throw new Error(`${name}:${lines[j].n}: \`environment:\` as a flow value, which this reader does not read`);
@@ -250,6 +300,8 @@ export function readWorkflow(yml, name = 'workflow') {
         const sub = mappingOf(lines, childrenOf(lines, j), name).filter((e) => e.key === 'name');
         if (sub.length !== 1) throw new Error(`${name}:${lines[j].n}: \`environment:\` with no \`name:\``);
         envName = sub[0].value;
+        if (!envName) throw new Error(`${name}:${lines[sub[0].i].n}: an environment \`name:\` with no value on its line, which this reader does not read`);
+        single(lines, sub[0].i, name);
       }
       if (/^[|>]/.test(envName)) throw new Error(`${name}:${lines[j].n}: an environment name as a block scalar, which this reader does not read`);
       envName = unquote(envName);
@@ -321,7 +373,7 @@ export function checkWorkflows(root, { releaseEnv, productionEnv, productionSecr
     const events = tagTriggered(wf.events);
     if (!events.length) continue;
     tagged++;
-    const at = `${WORKFLOWS}/${f} (a tag starts it: ${events.join(', ')})`;
+    const at = `${WORKFLOWS}/${shown(f)} (a tag starts it: ${events.join(', ')})`;
     for (const job of wf.jobs) judge(job, `${at}, job ${shown(job.id)}`, [], [f]);
   }
   const out = [];

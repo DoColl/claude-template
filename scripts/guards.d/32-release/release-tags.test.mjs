@@ -21,6 +21,8 @@ test('which triggers a tag can start', () => {
     ['\n  push:\n    branches-ignore:\n      - wip', [], 'branches-ignore alone too'],
     ['\n  push:\n    branches: [main]\n    paths: [src/**]', [], 'branches and paths'],
     ['\n  push:\n    paths: [src/**]', ['push'], 'a path filter is not evaluated for a tag'],
+    ['\n  push:\n    branches: []', ['push'], 'an empty branch filter is read as none'],
+    ['\n  push:\n    branches:\n    paths: [x]', ['push'], 'a null branch filter is read as none'],
     ['\n  push:\n    tags: [v*]', ['push'], 'tags'],
     ['\n  push:\n    branches: [main]\n    tags-ignore: [x]', ['push'], 'branches and tags-ignore'],
     ['\n  create:', ['create'], 'create'],
@@ -55,8 +57,9 @@ test('the secrets a job reads, its environment, and what does not count', () => 
   assert.equal(reusable.reusable, './.github/workflows/r.yml');
   assert.deepEqual(reusable.secrets, [ALL]);
   // A quote escaped inside a quoted scalar does not end it: the ` #` after it is text, not a comment.
-  assert.deepEqual(one('    env:\n      K: "a \\" # ${{ secrets.HIDDEN_D }}"\n').secrets, ['HIDDEN_D'], 'an escaped double quote');
   assert.deepEqual(one("    env:\n      K: 'it''s # ${{ secrets.HIDDEN_S }}'\n").secrets, ['HIDDEN_S'], 'a doubled single quote');
+  assert.deepEqual(one('    env:\n      K: ${{ SECRETS.UPPER }}\n').secrets, ['UPPER'], 'context names ignore case');
+  assert.deepEqual(one("    env:\n      K: ${{ format('{0}{1}', '}}', secrets.AFTER_BRACES) }}\n").secrets, ['AFTER_BRACES'], '}} inside a string does not close the expression');
   // An expression that spans lines is read whole.
   assert.deepEqual(one('    steps:\n      - run: |\n          echo ${{\n            secrets.SPLIT }}\n').secrets, ['SPLIT'], 'an expression over two lines');
   const two = readWorkflow(wf(' push', `${job('')}  other:\n    runs-on: x\n    steps:\n      - run: echo\n`)).jobs;
@@ -87,6 +90,17 @@ test('readWorkflow: fails closed on what it does not read', () => {
     [wf(' push', job('    env: {K: *s}\n'), 'env: {A: &s "${{ secrets.PROD }}"}\n'), /anchor, an alias/, 'an anchor and an alias in flow mappings'],
     [wf(' push', job('    env:\n      K: [a, *s]\n')), /anchor, an alias/, 'an alias in a flow list'],
     [wf(' push', job('    env:\n      K: ${{ secrets.X\n')), /never closed/, 'an expression never closed'],
+    [wf(' push', job('    env:\n      K: "a \\" # ${{ secrets.HIDDEN }}"\n')), /backslash escape/, 'an escaped quote'],
+    [wf(' push', job('    environment: "productio\\x6e"\n')), /backslash escape/, 'an escape that spells production'],
+    [wf(' push', job('    env:\n      K: "a\n        # ${{ secrets.HIDDEN }}"\n')), /goes on to the next line/, 'a double-quoted scalar over two lines'],
+    [wf(' push', job("    env:\n      K: 'a\n        b # ${{ secrets.HIDDEN }}'\n")), /goes on to the next line/, 'a single-quoted scalar over two lines'],
+    [wf('\n  workflow_dispatch: # manual\r  push:\r    tags: [v*]', job('')), /line break other than LF/, 'a lone CR'],
+    [wf(' push', job('    env:\n      A: x\u0085    environment: production\n')), /line break other than LF/, 'NEL'],
+    [wf(' push', job('    environment: release\n      candidate\n')), /goes on to the next line/, 'an environment name that goes on'],
+    [wf(' push', job('    environment:\n      name: release\n        candidate\n')), /goes on to the next line/, 'a name: that goes on'],
+    [wf(' push', job('    environment:\n      name:\n        production\n')), /no value on its line/, 'a name: on the next line'],
+    [wf(' push', '  call:\n    uses: ./.github/workflows/r.yml\n    secrets:\n      inherit\n'), /value on the next line/, 'secrets: inherit on the next line'],
+    [wf(' push\n  create', job('')), /goes on to the next line/, 'an on: value that goes on'],
   ];
   for (const [text, re, why] of rows) assert.throws(() => readWorkflow(text, 'w.yml'), re, why);
   // An alias-looking word inside a value is plain text, not an alias.
