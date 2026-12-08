@@ -88,3 +88,27 @@ Enforced by: `test/engine.test.mjs` "loadKit: a module replaces another module o
 #### Scenario: a tombstone pointing at the wrong successor
 - **WHEN** a retired module's `replacedBy` is missing while another module replaces it
 - **THEN** loading the kit fails
+
+### Requirement: A module's readers fail closed
+Every exported `read*` function of a module script SHALL be refused a malformed shape by its self-test, or its comment SHALL say `Reads leniently:` and why.
+Enforced by: `test/engine.test.mjs` "every exported read* of a module script fails closed…".
+
+#### Scenario: a lenient reader
+- **WHEN** a module exports `readConfig` and no self-test calls it inside `assert.throws`
+- **THEN** the engine test fails unless its comment says `Reads leniently:`
+
+### Requirement: A guard that runs a workflow step's script pins how the step runs
+When a guard runs the script of a workflow step marked `# harness:<name>-begin`, it SHALL also fail when the step or its job gains an `if:` or `continue-on-error`, the step another `shell`, or the job or workflow a `defaults`.
+Enforced by: `test/install.test.mjs` "a guard that runs a workflow step's script pins how the step runs…".
+
+#### Scenario: the step made optional
+- **WHEN** the marked step gains `continue-on-error: true`
+- **THEN** the module's guard fails
+
+### Requirement: Post-install lines are plain and name their page
+Every `postInstall` line and module summary SHALL be one line of plain text, and a line that says what was run SHALL name its convention page's § Status.
+Enforced by: `test/engine.test.mjs` "every post-install line and summary is one line of plain text", "a post-install line that says what was run names its page's § Status".
+
+#### Scenario: a multi-line step
+- **WHEN** a `postInstall` entry holds a line break
+- **THEN** the engine test fails

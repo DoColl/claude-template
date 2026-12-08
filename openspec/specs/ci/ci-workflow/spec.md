@@ -23,7 +23,7 @@ Enforced by: CW-2; `test/install.test.mjs` "ci-workflow: broken copies of ci.yml
 
 ### Requirement: Costly jobs are skipped only for documentation
 When there is a `changes` job, its verdict SHALL be `'false'` only for a pull request, or a single-commit push, that touches only the documentation set, and `'true'` for anything else, including what it cannot tell; the job SHALL be pinned so that it can be neither skipped but by the hold, nor allowed to fail into an empty verdict, nor run under another shell (CW-3).
-Enforced by: CW-3; same test (the script run with `bash -e` on sixteen changes built in scratch repositories).
+Enforced by: CW-3 (sixteen cases, run by the guard itself); `test/install.test.mjs` "ci-workflow: broken copies…".
 
 #### Scenario: docs and code
 - **WHEN** a pull request edits `docs/` and `src/`

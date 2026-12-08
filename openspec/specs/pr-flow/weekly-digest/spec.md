@@ -6,7 +6,7 @@ Once a week, when something waits, one issue assigned to the repository owner li
 ## Requirements
 
 ### Requirement: One digest issue a week
-`weekly-digest.yml` SHALL, once a week, open one `weekly-digest` issue when something waits (none otherwise), assigned to the owner and closing the previous digest,.
+`weekly-digest.yml` SHALL, once a week, open one `weekly-digest` issue when something waits (none otherwise), assigned to the owner and closing the previous digest.
 Enforced by: exercised live only (opening, assignment, closing the previous one).
 
 #### Scenario: nothing waits
@@ -52,3 +52,11 @@ Enforced by: WD-1 (self-test "PR reasons", "PR reasons with pr-lifecycle…", "r
 #### Scenario: nothing merges on its own
 - **WHEN** pr-lifecycle is not installed and a pull request has been green for 48 hours
 - **THEN** the digest lists it as waiting for a merge, naming no workflow
+
+### Requirement: The digest's gate pattern is pr-lifecycle's
+`DEFAULT_GATE_RE` SHALL be the same pattern as `pr-lifecycle`'s `GATE_RE`, so that the digest calls held what the lane holds.
+Enforced by: `test/engine.test.mjs` "the weekly digest's built-in gate pattern is the one pr-lifecycle ships".
+
+#### Scenario: the gate pattern grows
+- **WHEN** `GATE_RE` gains a path and `DEFAULT_GATE_RE` does not
+- **THEN** the engine test fails

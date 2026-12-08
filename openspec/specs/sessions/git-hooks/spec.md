@@ -26,7 +26,7 @@ Enforced by: no test.
 - **THEN** the commit is refused
 
 ### Requirement: The hooks act on their own repository
-`pre-push` and the gate SHALL drop an inherited `GIT_DIR` and git's other local variables before running, so that no guard writes to another repository.
+`pre-push` SHALL run the gate, which drops an inherited `GIT_DIR` and git's other local variables (`gate/local-gate`), so that a push from a linked worktree writes to no other repository.
 Enforced by: `test/install.test.mjs` "git-hooks, core: the gate never writes to the repository through an inherited GIT_DIR".
 
 #### Scenario: push from a linked worktree

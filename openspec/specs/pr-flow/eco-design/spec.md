@@ -14,8 +14,8 @@ Enforced by: ED-1, ED-2 (`node --test scripts/eco-design-audit.test.mjs`); the g
 - **THEN** ED-1 fails
 
 ### Requirement: The workflow cannot reach secrets
-`eco-design.yml` SHALL keep `pull_request` and `workflow_dispatch` as its only triggers, `contents: read` as its one permission under `permissions: {}`, read no secret and keep no credential in its checkout (ED-3).
-Enforced by: ED-3; the guard code rejects a broken workflow, no test breaks it.
+`eco-design.yml` SHALL keep `pull_request` and `workflow_dispatch` as its only triggers, `contents: read` as its one permission under `permissions: {}`, name no `secrets.` context and keep no credential in its checkout (ED-3).
+Enforced by: ED-3; the guard code rejects a broken workflow, no test breaks it; `github.token` is not looked for.
 
 #### Scenario: a pull_request_target trigger
 - **WHEN** the workflow gains `pull_request_target`
