@@ -119,7 +119,9 @@ export function checkEnv(env) {
 // it never merges without an approval, and a pass reads it from the default branch.
 
 export const MAJORS = 'scripts/dependabot-majors.json';
-// An ecosystem as Dependabot writes it in its branch names (npm_and_yarn, pip, docker, gomod…).
+// An ecosystem as Dependabot writes it in its branch names (npm_and_yarn, pip, docker, go_modules…), not the
+// package-ecosystem key of dependabot.yml. Never github_actions: an Action runs with the workflow's token, wherever
+// its action.yml sits.
 const ECOSYSTEM = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 // A dependency as Dependabot names it (npm scopes, Maven coordinates, Go modules, images): no space, no quote.
 const DEP_NAME = /^[A-Za-z0-9@][A-Za-z0-9@\/._:+-]{0,213}$/;
@@ -169,7 +171,8 @@ export function checkMajors(data, today) {
     if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${at} is not an object`);
     const unknown = Object.keys(d).filter((k) => !['ecosystem', 'dependency', 'directory', 'reason', 'review_by'].includes(k));
     if (unknown.length) throw new Error(`${at}: unknown key ${plain(unknown[0])}`);
-    if (typeof d.ecosystem !== 'string' || !ECOSYSTEM.test(d.ecosystem)) throw new Error(`${at}: \`ecosystem\` is the ecosystem as Dependabot names it in its branches (npm_and_yarn, pip, docker, gomod…): a name alone would release another ecosystem's package of that name`);
+    if (typeof d.ecosystem !== 'string' || !ECOSYSTEM.test(d.ecosystem)) throw new Error(`${at}: \`ecosystem\` is the ecosystem as Dependabot names it in its branches (npm_and_yarn, pip, docker, go_modules…): a name alone would release another ecosystem's package of that name`);
+    if (d.ecosystem === 'github_actions') throw new Error(`${at}: no derogation for github_actions: an Action runs with the workflow's token, and its majors always wait for an approval`);
     if (typeof d.dependency !== 'string' || !DEP_NAME.test(d.dependency)) throw new Error(`${at}: \`dependency\` is a package name as Dependabot writes it (no space or quote)`);
     if (d.directory !== undefined && (typeof d.directory !== 'string' || !DIRECTORY.test(d.directory) || d.directory.split('/').some((s) => s === '.' || s === '..'))) throw new Error(`${at}: \`directory\` is a directory of the repository, such as /api (/ for the root)`);
     if (typeof d.reason !== 'string' || !d.reason.trim()) throw new Error(`${at}: \`reason\` says why this package's majors may merge with no approval`);
@@ -201,6 +204,7 @@ export function majorRelease(name, paths, majors, ecosystem) {
   if (!paths.length) return { ok: false, why: 'no changed path to judge by' };
   if (paths.some((p) => p.startsWith('.github/'))) return { ok: false, why: 'a path under .github/' };
   if (!ecosystem) return { ok: false, why: 'the branch names no ecosystem (dependabot/<ecosystem>/…)' };
+  if (ecosystem === 'github_actions') return { ok: false, why: 'an Action, which runs with the workflow\'s token' };
   const named = majors.derogations.filter((d) => d.dependency === name && d.ecosystem === ecosystem);
   if (!named.length) return { ok: false, why: `no derogation for ${ecosystem} in ${MAJORS}` };
   const covering = named.filter((d) => paths.every((p) => p.startsWith(d.prefix)));
@@ -563,7 +567,7 @@ const list = (data, what, { capped = false } = {}) => {
   return data;
 };
 // Text written by others, printed on one line: no workflow command can ride on it.
-const plain = (s) => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/::/g, ': :');
+const plain = (s) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').replace(/::/g, ': :');
 
 /** The pull request a triggering run names: by number when GitHub gives one, else by its head (or its title, for a run named after a head). */
 export async function findPull({ api, event, defaultBranch }) {

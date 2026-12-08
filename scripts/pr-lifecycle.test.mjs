@@ -461,6 +461,9 @@ test('a derogation releases the majors of its package, in its directory, until i
   assert.match(v(majorsOf([dero('lib-a')]), undefined, direct, 'docker'), /no derogation for docker/, 'another ecosystem');
   assert.match(v(majorsOf([dero('lib-a')]), undefined, direct, null), /names no ecosystem/, 'a branch with another separator');
   assert.equal(v(majorsOf([dero('lib-a', { ecosystem: 'docker' })]), ['Dockerfile'], direct, 'docker'), 'merge', 'its own ecosystem');
+  // An Action's major outside .github/ (a composite action.yml elsewhere) holds, even with a derogation slipped past PL-7.
+  const forged = { derogations: [{ ecosystem: 'github_actions', dependency: 'lib-a', prefix: '', directory: '/', review_by: '2027-03-01' }], today: TODAY };
+  assert.match(v(forged, ['actions/build/action.yml'], direct, 'github_actions'), /an Action/, 'github_actions never released');
   assert.match(v(majorsOf([dero('lib-a', { directory: '/api' })]), ['api/package.json', 'package-lock.json']), /\/api, and package-lock\.json is outside it/, 'the path outside is named (a workspace lockfile at the root)');
   assert.deepEqual(['dependabot/npm_and_yarn/api/lib-a-18.0.9', 'dependabot/docker/redis-7', 'dependabot-npm_and_yarn-x', 'feature/x', undefined, 'dependabot/NPM/x'].map(ecosystemOf), [NPM, 'docker', null, null, null, null]);
   // Two derogations for one package: the one covering the paths and still live releases.
@@ -505,6 +508,7 @@ test('PL-7: the derogations file is read whole, its dates bounded', () => {
     [{ derogations: [dero('x', { ecosystem: undefined })] }, /ecosystem/, 'no ecosystem'],
     [{ derogations: [dero('x', { ecosystem: 'NPM' })] }, /ecosystem/, 'an ecosystem in capitals'],
     [{ derogations: [dero('x', { ecosystem: 'npm/yarn' })] }, /ecosystem/, 'a slash in the ecosystem'],
+    [{ derogations: [dero('actions/x', { ecosystem: 'github_actions', directory: '/actions' })] }, /no derogation for github_actions/, 'an Action'],
     [{ derogations: [dero('x'), dero('x', { directory: '/' })] }, /a second derogation/, 'the same package twice for the whole repository'],
     [{ derogations: [dero('x', { directory: '/api' }), dero('x', { directory: 'api/' })] }, /a second derogation/, 'one directory spelled two ways'],
   ]) assert.throws(() => checkMajors(data, today), re, label);
@@ -513,6 +517,7 @@ test('PL-7: the derogations file is read whole, its dates bounded', () => {
   assert.deepEqual(report.map((r) => r.level), ['ok', 'note']);
   assert.match(report[1].text, /^PL-7: the derogation of x \(npm_and_yarn, \/\) was due for review on 2026-12-01/);
   assert.deepEqual(majorsReport({ error: 'bad\n::error::x' }, today), [{ level: 'fail', text: 'PL-7: bad : :error: :x' }]);
+  assert.deepEqual(majorsReport({ error: 'a\tb' }, today), [{ level: 'fail', text: 'PL-7: a b' }], 'a tab never splits a result line');
   // The file: absent is none; malformed or not JSON is an error, never an exception.
   const dir = mkdtempSync(join(tmpdir(), 'majors-'));
   assert.deepEqual(loadMajors(dir, today), { derogations: [], today: TODAY });

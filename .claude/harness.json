@@ -195,7 +195,7 @@
     },
     "docs/conventions/pr-lifecycle.md": {
       "module": "pr-lifecycle",
-      "sha256": "8515fe78df8061e3d2809827b1eb675004d2e1098f65897f745ce66fbee2dedc"
+      "sha256": "687ebf4490bbaadb61b117f971b317ccd2ba70c007add69d6fc397cd5c09ee43"
     },
     "scripts/dependabot-majors.json": {
       "module": "pr-lifecycle",
@@ -203,7 +203,7 @@
     },
     "scripts/guards.d/39-pr-lifecycle.sh": {
       "module": "pr-lifecycle",
-      "sha256": "2c1af845a6eabb722bbe087771ab540441eec538478054f2f3d94b723c381c7b"
+      "sha256": "ff1d8e2df20205a3d6ba8beb01174f4376c7492748b8975733d2e5d065748eb3"
     },
     "scripts/pr-lifecycle.config.mjs": {
       "module": "pr-lifecycle",
@@ -211,11 +211,11 @@
     },
     "scripts/pr-lifecycle.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "2debd65f2bc3dfae23baf991ca83d792d4830a14d353505b2d0dcfd20cafbce1"
+      "sha256": "7e806420d90827695929869a052796de2ff93c730945607bfd5105ef583d6594"
     },
     "scripts/pr-lifecycle.test.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "5af9d85c51e2e3b24615947e31e129b2c34df122280d0a2d103cf98d250a2182"
+      "sha256": "23516a780f6bf48fd622c56685f403ac56a5998d766fee3f5e5339e38d09a90b"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",

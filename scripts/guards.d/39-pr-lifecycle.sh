@@ -163,7 +163,7 @@ fi
 # ─── PL-7 ───────────────────────────────────────────────────────────────
 # Each line is `level<TAB>text`; the script prints the file's values only
 # once they match its patterns.
-results=$(node scripts/pr-lifecycle.mjs majors 2>&1) || true
+results=$(node --no-warnings scripts/pr-lifecycle.mjs majors 2>&1) || true
 [ -n "$results" ] || { fail "PL-7: node scripts/pr-lifecycle.mjs majors printed nothing"; finish; }
 while IFS="$(printf '\t')" read -r level text; do
   case "$level" in
