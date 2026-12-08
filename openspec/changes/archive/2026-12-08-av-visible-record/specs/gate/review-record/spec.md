@@ -1,22 +1,12 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: A skipped required pass needs the owner's dated derogation
-The record SHALL be the last section, in plain ASCII text with no markup (the em and en dashes allowed); a pass written `- <pass>: not run` SHALL be covered by `Derogation: <pass> — <reason> — review by YYYY-MM-DD` naming the same pass, unless written `- <pass>: not run — not required: <why>`; any other skip wording, a review pass named as a slash command whose status only says no, or skip words above the record, SHALL be reported (RR-2). A past review date SHALL be a note only.
-Enforced by: RR-2; same test.
-
-#### Scenario: derogation for another pass
-- **WHEN** `/security-review` is marked not run and the only derogation names the device run
-- **THEN** RR-2 reports an uncovered skip
-
-#### Scenario: not required
-- **WHEN** a line reads `- /code-review: not run — not required: no script logic`
-- **THEN** RR-2 accepts it
+### Requirement: A review pass that only says no is a skipped pass
+A list item that names a review pass as a slash command and whose status only says no (`no`, `none`, `n/a`, `skip`, `todo`, `-`) SHALL count as a skipped pass of that name, which a derogation for it covers (RR-2).
+Enforced by: RR-2; `test/install.test.mjs` "RR-1..2: a pull request description without a current review record…".
 
 #### Scenario: a status that only says no
-- **WHEN** a line reads `- /security-review: no`
+- **WHEN** a line reads `- /security-review: no` and no derogation names the pass
 - **THEN** RR-2 reports a skipped pass
-
-## ADDED Requirements
 
 ### Requirement: The record is given to another guard only as the owner sees it
 With `RR_SECTION=print`, the guard SHALL print the lines after the record's heading and exit 0 only when the description shows one `## Review record` heading, nothing is left open above it and the record is plain text; otherwise it SHALL print nothing and exit non-zero.

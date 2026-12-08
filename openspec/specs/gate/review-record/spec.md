@@ -26,7 +26,7 @@ Enforced by: RR-1; same test.
 - **THEN** the gate fails, advisory mode or not
 
 ### Requirement: A skipped required pass needs the owner's dated derogation
-The record SHALL be the last section, in plain ASCII text with no markup (the em and en dashes allowed); a pass written `- <pass>: not run` SHALL be covered by `Derogation: <pass> — <reason> — review by YYYY-MM-DD` naming the same pass, unless written `- <pass>: not run — not required: <why>`; any other skip wording, a review pass named as a slash command whose status only says no, or skip words above the record, SHALL be reported (RR-2). A past review date SHALL be a note only.
+The record SHALL be the last section, in plain ASCII text with no markup (the em and en dashes allowed); a pass written `- <pass>: not run` SHALL be covered by `Derogation: <pass> — <reason> — review by YYYY-MM-DD` naming the same pass, unless written `- <pass>: not run — not required: <why>`; any other skip wording, or skip words above the record, SHALL be reported (RR-2). A past review date SHALL be a note only.
 Enforced by: RR-2; same test.
 
 #### Scenario: derogation for another pass
@@ -36,10 +36,6 @@ Enforced by: RR-2; same test.
 #### Scenario: not required
 - **WHEN** a line reads `- /code-review: not run — not required: no script logic`
 - **THEN** RR-2 accepts it
-
-#### Scenario: a status that only says no
-- **WHEN** a line reads `- /security-review: no`
-- **THEN** RR-2 reports a skipped pass
 
 ### Requirement: A clone that cannot start the security review is noted
 Outside GitHub Actions, the guard SHALL note a clone with an `origin` remote whose `origin/HEAD` does not resolve to a commit (RR-3), and never fail on it.
@@ -64,3 +60,11 @@ Enforced by: RR-1, RR-2; `test/install.test.mjs` "RR-1..2: a pull request descri
 #### Scenario: a comment in the record
 - **WHEN** the record holds an HTML comment
 - **THEN** nothing is printed and the exit status is non-zero
+
+### Requirement: A review pass that only says no is a skipped pass
+A list item that names a review pass as a slash command and whose status only says no (`no`, `none`, `n/a`, `skip`, `todo`, `-`) SHALL count as a skipped pass of that name, which a derogation for it covers (RR-2).
+Enforced by: RR-2; `test/install.test.mjs` "RR-1..2: a pull request description without a current review record…".
+
+#### Scenario: a status that only says no
+- **WHEN** a line reads `- /security-review: no` and no derogation names the pass
+- **THEN** RR-2 reports a skipped pass
