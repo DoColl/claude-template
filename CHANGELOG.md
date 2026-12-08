@@ -16,6 +16,19 @@ The first line is the level, `patch`, `minor` or `major`. After a blank line com
 
 Each entry says what an installed project has to do beyond `update`. Seeds are never rewritten: a change to a skeleton is listed under "By hand" for the projects that want it.
 
+## 1.2.0
+
+- **release**: `.github/workflows/github-release.yml` publishes the GitHub Release of each `v*` tag with the notes GitHub generates: one job, `contents: write` only, no action, no checkout, no secret; an existing release is left as it is, a tag that is not `v<x.y.z>` fails. A pre-release tag (`-rc.1`) publishes a pre-release, and "Latest" goes to the highest version. The module now takes the shared `LIGHT_RUNNER` placeholder.
+- **Kit**: `release.yml` also publishes the GitHub Release of the tag it creates, with the version's `CHANGELOG.md` entry as its notes; an annotated tag on the same commit is followed to it.
+- `eco-design`: the inventory's limit on the page now says 15 minutes, the job's timeout.
+- `eco-design`: the audit's pin moves to green-claude 1.7.0 (`dcf784f`), after a reading of its diff. That release stops on a file it cannot read instead of reporting it clean, cites a line for every finding and fixes false positives of its dead-code detector. On the kit, it found no rule-and-file pair the previous pin did not.
+- `eco-audit.sh` 1.7.0 gives a finding's file as `path:line`; `eco-design-audit.mjs` splits the line off when what is left is a file it audited, so a finding that only moved is not charged to the change. The previous form is still read. The retry on SIGPIPE stays: 1.7.0 still pipes a detector's matches into an early `head` under `pipefail`.
+
+By hand:
+
+- with `pr-lifecycle` installed, PL-4 asks for `github-release.yml` to be placed: if `update` reports the slot `pr-lifecycle-skip` missing from `scripts/pr-lifecycle.config.mjs`, add `// harness:rows pr-lifecycle-skip` as the last line of `postMergeSkip` and run `update` again, or add the row yourself. A project whose tags a workflow creates with its job token gets no run of `github-release.yml` from them (a tag pushed that way starts no workflow): publish the release in that workflow, as the kit's `release.yml` does. A project whose own tag workflow already creates the GitHub Release drops that step: `github-release.yml` is the kit's and comes back with each `update`. Release assets are then uploaded to the release it publishes. The seed `docs/runbook/release.md` is not rewritten: its step 4 can now say that `github-release.yml` publishes the release and only the rollback commit is added by hand.
+- a project keeps the pin in its own `scripts/eco-design.config.json`. To move to 1.7.0, read it as `docs/conventions/eco-design.md` § Bumping the pin says, then set `commit` to `dcf784fa7cd88346503f018dcbb0f99ffad6198d` and `read` to the day of your reading.
+
 ## 1.1.0
 
 - `app-verification`: AV-1..2 read the review record the way RR-1 and RR-2 read it, through `12-review-record.sh` (`--print-section`), and only when the owner sees it as written: one `## Review record` heading, nothing left open above it, plain text to the end of the description. A `Device run:` line inside a comment, a folded block or a table is never a run; a record that is not plain, or not the last section, fails AV-1, whatever `REVIEW_RECORD` says.
