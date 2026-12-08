@@ -4,6 +4,12 @@
 #
 #   ./scripts/parallel-sessions.sh             fetch the remote's branches, then report
 #   ./scripts/parallel-sessions.sh --no-fetch  report against the last fetched state
+#   ./scripts/parallel-sessions.sh --plan PATH  (repeatable, with or without --no-fetch)
+#                                              also name the other branches' files
+#                                              under PATH: what this branch is about
+#                                              to change, before it holds any of it.
+#                                              PATH is from the repository's root; one
+#                                              that ends in / is a directory.
 #   ./scripts/parallel-sessions.sh --check     one line when this branch is behind the
 #                                              default branch as last fetched — first of
 #                                              all when that branch changed files this
@@ -26,13 +32,26 @@ default="__HARNESS_DEFAULT_BRANCH__"
 remote=origin
 mode=report
 fetch=true
-for arg in "$@"; do
-  case "$arg" in
+plan=()
+usage() { echo "usage: $0 [--no-fetch] [--plan PATH]... | --check" >&2; exit 2; }
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --no-fetch) fetch=false ;;
     --check) mode=check; fetch=false ;;
-    *) echo "usage: $0 [--no-fetch | --check]" >&2; exit 2 ;;
+    --plan|--plan=*)
+      if [ "$1" = --plan ]; then [ "$#" -ge 2 ] || usage; p=$2; shift; else p=${1#--plan=}; fi
+      # A path from the repository's root, as git prints it; one that ends in / is a directory.
+      while [ "${p#./}" != "$p" ]; do p=${p#./}; done
+      case "$p" in
+        ""|/*|*$'\n'*) echo "parallel-sessions: --plan takes a path from the repository's root" >&2; exit 2 ;;
+      esac
+      plan+=("$p") ;;
+    *) usage ;;
   esac
+  shift
 done
+# --check is what the gate runs: it has no plan to compare.
+[ "$mode" = check ] && [ "${#plan[@]}" -gt 0 ] && usage
 
 # --check speaks only when it has a finding: every other way out is silent.
 bye() { [ "$mode" = check ] || echo "parallel-sessions: $1"; exit 0; }
@@ -90,6 +109,9 @@ git diff --no-renames --name-only "$fork" HEAD 2>/dev/null | sorted > "$tmp/comm
 cat "$tmp/committed" "$tmp/pending" | sorted > "$tmp/mine"
 git diff --no-renames --name-only "$fork" "$base" 2>/dev/null | sorted > "$tmp/base"
 comm -12 "$tmp/mine" "$tmp/base" > "$tmp/stale"
+
+# What this branch plans to change (--plan), one path a line.
+printf '%s\n' ${plan[@]+"${plan[@]}"} | sed '/^$/d' | sorted > "$tmp/plan"
 stale=$(count "$tmp/stale")
 
 # How to catch up. A rebase rewrites the commits of the branch, so it is for
@@ -133,6 +155,7 @@ elif [ "$behind" -gt 0 ]; then
 else
   printf '  up to date with %s\n' "$base_name"
 fi
+[ -s "$tmp/plan" ] && printf 'its plan, compared with the other branches below: %s\n' "$(printable "$(names "$tmp/plan")")"
 if [ "$base" != "refs/heads/$default" ] && git rev-parse -q --verify "refs/heads/$default" >/dev/null 2>&1; then
   lag=$(git rev-list --count "refs/heads/$default..$base")
   [ "$lag" -gt 0 ] && printf 'the local %s is %s commit(s) behind %s: a branch or a worktree cut from it starts that far behind\n' "$default" "$lag" "$base_name"
@@ -201,6 +224,13 @@ sibling() { # $1 what follows the name (a worktree's path), $2 the ref of its br
         fi
       fi
       [ -s "$tmp/unseen" ] && printf '      your changes to %s of them are not committed, and no forecast covers them: %s\n' "$(count "$tmp/unseen")" "$(names "$tmp/unseen")"
+    fi
+    # Its files that this branch plans to change and does not change yet: no forecast covers them.
+    if [ -s "$tmp/plan" ]; then
+      awk 'NR == FNR { if (substr($0, length($0)) == "/") dir[$0] = 1; else file[$0] = 1; next }
+           ($0 in file) { print; next }
+           { for (d in dir) if (index($0, d) == 1) { print; next } }' "$tmp/plan" "$tmp/theirs" | sorted | comm -23 - "$tmp/common" > "$tmp/planned"
+      [ -s "$tmp/planned" ] && printf '      %s of its file(s) in what this branch plans to change: %s\n' "$(count "$tmp/planned")" "$(names "$tmp/planned")"
     fi
   } >> "$held"
 }

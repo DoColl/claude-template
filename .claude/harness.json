@@ -111,7 +111,7 @@
     },
     ".claude/skills/parallel-sessions/SKILL.md": {
       "module": "parallel-sessions",
-      "sha256": "f04aa45778d538742287b36d0cae1faff1158142faa7a920bfe04045c7edf9be"
+      "sha256": "0a402aed8f4d3ad8047ab571c57db2c8665934e31a343887c987006ed03b7566"
     },
     ".worktreeinclude": {
       "module": "parallel-sessions",
@@ -119,7 +119,7 @@
     },
     "docs/conventions/parallel-sessions.md": {
       "module": "parallel-sessions",
-      "sha256": "cb0a735af8822380589e0b4813706385fc51e25b56c9f639de97bf74b9b7207b"
+      "sha256": "4bcce6a1b60e97996fc34d06ee81954c2b95a1a7ccbe185600fb8fe039c2c8ce"
     },
     "scripts/guards.d/18-parallel-sessions.sh": {
       "module": "parallel-sessions",
@@ -127,7 +127,7 @@
     },
     "scripts/parallel-sessions.sh": {
       "module": "parallel-sessions",
-      "sha256": "5c330c1d154180a917b74be99886c3538c822885b789e29ace1986b543d00ee1"
+      "sha256": "3c481c5856ef06d5f1aec8bbf820c33b76afe4e2dc8068cfe01d2c8c73a8f582"
     },
     ".claude/rules/dependabot.md": {
       "module": "ci-security",
