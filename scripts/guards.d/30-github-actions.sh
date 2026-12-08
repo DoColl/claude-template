@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GA-1..2 — GitHub Actions workflows (docs/conventions/github-actions-rules.md).
+# GA-1..3 — GitHub Actions workflows (docs/conventions/github-actions-rules.md).
 #   GA-1  every non-local `uses:` under .github/ names a 40-char commit SHA, or
 #         a sha256 digest for `docker://` refs. A tag or a branch moves with
 #         whoever controls the action's repository; a commit does not. Local =
@@ -9,6 +9,15 @@
 #         nothing on .github/workflows/, at any severity, at the version
 #         pinned below. Triage decisions live in .github/zizmor.yml, each
 #         with its justification.
+#   GA-3  every triage decision of the zizmor config (.github/zizmor.yml,
+#         or zizmor.yml at the root; .yaml too) is dated: each item of an
+#         `ignore:` list, and each `disable: true`, ends its line with a
+#         comment that ends `review by YYYY-MM-DD`, a day that exists at most
+#         a year ahead. An `ignore:` written as a flow list fails: its items
+#         cannot carry their date. A date already past is a note, never a
+#         failure: the gate does not turn red on a calendar date. Not
+#         checked: the `# zizmor: ignore[...]` comments inside a workflow,
+#         which sit on the line they silence and are read with it.
 #
 # zizmor is the release archive of the pinned version for this platform,
 # checked against the sha256 recorded below before anything is unpacked
@@ -54,6 +63,47 @@ if [ -d .github ]; then
   fi
 else
   ok "GA-1: no .github/ directory, nothing to pin"
+fi
+
+# ─── GA-3 ───────────────────────────────────────────────────────────────
+# Prints the file, a line number and the date it found, never the line.
+ga3_bad="" ga3_n=0
+for cfg in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do
+  [ -f "$cfg" ] || continue
+  items=$(tr -d '\r' < "$cfg" | awk '
+    function ind(s) { match(s, /^ */); return RLENGTH }
+    {
+      l = $0
+      if (l ~ /^[ \t]*(#|$)/) next
+      if (inl && ind(l) <= base) inl = 0
+      if (l ~ /^[ \t]*["\047]?ignore["\047]?[ \t]*:/) {
+        v = l; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t]*#.*$/, "", v)
+        if (v != "") { print NR "\tflow\t"; next }
+        inl = 1; base = ind(l); next
+      }
+      d = ""
+      if (match(l, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/) && l ~ /#/) { d = substr(l, RSTART + 10, 10) }
+      if (inl && l ~ /^[ \t]*-/) { print NR "\titem\t" d; next }
+      if (l ~ /^[ \t]*["\047]?disable["\047]?[ \t]*:[ \t]*["\047]?(true|yes|on)/) print NR "\tdisable\t" d
+    }')
+  while IFS="$(printf '\t')" read -r nr kind date; do
+    [ -n "$nr" ] || continue
+    if [ "$kind" = flow ]; then ga3_bad="$ga3_bad; $cfg line $nr: an \`ignore:\` flow list, whose items cannot carry their date"; continue; fi
+    ga3_n=$((ga3_n + 1))
+    case "$(review_date "$date")" in
+      ok) ;;
+      past) note "GA-3: $cfg line $nr: the review date $date is past — look at the finding again, then move the date or remove the decision" ;;
+      far) ga3_bad="$ga3_bad; $cfg line $nr: a review date more than a year ahead" ;;
+      *) ga3_bad="$ga3_bad; $cfg line $nr: no \`# … review by YYYY-MM-DD\` at the end of the line" ;;
+    esac
+  done <<ITEMS
+$items
+ITEMS
+done
+if [ -n "$ga3_bad" ]; then
+  fail "GA-3: ${ga3_bad#; } — every zizmor triage decision is dated (docs/conventions/github-actions-rules.md § Triage)"
+else
+  ok "GA-3: $ga3_n zizmor triage decision(s), each with a review date within a year"
 fi
 
 # Advisory: security.yml gates pull requests only once a CI workflow calls it.

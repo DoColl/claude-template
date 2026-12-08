@@ -23,5 +23,6 @@ rules:
   # dangerous-triggers:
   #   ignore:
   #     # Why the trigger is needed, who can reach it, and what bounds the job
-  #     # it starts — the same bar as any derogation.
-  #     - some-workflow.yml:8
+  #     # it starts — the same bar as any derogation. The line ends with the
+  #     # day someone looks at it again, at most a year ahead (GA-3).
+  #     - some-workflow.yml:8 # review by YYYY-MM-DD

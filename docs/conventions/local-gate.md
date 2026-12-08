@@ -42,6 +42,10 @@ A rebase or a merge that stops on a conflict leaves the markers in the file. Whe
 
 The manifest is the reference of that comparison, so HD-1 says nothing about a change that writes the manifest: an installation or an update of the kit. There the reference is the kit's checkout, which whoever installs has at hand: `node <kit>/bin/harness.mjs update . --dry-run` compares each file with what that kit renders. It must print `nothing to write`, with no `left alone`, `would be updated` or `CONFLICTS` list; name the kit commit installed from in the pull request.
 
+### Dated derogations
+
+A derogation leaves a finding open, a check silenced or a pass skipped on purpose. Without a date to look at it again, it stays for good. Every derogation the kit reads carries one, in the same form: `review by YYYY-MM-DD`, a day that exists, at most a year ahead to the day. A date already past is a note, never a failure: a gate that turned red on a calendar date would block every change for a reason none of them caused. The check is the same everywhere, `review_date` in `scripts/guards.d/_lib.sh`. Here, the `Review by` column of the Derogations table of `SECURITY_REVIEW.md` (and of every `SECURITY_REVIEW_<round>.md`) is read by `scripts/guards.d/13-derogation-dates.sh` (DD-1); the review record's derogations by RR-2. The modules that read other derogations check theirs with the same helper.
+
 ### Feeding the catalogue: `/retro`
 
 The catalogue only grows if someone turns a mistake into a finding. `.claude/skills/retro/` is a skill run at the end of a session that changed files, hit a red gate or was corrected (`CLAUDE.md` § Working rules), in a closing form that works from what the session already holds and stops at five candidates; and by hand, in full, on a session the user names. It reads the session's evidence and what the project already has, lists the incidents, and gives each one destination, cheapest to enforce first: an issue for the kit when the cause is in a file the kit owns, a check (a finding with its ID, its row and its guard), a review rule, a pointer, an access to set up, an instruction to prune, or no action with its reason. It proposes; it changes nothing until the user picks.
@@ -63,6 +67,7 @@ Status: written for the kit. Its closing form ran once, at the end of a session 
 The gate checks itself only in the obvious way: with no guard to run, it fails rather than report success.
 
 - **CF-1** — no tracked text file holds a line that starts with a git conflict marker (`scripts/guards.d/10-conflict-markers.sh`, § Conflict markers).
+- **DD-1** — each row of the Derogations table of `SECURITY_REVIEW.md` and of every `SECURITY_REVIEW_<round>.md` has a `Review by` cell that is a day that exists, at most a year ahead; a date past is a note (`scripts/guards.d/13-derogation-dates.sh`, § Dated derogations).
 - **RR-1** (advisory) — the pull request description has a `## Review record` section that names the head the pull request has now; skipped unless a description is given (`scripts/guards.d/12-review-record.sh`, `docs/conventions/review-tiers.md` § Checks).
 - **RR-2** (advisory) — the record is the last section of the description, in plain ASCII text with no markup; in it, a pass marked "not run" says "not required" on its line or has a `Derogation:` line that names it, with a reason and a review date, all in a strict form: a pass the tier requires is skipped only by the owner (same guard, same page).
 - **RR-3** (a note) — outside GitHub Actions, a clone with an `origin` remote has an `origin/HEAD` that resolves, which `/security-review` needs (same guard, same page).

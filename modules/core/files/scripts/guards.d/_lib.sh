@@ -28,3 +28,26 @@ skip() { printf '  %sskip%s  %s\n' "$_y" "$_n" "$1"; exit 77; }
 finish() { [ "$failures" -eq 0 ]; exit $?; }
 in_git() { git rev-parse --is-inside-work-tree >/dev/null 2>&1; }
 offline() { [ "${HARNESS_OFFLINE:-false}" = true ]; }
+# review_date <YYYY-MM-DD>: the state of a derogation's review date, the one
+# form every derogation of the kit carries (`review by YYYY-MM-DD`). Prints
+#   ok    a day that exists, from today to the same day a year ahead
+#   past  a day that exists, already past: a note, never a failure
+#   far   more than a year ahead: a derogation is looked at again within a year
+#   bad   not a YYYY-MM-DD day that exists
+# Today is UTC; HARNESS_TODAY (YYYY-MM-DD) stands in for it in tests.
+review_date() {
+  local d=${1:-} today=${HARNESS_TODAY:-$(date -u +%Y-%m-%d)} y m dd last
+  [[ $d =~ ^([0-9]{4})-([0-9]{2})-([0-9]{2})$ ]] || { echo bad; return 0; }
+  y=$((10#${BASH_REMATCH[1]})) m=$((10#${BASH_REMATCH[2]})) dd=$((10#${BASH_REMATCH[3]}))
+  case $m in
+    1|3|5|7|8|10|12) last=31 ;;
+    4|6|9|11) last=30 ;;
+    2) last=28; { [ $((y % 4)) -eq 0 ] && [ $((y % 100)) -ne 0 ]; } || [ $((y % 400)) -eq 0 ] && last=29 ;;
+    *) echo bad; return 0 ;;
+  esac
+  { [ "$y" -lt 2000 ] || [ "$dd" -lt 1 ] || [ "$dd" -gt "$last" ]; } && { echo bad; return 0; }
+  if [[ $d > "$((10#${today:0:4} + 1))${today:4}" ]]; then echo far
+  elif [[ $d < "$today" ]]; then echo past
+  else echo ok
+  fi
+}
