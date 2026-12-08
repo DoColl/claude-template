@@ -170,8 +170,13 @@ jobs:
             text="No verdict: the review job ended ${REVIEW_RESULT}. Held for a human."
           else
             # The text is the model's: inside a fence it renders as text, and
-            # with its backticks replaced it cannot close the fence.
-            text=$(jq -r '"Verdict: \(.verdict)\n\n\(.summary)\n" + ([.findings[] | "\n- [\(.severity)] \(.file)\(if .line then ":\(.line)" else "" end): \(.finding)"] | join(""))' <<< "$VERDICT_JSON" | tr '`' "'" | head -c 60000)
+            # with its backticks replaced it cannot close the fence. Read whole,
+            # then cut: a reader that stops early (head -c) at the end of a
+            # pipeline fails it under pipefail on a long review, and the step
+            # would end before the verdict is posted.
+            text=$(jq -r '"Verdict: \(.verdict)\n\n\(.summary)\n" + ([.findings[] | "\n- [\(.severity)] \(.file)\(if .line then ":\(.line)" else "" end): \(.finding)"] | join(""))' <<< "$VERDICT_JSON")
+            text=${text//\`/\'}
+            text=${text:0:60000}
           fi
           printf 'Automated review of %s\n\n````text\n%s\n````\n' "$HEAD_SHA" "$text" > "$RUNNER_TEMP/review.md"
           # No pull request found: nothing to comment on, the run fails all the same.

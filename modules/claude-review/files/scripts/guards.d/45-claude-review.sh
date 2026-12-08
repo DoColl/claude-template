@@ -18,7 +18,7 @@
 shopt -s dotglob nullglob # GitHub loads a workflow named .x.yml
 
 WF=.github/workflows
-CLAUDE_REVIEW_DIGEST=8d400082aa278936309413b9fd6cd908b645fedf
+CLAUDE_REVIEW_DIGEST=bde9eab251ad52376f18bd2817a056857bd6e175
 
 if [ ! -f "$WF/claude-review.yml" ]; then
   fail "CR-1: $WF/claude-review.yml is missing — restore it, or remove this guard along with the workflow"

@@ -171,7 +171,8 @@ fi
 # The run block: from `run: |` to the first line indented no deeper than it. Outside the
 # markers, blank lines only: nothing after the script can write another value.
 run=$(awk '/^        run: \|[[:space:]]*$/ { f = 1; next } f && /[^[:space:]]/ && !/^         / { exit } f' <<< "$step")
-indent=$(sed -n 's/^\( *\)# harness:changes-begin$/\1/p' <<< "$run" | head -n 1)
+indent=$(sed -n 's/^\( *\)# harness:changes-begin$/\1/p' <<< "$run")
+indent=${indent%%$'\n'*}
 script=$(awk '/^ *# harness:changes-end$/ { f = 0 } f { print } /^ *# harness:changes-begin$/ { f = 1 }' <<< "$run" | sed "s/^$indent//")
 outside=$(awk '/^ *# harness:changes-begin$/ { f = 1; next } /^ *# harness:changes-end$/ { f = 0; next } !f' <<< "$run" | grep -c '[^[:space:]]' || true)
 if [ -z "$indent" ] || [ -z "$script" ] || [ "$outside" != "0" ] \
