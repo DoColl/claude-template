@@ -163,7 +163,16 @@ function runAudit(skill, cwd, paths) {
   for (let i = 0; i < paths.length; i += 200) {
     const chunk = paths.slice(i, i + 200);
     // `./` keeps a file name from being read as an option or an awk assignment.
-    const r = spawnSync("bash", [join(skill, "scripts", "eco-audit.sh"), ...chunk.map((p) => `./${p}`)], { cwd, env, encoding: "utf8", maxBuffer: 1 << 28 });
+    const run = () => spawnSync("bash", [join(skill, "scripts", "eco-audit.sh"), ...chunk.map((p) => `./${p}`)], { cwd, env, encoding: "utf8", maxBuffer: 1 << 28 });
+    let r = run();
+    // 141 is SIGPIPE: at the pinned commit, eco-audit.sh pipes a rule's
+    // matches into `head -5` under `pipefail`, and the writer is killed at
+    // random when `head` exits first. One more run of the same chunk, for that
+    // status only; remove this once a pin without the bug is read.
+    if (!r.error && r.status === 141) {
+      console.error(`eco-design: eco-audit.sh exited with 141 (SIGPIPE), running these ${chunk.length} file(s) once more`);
+      r = run();
+    }
     if (r.error) throw new Stop(`eco-audit.sh could not start: ${r.error.message}`);
     if (r.status !== 0) throw new Stop(`eco-audit.sh exited with ${r.status}: ${(r.stderr || r.stdout).trim().split("\n").slice(-3).join(" / ")}`);
     const part = parse(r.stdout);

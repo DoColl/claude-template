@@ -24,7 +24,7 @@ const write = (dir, rel, text, mode) => {
 };
 
 // The stand-in: ECO-T-01 (High) on a line holding BAD, ECO-T-02 (Low) on a
-// file holding WARN, a crash on CRASH. It refuses to run next to the detector
+// file holding WARN, a crash on CRASH, exit 141 on PIPE<n> (its first n runs). It refuses to run next to the detector
 // that runs a command, or with a GREEN_CLAUDE_ variable of the caller.
 const FAKE_AUDIT = `#!/bin/bash
 set -euo pipefail
@@ -35,6 +35,11 @@ n=0; hidden=0
 for f in "$@"; do
   [ -f "$f" ] || continue
   if grep -q CRASH "$f"; then echo "cannot read $f" >&2; exit 3; fi
+  if grep -q PIPE "$f"; then
+    # Killed by SIGPIPE as many times as the file says, counted across runs.
+    count="\${FAKE_PIPE_COUNT:?}"; k=$(cat "$count" 2>/dev/null || echo 0); echo $((k + 1)) > "$count"
+    [ "$k" -lt "$(grep -o 'PIPE[0-9]*' "$f" | head -1 | tr -dc 0-9)" ] && { echo "  Line           : 1:PIPE" ; exit 141; }
+  fi
   if grep -q BAD "$f"; then
     if [ -f .green-claude/decisions.md ] && grep -qF "ECO-T-01 \${f#./} ACCEPTED" .green-claude/decisions.md; then
       hidden=$((hidden + 1))
@@ -160,12 +165,30 @@ test("a detector that runs a command is left out of a copy, and its rule is name
   assert.ok(existsSync(join(r.skill, "scripts", "detect-runs.awk")), "the checkout is left as it is");
 });
 
+test("an audit killed by SIGPIPE runs once more; a second 141 or any other status fails", () => {
+  const once = repo({ "a.py": "ok\n" });
+  once.commit({ "a.py": "PIPE1\nBAD\n" });
+  const a = audit(once, ["--base", once.base], { FAKE_PIPE_COUNT: join(once.root, "pipe-count") });
+  assert.equal(a.code, 0, a.err);
+  assert.match(a.err, /exited with 141 \(SIGPIPE\), running these 1 file\(s\) once more/);
+  assert.match(a.out, /::warning file=a\.py,line=2,title=ECO-T-01/);
+  assert.equal(readFileSync(join(once.root, "pipe-count"), "utf8").trim(), "2", "two runs, not three");
+
+  const twice = repo({ "a.py": "ok\n" });
+  twice.commit({ "a.py": "PIPE2\n" });
+  const b = audit(twice, ["--base", twice.base], { FAKE_PIPE_COUNT: join(twice.root, "pipe-count") });
+  assert.equal(b.code, 1);
+  assert.match(b.err, /the audit did not run: eco-audit\.sh exited with 141/);
+  assert.equal(readFileSync(join(twice.root, "pipe-count"), "utf8").trim(), "2", "one retry only");
+});
+
 test("an audit that cannot run, or a report that cannot be read, fails the check", () => {
   const r = repo({ "a.py": "ok\n" });
   r.commit({ "a.py": "CRASH\n" });
   const a = audit(r, ["--base", r.base]);
   assert.equal(a.code, 1);
   assert.match(a.err, /the audit did not run: eco-audit\.sh exited with 3: cannot read/);
+  assert.doesNotMatch(a.err, /once more/, "no retry on another status");
   assert.match(a.out, /^::error title=Eco-design audit::the audit did not run/m);
 
   const m = repo({ "a.py": "ok\n" });

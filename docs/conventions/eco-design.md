@@ -45,7 +45,7 @@ The summary credits the rules' source, as their licence asks.
 
 ### Blocking
 
-Advisory by default (`fail_on: none`): the check is green whatever the audit finds, and red only when the audit could not run — an audit that fails in silence reads like a clean one.
+Advisory by default (`fail_on: none`): the check is green whatever the audit finds, and red only when the audit could not run — an audit that fails in silence reads like a clean one. One exception: at the commit pinned, the audit sometimes dies of SIGPIPE (exit 141) when a rule matches more than five lines, at random; those files are audited once more, and the log says so. A second 141 fails the check.
 
 With `fail_on` set to `high`, `medium` or `low`, a new finding of that impact or above fails the check. A failing check holds a merge only once it is required: add `Eco-design audit` to the required checks of the default branch's ruleset.
 
@@ -71,6 +71,7 @@ At the commit read, one detector of green-claude, `detect-broken-links.awk` — 
 1. Read green-claude at the new commit: `skills/green-claude/scripts/` in full, and what changed in the rule catalogues.
 2. Put the commit and the date in `scripts/eco-design.config.json`, in a pull request of its own: its run is the first at the new commit.
 3. Run the workflow by hand on the default branch: a rule the new version adds fires on old code there, not in the next pull requests.
+4. If the new commit no longer pipes into an early `head` under `pipefail` (`eco-audit.sh`), remove the retry on exit 141 from `runAudit` in `eco-design-audit.mjs` and its self-test, in the same pull request.
 
 Never a branch or a tag: the workflow runs what the file names, and a branch would change what runs without anyone reading it. ED-1 refuses anything but a full commit.
 
@@ -96,6 +97,7 @@ If one of these does not hold, this page is wrong for the version in use: correc
 - Most rules match a pattern somewhere in the file: a finding says where to look, not that there is a defect.
 - New means new rule on the file, not new occurrence (§ What counts as new).
 - A pull request with a merge conflict gets no run: GitHub builds no merge commit for it.
+- A SIGPIPE that strikes twice on the same files still fails the check: re-run the job. Seen on a pull request at the commit pinned; the retry is unit-tested only.
 - The inventory runs every rule on every file: on a repository with thousands of files of covered kinds it can reach the job's 30-minute limit.
 - The rules cover the web and the common back-end languages; a file in another language is not audited.
 - The commit identifies what runs, on the repository named next to it. A commit of a fork of that repository may be reachable through it by the same identifier, as for actions pinned by commit: read the commit on the repository itself.
