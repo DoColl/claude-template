@@ -23,7 +23,7 @@ Enforced by: PS-2; same test file.
 
 ### Requirement: The report shows the other branches
 `./scripts/parallel-sessions.sh` SHALL fetch, write no file or branch of its own, and report how far the branch is behind, the files it shares with the branches of other worktrees and with branches pushed from elsewhere (newest first, deleted ones forgotten), and a merge that would conflict; without a remote, a commit or a repository it SHALL say so.
-Enforced by: the three `parallel-sessions: the report…` tests of `test/install.test.mjs`.
+Enforced by: `test/install.test.mjs` "parallel-sessions: the report…" (two), "parallel-sessions: without a remote…".
 
 #### Scenario: two branches share a file
 - **WHEN** a pushed branch from another session changes a file this branch changes

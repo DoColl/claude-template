@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  buildDigest, prReason, parseDeadline, safeText, hasSchedule,
+  buildDigest, prReason, parseDeadline, safeText, hasSchedule, publish,
   scheduledWorkflows, stuckLines, readLifecycle, loadRules, workflowName, ciWorkflowFile, checkConfig, readCiAlso, ciAlsoRe, loadCiAlso, readCiFilters,
   DEFAULT_GATE_RE, DEFAULT_DOCS_RE, MAX_AGE_DAYS, SELF, DEFAULT_BRANCH, CI_WORKFLOW,
   loadFreezes, freezeLines, lockedMajor, latestMajor, freezeDir, FREEZES, loadMajors, majorLines, MAJORS,
@@ -440,4 +440,58 @@ test('dependency freezes: the lockfile, the registry document, the directory', (
   assert.equal(latestMajor({ 'dist-tags': { latest: '7.1.0' } }), 7);
   assert.equal(latestMajor({}), null);
   assert.deepEqual(['/', '/app/', 'app/web', '/../etc', 'a/../../b'].map(freezeDir), ['', 'app', 'app/web', null, null]);
+});
+
+// publish() against a stand-in API: what the weekly issue is, without the network.
+const fakeGh = ({ open = [], refuseAssignee = false, labelError = 422 } = {}) => {
+  const calls = [];
+  return {
+    calls,
+    all: async (path, pick) => { calls.push(['GET', path]); return pick(/[?&]labels=weekly-digest(&|$)/.test(path) ? open : []); },
+    call: async (method, path, body) => {
+      calls.push([method, path, body]);
+      if (method === 'POST' && path === '/labels') throw new Error(`POST /labels → ${labelError}`);
+      if (method === 'POST' && path === '/issues' && refuseAssignee && body.assignees) throw new Error('POST /issues → 422');
+      return { data: method === 'POST' && path === '/issues' ? { number: 42 } : {} };
+    },
+  };
+};
+const quiet = async (fn) => {
+  const log = console.log; const out = [];
+  console.log = (...a) => out.push(a.join(' '));
+  try { await fn(); } finally { console.log = log; }
+  return out;
+};
+
+test('publish: one issue a week when something waits, assigned to the owner, closing the previous digest', async () => {
+  const gh = fakeGh({ open: [{ number: 7 }, { number: 8, pull_request: {} }] });
+  await quiet(() => publish(gh, 'owner', { count: 2, markdown: 'body' }, now));
+  const opened = gh.calls.filter(([m, p]) => m === 'POST' && p === '/issues');
+  assert.equal(opened.length, 1, 'one issue opened');
+  assert.deepEqual(opened[0][2], { title: 'Weekly digest of 2030-03-01 — 2 item(s) waiting', body: 'body', labels: ['weekly-digest'], assignees: ['owner'] });
+  assert.deepEqual(gh.calls.filter(([m]) => m === 'PATCH'), [['PATCH', '/issues/7', { state: 'closed', state_reason: 'completed' }]], 'the previous digest is closed, a pull request never');
+  assert.deepEqual(gh.calls.find(([, p]) => p === '/issues/7/comments')[2], { body: 'Superseded by #42.' });
+});
+
+test('publish: nothing waiting opens nothing and still closes the previous digest', async () => {
+  const gh = fakeGh({ open: [{ number: 7 }] });
+  await quiet(() => publish(gh, 'owner', { count: 0, markdown: '' }, now));
+  assert.equal(gh.calls.filter(([m, p]) => m === 'POST' && p === '/issues').length, 0, 'no issue when nothing waits');
+  assert.deepEqual(gh.calls.find(([, p]) => p === '/issues/7/comments')[2], { body: 'Nothing waiting any more.' });
+  assert.equal(gh.calls.filter(([m]) => m === 'PATCH').length, 1);
+});
+
+test('publish: an owner that cannot be assigned still gets the digest, unassigned, with a warning', async () => {
+  const gh = fakeGh({ refuseAssignee: true });
+  const out = await quiet(() => publish(gh, 'an-org', { count: 1, markdown: 'b' }, now));
+  const opened = gh.calls.filter(([m, p]) => m === 'POST' && p === '/issues');
+  assert.equal(opened.length, 2, 'tried assigned, then posted without the assignee');
+  assert.equal(opened[1][2].assignees, undefined);
+  assert.ok(out.some((l) => /^::warning::could not assign an-org/.test(l)), out.join('\n'));
+});
+
+test('publish: a label that cannot be created for another reason than its existence stops the run', async () => {
+  const gh = fakeGh({ labelError: 403 });
+  await assert.rejects(quiet(() => publish(gh, 'owner', { count: 1, markdown: 'b' }, now)), /403/);
+  assert.equal(gh.calls.filter(([m, p]) => m === 'POST' && p === '/issues').length, 0);
 });

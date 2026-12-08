@@ -235,11 +235,11 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "cac1a1572e6e3ee22877fafe7587e626c94a92b9499962cfbbdb685571dd38b5"
+      "sha256": "4182a5d972de16235df6f0da6beff2ca8842568cc1407f82f8b1ced174573106"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "cbb5b9f1542efe9d2dbac06a145334a30b767cca8d533ca6bd2ae2e36761035d"
+      "sha256": "3b61e0ff61b801919cf01dac9c3eb66605cfdac7a7ce59b872ad856c1d271647"
     },
     ".claude/rules/openspec.md": {
       "module": "openspec",
