@@ -18,6 +18,12 @@ for f in SECURITY_REVIEW.md SECURITY_REVIEW_*.md; do
   [ -f "$f" ] || continue
   seen=$((seen + 1))
   fs=$(printf '%s' "$f" | tr -c 'A-Za-z0-9_.-' '?')
+  # Markdown also breaks lines on a lone CR, which this reader would take
+  # for a space: such a file is not read.
+  if LC_ALL=C grep -q "$(printf '\r.')" "$f"; then
+    problems="$problems; $fs: a line break other than LF or CRLF (a lone CR)"
+    continue
+  fi
   # The rows of the table under the Derogations heading (any level, `#`
   # or underlined, any case), up to the next heading of the same or a
   # higher level: line number, then the ID cell and the last cell. A row is

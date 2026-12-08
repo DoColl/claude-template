@@ -71,8 +71,15 @@ fi
 # ─── GA-3 ───────────────────────────────────────────────────────────────
 # Prints the file, a line number and the date it found, never the line.
 ga3_bad="" ga3_n=0
+odd_breaks=$(printf '\r.|\302\205|\342\200[\250\251]')
 for cfg in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do
   [ -f "$cfg" ] || continue
+  # YAML also breaks lines on a lone CR, NEL, LS and PS, which this reader
+  # would take for one line: such a file is not read.
+  if LC_ALL=C grep -qE "$odd_breaks" "$cfg"; then
+    ga3_bad="$ga3_bad; $cfg: a line break other than LF or CRLF (a lone CR, NEL, LS or PS)"
+    continue
+  fi
   # A reader that fails fails the check, never reads as no decision.
   # Block YAML only, read whole: a form this reader does not read (a flow
   # collection, an anchor, an alias, a tag, a block scalar, an explicit key,

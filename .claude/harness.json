@@ -91,7 +91,7 @@
     },
     "scripts/guards.d/13-derogation-dates.sh": {
       "module": "core",
-      "sha256": "7cab3c85a42f33f11f6313dbf61f7f17f9d4273b916100bc716da53c93b8f7f5"
+      "sha256": "9cb82c50f36468cc94eaa4baabe33c2efe238a5d395e08f198b07cda8b3ddbd9"
     },
     "scripts/guards.d/50-project.sh": {
       "module": "core",
@@ -187,7 +187,7 @@
     },
     "scripts/guards.d/30-github-actions.sh": {
       "module": "ci-security",
-      "sha256": "d58a29d8162b6651ae8d6c36c2ce874ef0d01d0f0cd747bbe013c9e221948837"
+      "sha256": "14c0168528bec94d7c6740faf58876b14c49a760114eaaff8ac72c86fc39fa2f"
     },
     ".github/workflows/pr-lifecycle-approval.yml": {
       "module": "pr-lifecycle",
