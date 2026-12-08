@@ -26,8 +26,7 @@
     "MERGE_ON_APPROVAL": "merge",
     "MANUAL_MERGE_RE": "^kit\\.json$",
     "EXTRA_SIGNAL_WORKFLOWS": "",
-    "PROJECT_GATE_RE": "^$",
-    "MAJOR_HOLD_RE": "."
+    "PROJECT_GATE_RE": "^$"
   },
   "files": {
     ".claude/skills/retro/SKILL.md": {
@@ -116,7 +115,7 @@
     },
     ".claude/skills/parallel-sessions/SKILL.md": {
       "module": "parallel-sessions",
-      "sha256": "f04aa45778d538742287b36d0cae1faff1158142faa7a920bfe04045c7edf9be"
+      "sha256": "c2f0f77fa7878427295200d9bf22628dbd4bb7ec307946ee42499573dad37c97"
     },
     ".worktreeinclude": {
       "module": "parallel-sessions",
@@ -124,7 +123,7 @@
     },
     "docs/conventions/parallel-sessions.md": {
       "module": "parallel-sessions",
-      "sha256": "cb0a735af8822380589e0b4813706385fc51e25b56c9f639de97bf74b9b7207b"
+      "sha256": "f65e3af06b20b956495c76bedf4d65c711daec970efbf723f239cd602b607419"
     },
     "scripts/guards.d/18-parallel-sessions.sh": {
       "module": "parallel-sessions",
@@ -132,7 +131,7 @@
     },
     "scripts/parallel-sessions.sh": {
       "module": "parallel-sessions",
-      "sha256": "5c330c1d154180a917b74be99886c3538c822885b789e29ace1986b543d00ee1"
+      "sha256": "0483c5b3d092d5c963d3e127897d99a203c3c1eeddb3cfd85699457410445a87"
     },
     ".claude/rules/dependabot.md": {
       "module": "ci-security",
@@ -220,15 +219,19 @@
     },
     ".github/workflows/pr-lifecycle.yml": {
       "module": "pr-lifecycle",
-      "sha256": "4e8c4058ba47929145c28c1155a5a558d699ba5344ece2684bb82b2b529f946d"
+      "sha256": "271b98717fc1f67236c209918ee9fe2417c5b8ef018e8043bb90517265b3bcaf"
     },
     "docs/conventions/pr-lifecycle.md": {
       "module": "pr-lifecycle",
-      "sha256": "6cc6c8dfbecb56ee8c75f0270d639ba2d74bb240587840d38502ac0de2385fd5"
+      "sha256": "1e6e6559876126daa11f3cf5c4878e329f461bfcbb155cd2c584ed84b1a3e836"
+    },
+    "scripts/dependabot-majors.json": {
+      "module": "pr-lifecycle",
+      "seed": true
     },
     "scripts/guards.d/39-pr-lifecycle.sh": {
       "module": "pr-lifecycle",
-      "sha256": "dac43501511bd4d09d3daeff3e1060ca9089fed7c2883ec9615974d2ab3b28cd"
+      "sha256": "ff1d8e2df20205a3d6ba8beb01174f4376c7492748b8975733d2e5d065748eb3"
     },
     "scripts/pr-lifecycle.config.mjs": {
       "module": "pr-lifecycle",
@@ -236,11 +239,11 @@
     },
     "scripts/pr-lifecycle.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "3a9d7afc3e3459b8a4cafd809e3cc17b7ff3e8fbfd65dfdba7af400256efb462"
+      "sha256": "1dfc17d48e5b511fb38b944ca868ef66c0348d2bd0c64015aaabf86a677add5f"
     },
     "scripts/pr-lifecycle.test.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "e2d7920ea0f81db5f0b3605d8818cc181fe2ee2a21d0a2bec9cbc92e22865821"
+      "sha256": "32991e416dd7f4d7263ab96cc006a6b6abfef7f791898ac39a771a547cc150b0"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",
@@ -248,7 +251,7 @@
     },
     "docs/conventions/weekly-digest.md": {
       "module": "weekly-digest",
-      "sha256": "840aced7510c507b9127b862a19a525c0276fbb0b6c20a0b71ca15e2d072cd0d"
+      "sha256": "942d38e593932d7fb4df0eab57b22d5c7fc37d14b5e2743b6161b7c86a193284"
     },
     "scripts/guards.d/42-weekly-digest.sh": {
       "module": "weekly-digest",
@@ -260,11 +263,11 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "1c2fda4db30541ad2d9453b4e4cbd6a06c50bec781868173957d8c0561a2b59d"
+      "sha256": "4182a5d972de16235df6f0da6beff2ca8842568cc1407f82f8b1ced174573106"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "76dd801fc03ede42488d4b35f2794cb7495a3ac3497099705fdca4024bdaac88"
+      "sha256": "3b61e0ff61b801919cf01dac9c3eb66605cfdac7a7ce59b872ad856c1d271647"
     },
     ".claude/rules/openspec.md": {
       "module": "openspec",

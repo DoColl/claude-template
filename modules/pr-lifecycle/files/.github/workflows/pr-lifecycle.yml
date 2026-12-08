@@ -70,9 +70,9 @@ jobs:
           MANUAL_MERGE_RE: '__HARNESS_MANUAL_MERGE_RE__'
           # The unattended lane (off until scripts/pr-lifecycle.config.mjs
           # turns it on): paths of your own that never merge without an
-          # approval, and where an indirect Dependabot major is held.
+          # approval. A Dependabot major merges with none only where
+          # scripts/dependabot-majors.json releases it.
           PROJECT_GATE_RE: '__HARNESS_PROJECT_GATE_RE__'
-          MAJOR_HOLD_RE: '__HARNESS_MAJOR_HOLD_RE__'
         run: node scripts/pr-lifecycle.mjs pass
 
   dispatch:
