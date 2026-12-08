@@ -42,8 +42,12 @@ function stripComment(line) {
   let q = '';
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (q) {
-      if (c === q) q = '';
+    if (q === '"') {
+      if (c === '\\') i++; // an escaped character, a quote included
+      else if (c === '"') q = '';
+    } else if (q === "'") {
+      if (c === "'" && line[i + 1] === "'") i++; // '' is a quote inside the scalar
+      else if (c === "'") q = '';
     } else if (c === '"' || c === "'") {
       if (i === 0 || /[\s:[,{-]/.test(line[i - 1])) q = c;
     } else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
@@ -93,10 +97,10 @@ function linesOf(yml, name) {
       if (out.length) throw new Error(`${name}:${i + 1}: a second YAML document, which this reader does not read`);
       continue;
     }
-    // An anchor or an alias starts a value: after the key, the dash, or in a flow list.
-    const item = text.trim().replace(/^-\s+/, '');
-    const val = item.match(KEY)?.[4] ?? item;
-    if (/^[&*][\w-]/.test(val) || /^\[.*[[,]\s*[&*][\w-]/.test(val) || /(^|\s)<<\s*:/.test(item)) {
+    // An anchor or an alias starts a value: at the start, after a key, a dash, or inside a flow
+    // collection. Quoted text aside; a plain scalar that holds `: *x` is refused too (fail closed).
+    const bare = text.trim().replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '""');
+    if (/(^|[[{,]\s*|:\s+|^-\s+)[&*][\w-]/.test(bare) || /(^|[\s{,])<<\s*:/.test(bare)) {
       throw new Error(`${name}:${i + 1}: an anchor, an alias or a merge key, which this reader does not read`);
     }
     out.push({ n: i + 1, indent: indentOf(text), text: text.trim(), raw: line, block: false });
@@ -186,9 +190,10 @@ export function tagTriggered(events) {
   return hit;
 }
 
-/** The secrets an expression or a line reads: names, or ALL. */
-function secretsIn(text) {
+/** The secrets the expressions of a text read: names, or ALL. An expression may span lines; one left open throws. */
+function secretsIn(text, name = 'workflow') {
   const found = new Set();
+  if (/\$\{\{(?![\s\S]*?\}\})/.test(text)) throw new Error(`${name}: an expression \`\${{\` that is never closed, which this reader does not read`);
   for (const [, expr] of text.matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
     for (const m of expr.matchAll(/\bsecrets\b(\s*\.\s*([A-Za-z_][\w-]*)|\s*\[\s*(?:'([^']*)'|"([^"]*)")\s*\]|)/g)) {
       const name = m[2] ?? m[3] ?? m[4];
@@ -200,6 +205,7 @@ function secretsIn(text) {
 
 /**
  * A workflow file: { events, jobs: [{ id, environment, environmentExpr, reusable, secrets }] }.
+ * `reusable` is the workflow a job calls (its `uses:`), or null.
  * `environment` is the literal name, or null; `environmentExpr` true when it is an expression.
  * `secrets` holds every secret the job reads, the workflow-level ones included, and ALL for
  * `secrets: inherit` or an expression that can reach any secret.
@@ -222,7 +228,8 @@ export function readWorkflow(yml, name = 'workflow') {
   const workflowSecrets = new Set();
   // A block scalar's text is read whole: GitHub evaluates an expression even in a shell comment.
   const said = (l) => (l.block ? l.raw : l.text);
-  lines.forEach((l, i) => { if (!jobsIdx.has(i)) for (const s of secretsIn(said(l))) workflowSecrets.add(s); });
+  const textOf = (idx) => idx.map((i) => said(lines[i])).join('\n');
+  for (const s of secretsIn(textOf(lines.map((_, i) => i).filter((i) => !jobsIdx.has(i))), name)) workflowSecrets.add(s);
 
   if (jobsLines[0].text.match(KEY)[4]) throw new Error(`${name}:${jobsLines[0].n}: \`jobs:\` with an inline value, which this reader does not read`);
   const jobs = [];
@@ -231,10 +238,10 @@ export function readWorkflow(yml, name = 'workflow') {
     const body = childrenOf(lines, i);
     const keys = mappingOf(lines, body, name);
     const secrets = new Set(workflowSecrets);
-    for (const j of body) for (const s of secretsIn(said(lines[j]))) secrets.add(s);
-    let environment = null, environmentExpr = false, reusable = false;
+    for (const s of secretsIn(textOf(body), name)) secrets.add(s);
+    let environment = null, environmentExpr = false, reusable = null;
     for (const { key, value: v, i: j } of keys) {
-      if (key === 'uses') reusable = true;
+      if (key === 'uses') reusable = unquote(v);
       if (key === 'secrets' && unquote(v) === 'inherit') secrets.add(ALL);
       if (key !== 'environment') continue;
       let envName = v;
@@ -261,39 +268,61 @@ export function readWorkflow(yml, name = 'workflow') {
  * `releaseEnv` and `productionSecrets` are regular expressions, `productionEnv` a name.
  */
 export function checkWorkflows(root, { releaseEnv, productionEnv, productionSecrets }) {
-  const relRe = new RegExp(releaseEnv);
+  const relRe = new RegExp(releaseEnv, 'i'); // GitHub's environment names ignore case
   const prodSecretRe = new RegExp(productionSecrets, 'i');
   const isProdEnv = (e) => e.toLowerCase() === productionEnv.toLowerCase();
   const dir = join(root, WORKFLOWS);
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort() : [];
   const rl2 = [], rl3 = [];
   let tagged = 0, unreadable = 0;
+  const read = new Map(); // file → workflow, or the error that refused it
   for (const f of files) {
-    let wf;
     try {
-      wf = readWorkflow(readFileSync(join(dir, f), 'utf8'), `${WORKFLOWS}/${f}`);
+      read.set(f, readWorkflow(readFileSync(join(dir, f), 'utf8'), `${WORKFLOWS}/${f}`));
     } catch (e) {
+      read.set(f, e);
+    }
+  }
+  // A job a tag can start. `passed` are the secrets its caller hands it; `stack` the workflows calling it.
+  const judge = (job, label, passed, stack) => {
+    const secrets = [...new Set([...job.secrets, ...passed])].sort();
+    if (job.reusable !== null) {
+      const local = job.reusable.match(/^\.\/\.github\/workflows\/([^/@]+\.ya?ml)$/);
+      if (!local) {
+        rl3.push(`${label} calls ${shown(job.reusable)}, a workflow the guard cannot read: its jobs could run in production`);
+        return;
+      }
+      const called = read.get(local[1]);
+      if (called === undefined || called instanceof Error) {
+        rl2.push(`${label} calls ${WORKFLOWS}/${shown(local[1])}, which ${called === undefined ? 'is not there' : 'the reader refuses'}`);
+        return;
+      }
+      if (stack.includes(local[1])) return; // GitHub refuses a cycle; nothing more to judge
+      for (const sub of called.jobs) judge(sub, `${label} → ${WORKFLOWS}/${shown(local[1])}, job ${shown(sub.id)}`, secrets, [...stack, local[1]]);
+      return;
+    }
+    if (secrets.length) {
+      if (job.environmentExpr) rl2.push(`${label} reads a secret in an environment named by an expression: name it literally`);
+      else if (job.environment === null) rl2.push(`${label} reads a secret outside any environment`);
+      else if (!relRe.test(job.environment)) rl2.push(`${label} reads a secret in environment ${shown(job.environment)}, which RELEASE_ENVIRONMENT_RE does not match`);
+    }
+    if (job.environmentExpr) rl3.push(`${label} runs in an environment named by an expression, which may be ${shown(productionEnv)}`);
+    else if (job.environment !== null && isProdEnv(job.environment)) rl3.push(`${label} runs in ${shown(productionEnv)}, the production environment`);
+    const prod = secrets.filter((x) => (x === ALL ? productionSecrets !== '^$' : prodSecretRe.test(x)));
+    if (prod.length) rl3.push(`${label} reads ${prod.includes(ALL) ? 'every secret' : `production secret(s) ${prod.map(shown).join(', ')}`}`);
+  };
+  for (const f of files) {
+    const wf = read.get(f);
+    if (wf instanceof Error) {
       unreadable++;
-      rl2.push(`${shown(e.message)} — RL-2 cannot tell whether a tag starts it`);
+      rl2.push(`${shown(wf.message)} — RL-2 cannot tell whether a tag starts it`);
       continue;
     }
     const events = tagTriggered(wf.events);
     if (!events.length) continue;
     tagged++;
     const at = `${WORKFLOWS}/${f} (a tag starts it: ${events.join(', ')})`;
-    for (const job of wf.jobs) {
-      const j = `${at}, job ${shown(job.id)}`;
-      if (job.secrets.length) {
-        if (job.reusable) rl2.push(`${j} calls a reusable workflow with secrets: a calling job cannot name an environment, so give the called jobs their environment and call it from a job that passes no secret`);
-        else if (job.environmentExpr) rl2.push(`${j} reads a secret in an environment named by an expression: name it literally`);
-        else if (job.environment === null) rl2.push(`${j} reads a secret outside any environment`);
-        else if (!relRe.test(job.environment)) rl2.push(`${j} reads a secret in environment ${shown(job.environment)}, which RELEASE_ENVIRONMENT_RE does not match`);
-      }
-      if (job.environmentExpr) rl3.push(`${j} runs in an environment named by an expression, which may be ${shown(productionEnv)}`);
-      else if (job.environment !== null && isProdEnv(job.environment)) rl3.push(`${j} runs in ${shown(productionEnv)}, the production environment`);
-      const prod = job.secrets.filter((s) => (s === ALL ? productionSecrets !== '^$' : prodSecretRe.test(s)));
-      if (prod.length) rl3.push(`${j} reads ${prod.includes(ALL) ? 'every secret' : `production secret(s) ${prod.map(shown).join(', ')}`}`);
-    }
+    for (const job of wf.jobs) judge(job, `${at}, job ${shown(job.id)}`, [], [f]);
   }
   const out = [];
   const scope = `${files.length} workflow(s), ${tagged} a tag can start${unreadable ? `, ${unreadable} unreadable` : ''}`;

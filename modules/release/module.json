@@ -6,7 +6,7 @@
   "order": 32,
   "requires": ["core"],
   "placeholders": {
-    "RELEASE_ENVIRONMENT_RE": { "prompt": "Environments a tag job may read secrets in (a JavaScript regular expression matched against the environment's name)", "default": "^release$", "pattern": "[^'\\r\\n]{1,200}" },
+    "RELEASE_ENVIRONMENT_RE": { "prompt": "Environments a tag job may read secrets in (a JavaScript regular expression matched against the environment's name, case ignored)", "default": "^release$", "pattern": "[^'\\r\\n]{1,200}" },
     "PRODUCTION_ENVIRONMENT": { "prompt": "The production deploy environment, which no tag job may run in", "default": "production", "pattern": "[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}" },
     "PRODUCTION_SECRETS_RE": { "prompt": "Repository secrets that reach production, which no tag job may read (a JavaScript regular expression matched against the secret's name; ^$ declares none)", "default": "^$", "pattern": "[^'\\r\\n]{1,500}" }
   },

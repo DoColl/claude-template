@@ -9,7 +9,7 @@ Enforced by: RL-1; `test/install.test.mjs` "release: a tag job reads its secrets
 - **THEN** RL-1 fails
 
 ### Requirement: A tag job reads its secrets in a release environment
-Every job a tag can start (`push` without a branch-only filter, `create`, `delete`, `release`) that reads a secret other than `GITHUB_TOKEN` SHALL run in an environment named literally and matched by `RELEASE_ENVIRONMENT_RE`; a reusable-workflow call with secrets and a workflow the reader refuses SHALL fail (RL-2).
+Every job a tag can start (`push` without a branch-only filter, `create`, `delete`, `release`) that reads a secret other than `GITHUB_TOKEN` SHALL run in an environment named literally and matched by `RELEASE_ENVIRONMENT_RE`; a called reusable workflow of the repository SHALL be judged job by job with the secrets handed down, and a workflow the reader refuses SHALL fail (RL-2).
 Enforced by: RL-2, RL-4; self-test "checkWorkflows: RL-2 and RL-3…", "readWorkflow: fails closed…".
 
 #### Scenario: a signing key outside any environment
@@ -21,7 +21,7 @@ Enforced by: RL-2, RL-4; self-test "checkWorkflows: RL-2 and RL-3…", "readWork
 - **THEN** RL-2 does not judge it
 
 ### Requirement: A tag job never reaches production
-No job a tag can start SHALL run in `PRODUCTION_ENVIRONMENT` or in an environment named by an expression, nor read a secret `PRODUCTION_SECRETS_RE` matches, nor every secret once one is declared (RL-3).
+No job a tag can start SHALL run in `PRODUCTION_ENVIRONMENT` or in an environment named by an expression, nor read a secret `PRODUCTION_SECRETS_RE` matches, nor every secret once one is declared, nor call a workflow of another repository (RL-3).
 Enforced by: RL-3, RL-4; self-test "checkWorkflows: RL-2 and RL-3…"; `test/install.test.mjs` "release: a tag job reads its secrets in the release environment…".
 
 #### Scenario: a tag job in production
@@ -29,7 +29,7 @@ Enforced by: RL-3, RL-4; self-test "checkWorkflows: RL-2 and RL-3…"; `test/ins
 - **THEN** RL-3 fails
 
 ### Requirement: The tag ruleset is reported, never enforced
-The guard SHALL report whether an active tag ruleset on `v*` restricts creation, update and deletion, and SHALL never fail the gate on it: offline, without the GitHub CLI or a token that reads rulesets, it notes that it did not check (RL-5).
+The guard SHALL report whether an active tag ruleset on `v*` restricts update and deletion, and whether creation is left open, and SHALL never fail the gate on it: offline, without the GitHub CLI or a token that reads rulesets, it notes that it did not check (RL-5).
 Enforced by: RL-5; `test/install.test.mjs` "release: a tag job reads its secrets in the release environment…" (offline note).
 
 #### Scenario: offline

@@ -52,8 +52,13 @@ test('the secrets a job reads, its environment, and what does not count', () => 
   assert.equal(ex.environment, null);
   assert.equal(ex.environmentExpr, true);
   const reusable = readWorkflow(wf(' push', '  call:\n    uses: ./.github/workflows/r.yml\n    secrets: inherit\n')).jobs[0];
-  assert.equal(reusable.reusable, true);
+  assert.equal(reusable.reusable, './.github/workflows/r.yml');
   assert.deepEqual(reusable.secrets, [ALL]);
+  // A quote escaped inside a quoted scalar does not end it: the ` #` after it is text, not a comment.
+  assert.deepEqual(one('    env:\n      K: "a \\" # ${{ secrets.HIDDEN_D }}"\n').secrets, ['HIDDEN_D'], 'an escaped double quote');
+  assert.deepEqual(one("    env:\n      K: 'it''s # ${{ secrets.HIDDEN_S }}'\n").secrets, ['HIDDEN_S'], 'a doubled single quote');
+  // An expression that spans lines is read whole.
+  assert.deepEqual(one('    steps:\n      - run: |\n          echo ${{\n            secrets.SPLIT }}\n').secrets, ['SPLIT'], 'an expression over two lines');
   const two = readWorkflow(wf(' push', `${job('')}  other:\n    runs-on: x\n    steps:\n      - run: echo\n`)).jobs;
   assert.deepEqual(two.map((j) => j.id), ['build', 'other']);
 });
@@ -79,6 +84,9 @@ test('readWorkflow: fails closed on what it does not read', () => {
     [`on: push\non: create\njobs:\n${job('')}`, /more than one/, 'two on keys'],
     [wf('\n  - push: x', job('')), /list item/, 'a list item that is not an event'],
     [`name: x\n- y\non: push\njobs:\n${job('')}`, /top-level key/, 'a top-level line that is no key'],
+    [wf(' push', job('    env: {K: *s}\n'), 'env: {A: &s "${{ secrets.PROD }}"}\n'), /anchor, an alias/, 'an anchor and an alias in flow mappings'],
+    [wf(' push', job('    env:\n      K: [a, *s]\n')), /anchor, an alias/, 'an alias in a flow list'],
+    [wf(' push', job('    env:\n      K: ${{ secrets.X\n')), /never closed/, 'an expression never closed'],
   ];
   for (const [text, re, why] of rows) assert.throws(() => readWorkflow(text, 'w.yml'), re, why);
   // An alias-looking word inside a value is plain text, not an alias.
@@ -122,9 +130,24 @@ test('checkWorkflows: RL-2 and RL-3 on a scratch repository', (t) => {
   out = put({ 'tag.yml': sign('    environment: release\n    env:\n      K: ${{ secrets.deploy_key }}\n') });
   assert.match(fails(out, 'RL-3')[0], /production secret\(s\) DEPLOY_KEY/);
 
-  out = put({ 'tag.yml': wf('\n  push:\n    tags: [v*]', '  call:\n    uses: ./.github/workflows/r.yml\n    secrets: inherit\n') });
-  assert.match(fails(out, 'RL-2')[0], /reusable workflow/);
-  assert.match(fails(out, 'RL-3')[0], /every secret/);
+  out = put({ 'tag.yml': sign('    environment: Release\n    env:\n      S: ${{ secrets.SIGNING_KEY }}\n') });
+  assert.deepEqual(fails(out, 'RL-2'), [], 'environment names ignore case');
+
+  // A reusable workflow a tag job calls is judged as a tag job, with the secrets its caller hands it.
+  const call = (body) => wf('\n  push:\n    tags: [v*]', `  call:\n    uses: ./.github/workflows/deploy.yml\n${body}`);
+  const callee = (body) => wf('\n  workflow_call:', job(body));
+  out = put({ 'tag.yml': call(''), 'deploy.yml': callee('    environment: production\n') });
+  assert.match(fails(out, 'RL-3')[0], /tag\.yml.*→ .*deploy\.yml, job build runs in production/, 'a called job in production, no secret passed');
+  out = put({ 'tag.yml': call('    secrets: inherit\n'), 'deploy.yml': callee('    environment: release\n') });
+  assert.match(fails(out, 'RL-3')[0], /every secret/, 'inherit hands every secret down');
+  out = put({ 'tag.yml': call('    secrets:\n      key: ${{ secrets.STORE_KEY }}\n'), 'deploy.yml': callee('    env:\n      K: ${{ secrets.key }}\n') });
+  assert.match(fails(out, 'RL-2')[0], /deploy\.yml, job build reads a secret outside any environment/, 'a secret passed down');
+  out = put({ 'tag.yml': call('    secrets:\n      key: ${{ secrets.STORE_KEY }}\n'), 'deploy.yml': callee('    environment: release\n    env:\n      K: ${{ secrets.key }}\n') });
+  assert.deepEqual([...fails(out, 'RL-2'), ...fails(out, 'RL-3')], [], 'a secret passed down to the release environment');
+  out = put({ 'tag.yml': call('') });
+  assert.match(fails(out, 'RL-2')[0], /is not there/, 'a called workflow that is missing');
+  out = put({ 'tag.yml': wf('\n  push:\n    tags: [v*]', '  call:\n    uses: some-org/ci/.github/workflows/deploy.yml@v1\n') });
+  assert.match(fails(out, 'RL-3')[0], /cannot read/, 'a workflow of another repository');
 
   out = put({ 'any.yml': wf(' push', job('    env:\n      K: ${{ secrets.PROD_DB }}\n')) });
   assert.equal(fails(out, 'RL-2').length, 1, 'push with no filter starts on a tag');

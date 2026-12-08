@@ -19,10 +19,15 @@
 #         default branch's gates never judged.
 #   RL-4  node --test scripts/guards.d/32-release/release-tags.test.mjs — the reader behind RL-2..3
 #         and its refusals.
-#   RL-5  advisory, online: an active tag ruleset restricts the creation,
-#         update and deletion of `refs/tags/v*`. Read with the GitHub CLI when
+#   RL-5  advisory, online: an active tag ruleset restricts the update and
+#         deletion of `refs/tags/v*` (an exclude that names it takes it back
+#         out), and a note when creation is left open, which is right only
+#         where a workflow creates the tags. Read with the GitHub CLI when
 #         it is signed in; never fails the gate (a token that cannot read
 #         rulesets, an offline run, a fork).
+# A job that calls a reusable workflow of this repository is followed: the
+# called jobs are judged as tag jobs, with the secrets the caller hands them.
+# One of another repository cannot be read: RL-3 fails on it.
 # Not checked: a `workflow_run` chained after a tag workflow, a dispatch run
 # on a tag, the environment's own protection rules (its tag policy, its
 # reviewers), or what a secret can do.
@@ -44,6 +49,8 @@ if ! command -v node >/dev/null 2>&1; then
     fail "RL-2: node is not available, the workflows cannot be read"
     finish
   fi
+  # A failure already reported must not turn into a skip.
+  [ "$failures" -eq 0 ] || { note "RL-2: node not found, the workflows are not read"; finish; }
   skip "RL-2: node not found"
 fi
 
@@ -85,21 +92,26 @@ rl5() {
   ids=$(gh api "repos/$repo/rulesets?includes_parents=true&per_page=100" \
     --jq '.[] | select(.target == "tag" and .enforcement == "active") | .id' 2>/dev/null) \
     || { note "RL-5: the rulesets of $repo cannot be read with this token, the tag ruleset is not checked"; return; }
+  # Each active tag ruleset that covers v* (an include that names it or every tag, and no
+  # exclude that takes it back out) gives the restrictions it holds.
   covered=""
   for id in $ids; do
     [[ "$id" =~ ^[0-9]+$ ]] || continue
     covered="$covered $(gh api "repos/$repo/rulesets/$id" --jq '
-      select(any(.conditions.ref_name.include[]?; . == "~ALL" or . == "refs/tags/v*" or . == "refs/tags/*"))
+      def v: . == "~ALL" or . == "refs/tags/v*" or . == "refs/tags/*";
+      select(any(.conditions.ref_name.include[]?; v) and (any(.conditions.ref_name.exclude[]?; v) | not))
       | [.rules[]?.type | select(. == "creation" or . == "update" or . == "deletion")] | join(" ")' 2>/dev/null || true)"
   done
-  local missing=""
-  for r in creation update deletion; do
-    case " $covered " in *" $r "*) ;; *) missing="$missing $r" ;; esac
-  done
-  if [ -z "$missing" ]; then
-    ok "RL-5: an active tag ruleset restricts the creation, update and deletion of v* tags"
+  has() { case " $covered " in *" $1 "*) return 0 ;; esac; return 1; }
+  if has update && has deletion; then
+    if has creation; then
+      ok "RL-5: an active tag ruleset restricts the creation, update and deletion of v* tags"
+    else
+      ok "RL-5: an active tag ruleset restricts the update and deletion of v* tags"
+      note "RL-5: the creation of v* tags is not restricted: right only where a workflow creates them (docs/conventions/release.md)"
+    fi
   else
-    note "RL-5: no active tag ruleset on v* restricts:$missing — import .github/rulesets/release-tags.json (docs/conventions/release.md)"
+    note "RL-5: no active tag ruleset restricts the update and deletion of v* tags — import .github/rulesets/release-tags.json (docs/conventions/release.md)"
   fi
 }
 rl5
