@@ -197,6 +197,19 @@ export function loadMajors(root, today) {
 }
 
 /**
+ * Why a bump touches an Action, null when it does not: a path under .github/, an action.yml or action.yaml anywhere
+ * (a composite or local action kept elsewhere, which Dependabot's github_actions ecosystem updates too), or the
+ * github_actions ecosystem. An Action runs with the token of every workflow that calls it: its minors and majors
+ * always wait for an approval.
+ */
+export function actionTouched(paths, ecosystem) {
+  if (paths.some((p) => p.startsWith('.github/'))) return 'a path under .github/';
+  if (paths.some((p) => /(^|\/)action\.ya?ml$/i.test(p))) return 'an action.yml, which runs with the workflow\'s token';
+  if (ecosystem === 'github_actions') return 'an Action, which runs with the workflow\'s token';
+  return null;
+}
+
+/**
  * What a derogation does for this major: { ok: true, by } when one names the package in the ecosystem of the
  * Dependabot branch, covers every changed path and is not past its review date; { ok: false, why } otherwise. A path
  * under .github/ is never released: an Action runs with the workflow's token.
@@ -204,11 +217,10 @@ export function loadMajors(root, today) {
 export function majorRelease(name, paths, majors, ecosystem) {
   if (!majors || majors.error || !Array.isArray(majors.derogations) || !parseDay(majors.today)) return { ok: false, why: `${MAJORS} could not be read${majors?.error ? `: ${majors.error}` : ''}` };
   if (!paths.length) return { ok: false, why: 'no changed path to judge by' };
-  if (paths.some((p) => p.startsWith('.github/'))) return { ok: false, why: 'a path under .github/' };
   // A composite action outside .github/ runs with the workflow's token too, whatever the branch calls the update.
-  if (paths.some((p) => /(^|\/)action\.ya?ml$/i.test(p))) return { ok: false, why: 'an action.yml, which runs with the workflow\'s token' };
+  const action = actionTouched(paths, ecosystem);
+  if (action) return { ok: false, why: action };
   if (!ecosystem) return { ok: false, why: 'the branch names no ecosystem (dependabot/<ecosystem>/…)' };
-  if (ecosystem === 'github_actions') return { ok: false, why: 'an Action, which runs with the workflow\'s token' };
   const named = majors.derogations.filter((d) => d.dependency === name && d.ecosystem === ecosystem);
   if (!named.length) return { ok: false, why: `no derogation for ${ecosystem} in ${MAJORS}` };
   const covering = named.filter((d) => paths.every((p) => p.startsWith(d.prefix)));
@@ -309,9 +321,9 @@ export function approvalOf({ reviews, head, roles, authors }) {
 // copies it into the weekly digest and the rework hold (its tests hold the copies equal), read as grep -iE reads it.
 // It still names auto-merge.yml and auto-merge-paths.txt: a project carried over may keep them until it deletes them.
 export const GATE_RE = '(^|/)\\.claude(/|$)|(^|/)\\.agents(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|dependency-freezes(\\.test)?\\.mjs|dependency-freezes\\.json|dependabot-majors\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json|pr-lifecycle(\\.test|\\.config)?\\.mjs)$|^security_review[^/]*\\.md$|^docs/conventions/';
-// Never in the lane either, whatever the project's patterns: this workflow and its relay, who reviews what, and what
-// Dependabot is allowed to do.
-export const LANE_NEVER = /^\.github\/(workflows\/pr-lifecycle[^/]*\.ya?ml|CODEOWNERS|dependabot\.ya?ml)$|^(docs\/)?CODEOWNERS$|^openspec\//i;
+// Never in the lane either, whatever the project's patterns: this workflow and its relay, who reviews what, what
+// Dependabot is allowed to do, and an action.yml anywhere (it runs with the token of every workflow that calls it).
+export const LANE_NEVER = /^\.github\/(workflows\/pr-lifecycle[^/]*\.ya?ml|CODEOWNERS|dependabot\.ya?ml)$|^(docs\/)?CODEOWNERS$|^openspec\/|(^|\/)action\.ya?ml$/i;
 export const DEPENDABOT = 'dependabot[bot]';
 // Who commits a Dependabot commit, as the API names them: GitHub's web-flow, or the bot itself.
 const COMMITTERS = ['web-flow', DEPENDABOT];
@@ -382,7 +394,9 @@ export function dependabotVerdict(msgs, paths, majors, ecosystem) {
     const level = bumpLevel(from, to);
     if (level === 'patch') continue;
     if (level === 'minor') {
-      if (paths.some((p) => p.startsWith('.github/'))) return `hold: minor bump of the GitHub Action ${name}`;
+      // The same test as a major's: an action.yml outside .github/, or a github_actions branch, holds too.
+      const action = actionTouched(paths, ecosystem);
+      if (action) return `hold: minor bump of ${name}: ${action}`;
       continue;
     }
     if (level === 'major') {

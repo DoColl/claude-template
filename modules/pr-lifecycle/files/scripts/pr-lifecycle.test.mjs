@@ -390,6 +390,9 @@ const AM5 = [
   ["merge", "patch group, header line carrying links", "api/package.json", "Bumps the api-patch group in /api with 3 updates: [@scope/sdk](https://github.com/example/sdk), [@scope/core](https://github.com/example/core) and [@scope/cli](https://github.com/example/cli).\nUpdates `@scope/sdk` from 1.32.1 to 1.32.2\nUpdates `@scope/core` from 12.0.3 to 12.0.5\nUpdates `@scope/cli` from 12.0.10 to 12.0.11\n---\nupdated-dependencies:\n- dependency-name: \"@scope/sdk\"\n  update-type: version-update:semver-patch\n- dependency-name: \"@scope/core\"\n  update-type: version-update:semver-patch\n- dependency-name: \"@scope/cli\"\n  update-type: version-update:semver-patch\n..."],
   ["merge", "actions patch group", ".github/workflows/ci.yml", "Bumps the actions-patch group with 2 updates: [actions/upload-artifact](https://github.com/actions/upload-artifact) and [actions/download-artifact](https://github.com/actions/download-artifact).\nUpdates `actions/upload-artifact` from 7.0.1 to 7.0.2\nUpdates `actions/download-artifact` from 8.0.1 to 8.0.2\n---\nupdated-dependencies:\n- dependency-name: actions/upload-artifact\n  update-type: version-update:semver-patch\n- dependency-name: actions/download-artifact\n  update-type: version-update:semver-patch\n..."],
   ["hold", "GitHub Action minor", ".github/workflows/ci.yml", "Updates `docker/login-action` from 4.6.0 to 4.7.0\n---\nupdated-dependencies:\n- dependency-name: docker/login-action\n  update-type: version-update:semver-minor\n..."],
+  ["hold", "Action minor, action.yml outside .github/", "tools/deploy/action.yml", "Updates `docker/login-action` from 4.6.0 to 4.7.0\n---\nupdated-dependencies:\n- dependency-name: docker/login-action\n  update-type: version-update:semver-minor\n..."],
+  ["hold", "Action minor, action.yaml at the root", "action.yaml", "Updates `docker/login-action` from 4.6.0 to 4.7.0\n---\nupdated-dependencies:\n- dependency-name: docker/login-action\n  update-type: version-update:semver-minor\n..."],
+  ["hold", "Action minor, ACTION.YML in upper case", "tools/deploy/ACTION.YML", "Updates `docker/login-action` from 4.6.0 to 4.7.0\n---\nupdated-dependencies:\n- dependency-name: docker/login-action\n  update-type: version-update:semver-minor\n..."],
   ["hold", "major in the trailer", "api/package.json", "Bumps [lib-a](https://github.com/example/lib-a) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  update-type: version-update:semver-major\n..."],
   ["hold", "trailer says major, pair looks minor", "api/package.json", "Bumps [y](u) from 1.2.0 to 1.3.0.\n---\nupdated-dependencies:\n- dependency-name: y\n  update-type: version-update:semver-major\n..."],
   ["merge", "indirect major its derogation releases", "api/package-lock.json", "Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n..."],
@@ -430,6 +433,10 @@ test('Dependabot: patch and minor merge, a major only where a dated derogation r
   }
   assert.match(dependabotVerdict('Bumps [x](u) from 1.0.0 to 1.0.1.', ['api/package.json'], MAJORS_SET), /^hold/, 'no trailer');
   assert.match(dependabotVerdict('', ['api/package.json'], MAJORS_SET), /^hold/, 'empty body');
+  const actionMinor = 'Updates `docker/login-action` from 4.6.0 to 4.7.0\n---\nupdated-dependencies:\n- dependency-name: docker/login-action\n  update-type: version-update:semver-minor\n...';
+  assert.match(dependabotVerdict(actionMinor, ['tools/deploy/README.md'], MAJORS_SET, 'github_actions'), /^hold: minor bump of docker\/login-action: an Action/, 'a github_actions branch with no .github/ path or action.yml');
+  assert.equal(dependabotVerdict(actionMinor, ['tools/deploy/action.yml.md'], MAJORS_SET, NPM), 'merge', 'a file named after action.yml is not one');
+  assert.equal(dependabotVerdict(actionMinor, ['tools/deploy/myaction.yml'], MAJORS_SET, NPM), 'merge', 'only action.yml and action.yaml are an action');
   assert.equal(dependabotVerdict('Bumps [@scope/server](https://github.com/example/server) from 2.0.12 to 2.1.6.\n---\nupdated-dependencies:\n- dependency-name: "@scope/server"\n  dependency-type: indirect\n...', ['api/package-lock.json'], MAJORS_NONE), 'merge', 'an indirect minor, no derogation');
 });
 
@@ -575,9 +582,11 @@ test('the lane: what it takes and what it never takes', () => {
   assert.equal(lane(dev, range(['docs/conventions/local-gate.md'])).ok, false, 'the gate reads docs/conventions/');
   assert.equal(lane(dev, range(['openspec/specs/a/spec.md']), { dependabot: false, paths: ['openspec/**'] }).ok, false, 'openspec/ never');
   assert.equal(lane(dev, range(['docs/.Claude/x.md'])).ok, false, 'case ignored, as grep -iE');
+  assert.equal(lane(dev, range(['docs/action.yml'])).ok, false, 'an action.yml, even inside unattended.paths');
+  assert.equal(lane(dev, range(['docs/action.yml.md'])).ok, true, 'a page named after one is not one');
   assert.equal(lane({ ...dev, head: { sha: HEAD, ref: 'claude/issue-3' } }, range(['docs/guide.md'])).ok, false, 'a CI Claude branch');
   assert.equal(lane(dev, range(['package.json'])).ok, false, 'not Dependabot, not in the paths');
-  for (const p of ['.claude/settings.json', 'CLAUDE.md', 'scripts/pr-lifecycle.mjs', 'scripts/pr-lifecycle.config.mjs', '.github/CODEOWNERS', '.github/dependabot.yml', 'SECURITY_REVIEW.md']) {
+  for (const p of ['.claude/settings.json', 'CLAUDE.md', 'scripts/pr-lifecycle.mjs', 'scripts/pr-lifecycle.config.mjs', '.github/CODEOWNERS', '.github/dependabot.yml', 'SECURITY_REVIEW.md', 'action.yml', 'tools/deploy/action.yaml', 'docs/Action.YML']) {
     assert.deepEqual(heldPaths([p], LANE_ENV), [p], `${p} is never in the lane`);
   }
   assert.ok(new RegExp(GATE_RE, 'i').test('scripts/guards.d/39-pr-lifecycle.sh'));
