@@ -21,9 +21,11 @@ for f in SECURITY_REVIEW.md SECURITY_REVIEW_*.md; do
   # The rows of the table under the Derogations heading (any level, `#`
   # or underlined, any case), up to the next heading of the same or a
   # higher level: line number, then the ID cell and the last cell. A row is
-  # any line holding a `|`; the first is the header, the separator goes by
-  # its shape. An HTML comment opened at the start of a line hides its
-  # lines. A reader that fails fails the check, never reads as no row.
+  # a line holding a `|` after a separator line (`|---|`), up to the line
+  # that ends the table. An HTML comment opened at the start of a line and
+  # a fenced code block hide their lines; one left open at the end of the
+  # file is reported, never read as no row. A reader that fails fails the
+  # check, never reads as no row.
   if ! out=$(tr '\r\f\v' '   ' < "$f" | awk -v us="$US" '
     function title(t) {
       sub(/^[ \t]*#+/, "", t); sub(/[ \t]+#+[ \t]*$/, "", t)
@@ -31,34 +33,42 @@ for f in SECURITY_REVIEW.md SECURITY_REVIEW_*.md; do
     }
     function open_section(t, lvl) {
       if (s && lvl > lv) return
-      s = (title(t) == "derogations"); lv = lvl; h = 0
+      s = (title(t) == "derogations"); lv = lvl; t_on = 0
     }
-    c { if (/-->/) c = 0; prev = ""; next }
-    /^[ \t]*<!--/ { if ($0 !~ /-->/) c = 1; prev = ""; next }
+    fence != "" { if (index($0, fence) && $0 ~ /^ ? ? ?(```|~~~)[`~]*[ \t]*$/) fence = ""; next }
+    /^ ? ? ?(```|~~~)/ { fence = substr($0, match($0, /[`~]/), 3); prev = ""; t_on = 0; next }
+    c { if ((i = index($0, "-->")) == 0) next; c = 0; $0 = substr($0, i + 3) }
+    /^[ \t]*<!--/ {
+      i = index($0, "-->")
+      if (i == 0) { c = 1; prev = ""; next }
+      $0 = substr($0, i + 3)
+    }
+    /^[ \t]*$/ { prev = ""; t_on = 0; next }
     /^ ? ? ?#+([ \t]|$)/ {
       l = $0; sub(/^ */, "", l); lvl = match(l, /[^#]/) ? RSTART - 1 : length(l)
-      if (lvl <= 6) { open_section($0, lvl); prev = ""; next }
+      if (lvl <= 6) { open_section($0, lvl); prev = ""; t_on = 0; next }
     }
     /^ ? ? ?(=+|-+)[ \t]*$/ && prev != "" && prev !~ /\|/ {
       open_section(prev, ($0 ~ /=/) ? 1 : 2); prev = ""; next
     }
-    { prev = ($0 ~ /^[ \t]*$/) ? "" : $0 }
-    !s || $0 !~ /\|/ { next }
-    $0 ~ /^[ \t|:-]+$/ && $0 ~ /-/ { next }  # the separator
-    { h++ }
-    h <= 1 { next }  # the header
+    { prev = $0 }
+    $0 !~ /\|/ { t_on = 0; next }
+    $0 ~ /^[ \t|:-]+$/ && $0 ~ /-/ { t_on = 1; next }  # the separator: rows follow
+    !s || !t_on { next }
     {
       line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t]*$/, "", line)
       n = split(line, cell, "|")
       id = cell[1]; last = cell[n]
       gsub(/^[ \t]+|[ \t]+$/, "", id); gsub(/^[ \t]+|[ \t]+$/, "", last)
       print NR us id us last
-    }'); then
+    }
+    END { if (c || fence != "") print "open" }'); then
     problems="$problems; $fs could not be read"
     continue
   fi
   while IFS="$US" read -r nr id date; do
     [ -n "$nr" ] || continue
+    if [ "$nr" = open ]; then problems="$problems; $fs: an HTML comment or a code block is never closed, and hides what follows"; continue; fi
     rows=$((rows + 1))
     shown=$(printf '%s' "$id" | tr -c 'A-Za-z0-9_.-' '?' | cut -c1-20)
     case "$(review_date "$date")" in

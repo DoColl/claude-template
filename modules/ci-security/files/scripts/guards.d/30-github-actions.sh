@@ -76,23 +76,32 @@ for cfg in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do
   # A reader that fails fails the check, never reads as no decision.
   # Block YAML only, read whole: a form this reader does not read (a flow
   # collection, an anchor, an alias, a tag, a block scalar, an explicit key,
-  # an escape, a tab, a second document) fails, never reads as no decision.
+  # an escape, a quote left open or on an ignore/disable key, a tab, a
+  # second document) fails, never reads as no decision. Quoted scalars are
+  # read; a date counts only in the comment, after a ` #`.
   if ! items=$(tr -d '\r' < "$cfg" | awk '
     function ind(s) { match(s, /^ */); return RLENGTH }
     {
       l = $0
       if (l ~ /^[ \t]*(#|$)/) next
-      if (l ~ /\t/ && l !~ /^[^\t]*[ ]#/) { print NR "\tunread\t"; next }
-      if (l ~ /["\047][^"\047]*[ \t]#/ || l ~ /"[^"]*\\/) { print NR "\tunread\t"; next }
-      code = l; sub(/(^|[ \t])#.*$/, "", code)
-      bare = code; gsub(/"[^"]*"|\047[^\047]*\047/, "\"\"", bare)
+      # Quoted scalars first, so that a `#` inside one is not a comment; an
+      # escape or a quote left open is not read. Then the comment: a `#`
+      # at the start or after a space.
+      if (l ~ /"[^"]*\\/ || tolower(l) ~ /^[ \t]*(- +)?["\047](ignore|disable)["\047][ \t]*:/) { print NR "\tunread\t"; next }
+      q = l; gsub(/"[^"]*"|\047[^\047]*\047/, "\"\"", q)
+      cm = ""; code = q
+      if (match(q, /(^|[ \t])#/)) { cm = substr(q, RSTART); code = substr(q, 1, RSTART - 1) }
+      bare = code; left = code; gsub(/""/, "", left)
+      if (left ~ /["\047\t]/) { print NR "\tunread\t"; next }
+      # One document: a `---` is read only on the first line that holds code.
+      if (!started++ && bare ~ /^---[ \t]*$/) next
       if (bare ~ /[{}\[\]\\]/ || bare ~ /(^|[ \t:-])[&*!]/ || bare ~ /(:|^[ \t]*-)[ \t]+[|>]/ || bare ~ /^[ \t]*(- +)?\?([ \t]|$)/ || bare ~ /^(---|\.\.\.)([ \t]|$)/ || bare ~ /^[ \t]*(- +)?:([ \t]|$)/) { print NR "\tunread\t"; next }
       k = tolower(code)
       # The list ends at a key at the depth of ignore: or above; its items may
       # sit at that depth too (an indentless sequence).
       if (inl && (ind(l) < base || (ind(l) == base && l !~ /^ *-/))) inl = 0
       d = ""
-      if (match(l, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/) && l ~ /#/) { d = substr(l, RSTART + 10, 10) }
+      if (match(cm, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/)) { d = substr(cm, RSTART + 10, 10) }
       if (k ~ /^[ \t]*(- +)?["\047]?ignore["\047]?[ \t]*:/) {
         v = code; sub(/^[^:]*:[ \t]*/, "", v)
         if (v != "") { print NR "\tflow\t"; next }

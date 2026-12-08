@@ -67,7 +67,7 @@ Status: written for the kit. Its closing form ran once, at the end of a session 
 The gate checks itself only in the obvious way: with no guard to run, it fails rather than report success.
 
 - **CF-1** — no tracked text file holds a line that starts with a git conflict marker (`scripts/guards.d/10-conflict-markers.sh`, § Conflict markers).
-- **DD-1** — each row of the Derogations table of `SECURITY_REVIEW.md` and of every `SECURITY_REVIEW_<round>.md` has a `Review by` cell that is a day that exists, at most a year ahead; a date past is a note (`scripts/guards.d/13-derogation-dates.sh`, § Dated derogations).
+- **DD-1** — each row of the Derogations table of `SECURITY_REVIEW.md` and of every `SECURITY_REVIEW_<round>.md` has a `Review by` cell that is a day that exists, at most a year ahead; a date past is a note; rows inside an HTML comment or a code block are examples, and one left open fails (`scripts/guards.d/13-derogation-dates.sh`, § Dated derogations).
 - **RR-1** (advisory) — the pull request description has a `## Review record` section that names the head the pull request has now; skipped unless a description is given (`scripts/guards.d/12-review-record.sh`, `docs/conventions/review-tiers.md` § Checks).
 - **RR-2** (advisory) — the record is the last section of the description, in plain ASCII text with no markup; in it, a pass marked "not run" says "not required" on its line or has a `Derogation:` line that names it, with a reason and a review date, all in a strict form: a pass the tier requires is skipped only by the owner (same guard, same page).
 - **RR-3** (a note) — outside GitHub Actions, a clone with an `origin` remote has an `origin/HEAD` that resolves, which `/security-review` needs (same guard, same page).
