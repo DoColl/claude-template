@@ -258,7 +258,7 @@ export function parseDeadline(body) {
   const m = String(body ?? '').match(/\bdue\s*:\s*(\d{4}-\d{2}-\d{2})/i);
   if (!m) return null;
   const d = new Date(`${m[1]}T00:00:00Z`); // UTC midnight, compared with today's UTC midnight
-  return Number.isNaN(d.getTime()) ? null : d;
+  return Number.isNaN(d.getTime()) || isoDay(d) !== m[1] ? null : d; // a day that does not exist is no day
 }
 
 // ── Dependency freezes ────────────────────────────────────────────────────────
@@ -368,14 +368,16 @@ export function majorLines(file, now, deadlines = null) {
     const days = real ? Math.round((due - today) / DAY) : null;
     if (days === null) lines.push(`- [ ] derogation of ${what}: no review date this digest reads — run the gate (PL-7)`);
     else if (days < 0) lines.push(`- [ ] derogation of ${what}: **review overdue since ${d.review_by}**, its majors wait for an approval — look at it again, then move the date or remove it`);
-    else if (days <= FREEZE_SOON_DAYS) lines.push(`- [ ] derogation of ${what}: review due ${d.review_by}`);
-    if (!deadlines) continue;
     const n = Number.isSafeInteger(d.issue) && d.issue > 0 ? d.issue : null;
-    const follow = n && deadlines.find((i) => i.number === n);
+    const follow = deadlines && n ? deadlines.find((i) => i.number === n) : null;
     const fdue = follow && parseDeadline(follow.body);
+    const tracked = real && fdue && isoDay(fdue) === d.review_by;
+    // Due soon with its follow-up in place: Deadlines lists the follow-up, once is enough.
+    if (days !== null && days >= 0 && days <= FREEZE_SOON_DAYS && !tracked) lines.push(`- [ ] derogation of ${what}: review due ${d.review_by}`);
+    if (!deadlines || !real) continue;
     if (!n) lines.push(`- [ ] derogation of ${what}: no follow-up issue — run the gate (PL-7)`);
     else if (!follow) lines.push(`- [ ] derogation of ${what}: its follow-up #${n} is not an open issue labelled \`${DEADLINE_LABEL}\` — reopen or label it, or open one`);
-    else if (!fdue || isoDay(fdue) !== d.review_by) lines.push(`- [ ] derogation of ${what}: its follow-up #${n} is due ${fdue ? isoDay(fdue) : 'on no day'}, the derogation ${real ? d.review_by : 'on no day'} — make them the same day`);
+    else if (!tracked) lines.push(`- [ ] derogation of ${what}: its follow-up #${n} is due ${fdue ? isoDay(fdue) : 'on no day'}, the derogation ${d.review_by} — make them the same day`);
   }
   return lines;
 }

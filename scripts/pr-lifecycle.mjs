@@ -179,9 +179,8 @@ export function checkMajors(data, today) {
     const due = parseDay(d.review_by);
     if (!due) throw new Error(`${at}: \`review_by\` is not a YYYY-MM-DD date`);
     if (due > latest) throw new Error(`${at}: \`review_by\` ${d.review_by} is more than a year ahead (${isoDay(latest)} at the latest): a derogation is looked at again within a year`);
-    // The follow-up: an issue of the repository, labelled deadline, whose `Due:` is the review date (the weekly
-    // digest checks it is open and on that day). A derogation nobody tracks is forgotten.
-    if (!Number.isSafeInteger(d.issue) || d.issue < 1) throw new Error(`${at}: \`issue\` is the number of its follow-up issue (labelled deadline, \`Due: ${typeof d.review_by === 'string' ? plain(d.review_by) : 'YYYY-MM-DD'}\`), a positive whole number`);
+    // The follow-up: an issue of the repository due on the review date. A derogation nobody tracks is forgotten.
+    if (!Number.isSafeInteger(d.issue) || d.issue < 1) throw new Error(`${at}: \`issue\` is the number of its follow-up issue, due on ${d.review_by}: a positive whole number`);
     const key = `${d.ecosystem} ${d.dependency} ${dirPrefix(d.directory ?? '/')}`;
     if (seen.has(key)) throw new Error(`${at}: a second derogation for ${plain(d.dependency)} in the same ecosystem and directory`);
     seen.add(key);

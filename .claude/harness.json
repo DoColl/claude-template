@@ -215,11 +215,11 @@
     },
     "scripts/pr-lifecycle.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "fea77d5e6330dd14a86920ed80cd28cd611f372d9c7a88f95aa5a250fdbe7d4f"
+      "sha256": "6363c5e6013423ad02eab4f46376650ec696a33e6ec74b2220c3343ffe9ca43a"
     },
     "scripts/pr-lifecycle.test.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "96b272d0520f44d2f6fd11fa5011f77171404108583f4d8842f891472d5667f9"
+      "sha256": "9b7894db6cf3bcbdd46b10dfe8f89fdea4d8faf19faa4e2ad348d294882322a0"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",
@@ -239,11 +239,11 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "4767242804219321ba7c60b4e358811a9c00d271d52f0a9b8e36c06cc39355b6"
+      "sha256": "2e2a09c6dab30b28d2f012bbd2673fe9047fa550e0ceb1d403055982938cbafc"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "f28de679a90c7ea095b329e70dd045ffbf42c03c68e5c72edeff0067ac3a0214"
+      "sha256": "7c1bdced1e1ab005dc46840d30db3d3d6ea95b73c92b748d73246131b523e9e6"
     },
     ".claude/rules/openspec.md": {
       "module": "openspec",

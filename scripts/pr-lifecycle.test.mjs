@@ -504,7 +504,7 @@ test('PL-7: the derogations file is read whole, its dates bounded', () => {
     [{ derogations: [dero('x', { reason: ' ' })] }, /reason/, 'a blank reason'],
     [{ derogations: [dero('x', { reason: undefined })] }, /reason/, 'no reason'],
     [{ derogations: [dero('x', { review_by: undefined })] }, /review_by/, 'no date'],
-    [{ derogations: [dero('x', { issue: undefined })] }, /`issue` is the number of its follow-up issue \(labelled deadline, `Due: 2027-03-01`\)/, 'no follow-up issue'],
+    [{ derogations: [dero('x', { issue: undefined })] }, /`issue` is the number of its follow-up issue, due on 2027-03-01/, 'no follow-up issue'],
     [{ derogations: [dero('x', { issue: '12' })] }, /issue/, 'an issue number as a string'],
     [{ derogations: [dero('x', { issue: 0 })] }, /issue/, 'issue 0'],
     [{ derogations: [dero('x', { issue: 1.5 })] }, /issue/, 'not a whole number'],

@@ -291,6 +291,7 @@ test('PR reasons without a CI workflow: no run is expected, age and conflicts on
 test('deadline parsing', () => {
   assert.equal(parseDeadline('x\nDue: 2030-03-07\n').toISOString().slice(0, 10), '2030-03-07');
   assert.equal(parseDeadline('due:2030-01-02').toISOString().slice(0, 10), '2030-01-02');
+  assert.equal(parseDeadline('Due: 2030-02-30'), null, 'a day that does not exist is no day');
   assert.equal(parseDeadline('DUE :  2030-01-02').toISOString().slice(0, 10), '2030-01-02');
   assert.equal(parseDeadline('overdue: 2030-01-02'), null, 'a word that merely ends in "due" is not the marker');
   assert.equal(parseDeadline('Due: soon'), null);
@@ -433,6 +434,9 @@ test('Dependabot major derogations: due, overdue, unreadable', () => inTmp((dir)
   assert.match(majorLines({ derogations: [g()] }, now, [{ number: 12, body: 'no date' }])[0], /its follow-up #12 is due on no day/);
   assert.match(majorLines({ derogations: [g({ issue: undefined })] }, now, [])[0], /no follow-up issue — run the gate/);
   assert.deepEqual(majorLines({ derogations: [g()] }, now, null), [], 'deadlines not listed: nothing said about the follow-up');
+  assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-03-31' })] }, now, [due(12, '2030-03-31')]), [], 'due soon with its follow-up in place: Deadlines lists it');
+  assert.match(majorLines({ derogations: [g()] }, now, [due(12, '2030-09-31')])[0], /due on no day/, 'a Due: day that does not exist');
+  assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-02-30' })] }, now, [due(12, '2030-02-28')]).length, 1, 'no review date: one line, not two');
   assert.match(majorLines({ error: 'not valid JSON' }, now)[0], /cannot be read \(not valid JSON\): every Dependabot major waits/);
   assert.doesNotMatch(majorLines({ derogations: [g({ dependency: '@scope/`x`', review_by: '2030-02-01' })] }, now)[0], /`x`|@scope/, 'no mention, no code span opened');
   const d = buildDigest({ now, prs: [], alerts: [], deadlines: [due(12, '2030-02-01')], schedules: [], mainCi: null, ...res, majors: { derogations: [g({ review_by: '2030-02-01' })] } });
