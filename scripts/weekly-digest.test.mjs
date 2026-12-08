@@ -434,13 +434,15 @@ test('Dependabot major derogations: due, overdue, unreadable', () => inTmp((dir)
   assert.match(majorLines({ derogations: [g()] }, now, [{ number: 12, body: 'no date' }])[0], /its follow-up #12 is due on no day/);
   assert.match(majorLines({ derogations: [g({ issue: undefined })] }, now, [])[0], /no follow-up issue — run the gate/);
   assert.deepEqual(majorLines({ derogations: [g()] }, now, null), [], 'deadlines not listed: nothing said about the follow-up');
-  assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-03-31' })] }, now, [due(12, '2030-03-31')]), [], 'due soon with its follow-up in place: Deadlines lists it');
+  assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-03-20' })] }, now, [due(12, '2030-03-20')]), ['- [ ] derogation of lib-b (npm_and_yarn, /api): review due 2030-03-20'], 'due within 30 days with its follow-up in place: listed once, Deadlines lists it from 7 days');
   assert.match(majorLines({ derogations: [g()] }, now, [due(12, '2030-09-31')])[0], /due on no day/, 'a Due: day that does not exist');
   assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-02-30' })] }, now, [due(12, '2030-02-28')]).length, 1, 'no review date: one line, not two');
   assert.match(majorLines({ error: 'not valid JSON' }, now)[0], /cannot be read \(not valid JSON\): every Dependabot major waits/);
   assert.doesNotMatch(majorLines({ derogations: [g({ dependency: '@scope/`x`', review_by: '2030-02-01' })] }, now)[0], /`x`|@scope/, 'no mention, no code span opened');
   const d = buildDigest({ now, prs: [], alerts: [], deadlines: [due(12, '2030-02-01')], schedules: [], mainCi: null, ...res, majors: { derogations: [g({ review_by: '2030-02-01' })] } });
   assert.equal(d.count, 2, 'the follow-up overdue in Deadlines, the derogation in its section');
+  const bad = buildDigest({ now, prs: [], alerts: [], deadlines: [{ number: 20, title: 't', body: 'Due: 2030-02-30' }], schedules: [], mainCi: null, ...res });
+  assert.match(bad.markdown, /#20 t — its `Due:` day does not exist/);
   assert.match(d.markdown, /### Dependabot major derogations \(1\)/);
 }));
 

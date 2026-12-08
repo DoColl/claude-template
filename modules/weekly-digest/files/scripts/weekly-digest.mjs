@@ -372,8 +372,7 @@ export function majorLines(file, now, deadlines = null) {
     const follow = deadlines && n ? deadlines.find((i) => i.number === n) : null;
     const fdue = follow && parseDeadline(follow.body);
     const tracked = real && fdue && isoDay(fdue) === d.review_by;
-    // Due soon with its follow-up in place: Deadlines lists the follow-up, once is enough.
-    if (days !== null && days >= 0 && days <= FREEZE_SOON_DAYS && !tracked) lines.push(`- [ ] derogation of ${what}: review due ${d.review_by}`);
+    if (days !== null && days >= 0 && days <= FREEZE_SOON_DAYS) lines.push(`- [ ] derogation of ${what}: review due ${d.review_by}`);
     if (!deadlines || !real) continue;
     if (!n) lines.push(`- [ ] derogation of ${what}: no follow-up issue — run the gate (PL-7)`);
     else if (!follow) lines.push(`- [ ] derogation of ${what}: its follow-up #${n} is not an open issue labelled \`${DEADLINE_LABEL}\` — reopen or label it, or open one`);
@@ -503,7 +502,7 @@ export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, ga
   section('Deadlines', deadlines.flatMap((d) => {
     const due = parseDeadline(d.body);
     const days = due && Math.round((due - today) / DAY); // 0 = due today, not overdue
-    const rest = !due ? `— label \`${DEADLINE_LABEL}\` without a \`Due: YYYY-MM-DD\` line`
+    const rest = !due ? (/\bdue\s*:\s*\d{4}-\d{2}-\d{2}/i.test(String(d.body ?? '')) ? '— its `Due:` day does not exist' : `— label \`${DEADLINE_LABEL}\` without a \`Due: YYYY-MM-DD\` line`)
       : days < 0 ? `— **overdue since ${isoDay(due)}**`
       : days <= DEADLINE_SOON_DAYS ? `— due ${isoDay(due)}`
       : null;
