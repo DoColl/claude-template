@@ -1736,6 +1736,10 @@ test("parallel-sessions: the report compares the branches pushed from elsewhere,
 
   // --check, what the gate prints, says nothing of the pushed branches.
   assert.equal(report("--check").stdout, "");
+
+  // Past the first ten, a pushed branch that holds a file of the plan is still shown in full.
+  const old = report("--no-fetch", "--plan", "old-0.txt");
+  assert.match(old.stdout, /\n  origin\/old-00 — pushed, [^\n]*\n(?:      [^\n]*\n)*      1 of its file\(s\) in what this branch plans to change:\n        old-0\.txt\n  … and 1 more, older\n/, "old-01 counted, old-00 shown");
 });
 
 // A guard that proves a workflow step's behaviour by running its script — the lines between `# harness:<x>-begin`
@@ -1829,6 +1833,64 @@ test("pr-lifecycle: broken copies of its workflows, settings the workflows contr
     const r = guard(files);
     assert.equal(r.status, 1, `${what}: the guard passes\n${output(r)}`);
     assert.match(output(r), new RegExp(`FAIL  ${id}: `), `${what}: ${id} is the one that fails\n${output(r)}`);
+  }
+});
+
+test("parallel-sessions: --plan names the other branches' files this branch is about to change, before it holds any", () => {
+  if (!kit.modules.has("parallel-sessions")) return;
+  const root = tmp(), origin = path.join(root, "origin.git"), dir = path.join(root, "here"), away = path.join(root, "away");
+  const env = { ...ENV, CI: "", GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
+  const git = (cwd, ...args) => { const r = run(cwd, "git", ["-c", "commit.gpgsign=false", ...args], { env }); assert.equal(r.status, 0, `git ${args.join(" ")}\n${output(r)}`); return r.stdout; };
+  const report = (...args) => run(dir, "bash", ["scripts/parallel-sessions.sh", "--no-fetch", ...args], { env });
+  fs.mkdirSync(dir);
+  git(root, "init", "-q", "--bare", "-b", "main", origin);
+  install(dir, ["parallel-sessions"]);
+  git(dir, "init", "-q", "-b", "main");
+  write(dir, "shared.txt", "1\n"); write(dir, "docs/a.md", "a\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "init");
+  git(dir, "remote", "add", "origin", origin); git(dir, "push", "-q", "origin", "main");
+  git(root, "clone", "-q", origin, away);
+  git(away, "checkout", "-qb", "cloud");
+  write(away, "shared.txt", "2\n"); write(away, "docs/a.md", "b\n"); write(away, "docs/b.md", "b\n"); write(away, "docsx.md", "x\n");
+  write(away, "notes/résumé.md", "r\n");
+  git(away, "add", "-A"); git(away, "commit", "-qm", "cloud"); git(away, "push", "-q", "origin", "cloud");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "checkout", "-qb", "mine");
+
+  // A fresh branch holds nothing: without a plan, the overlap does not show.
+  const bare = report();
+  assert.equal(bare.status, 0, output(bare));
+  assert.match(bare.stdout, /\n  origin\/cloud — [^\n]*\n[^\n]*\n      no file in common with this branch\n(?!      [0-9])/);
+  assert.doesNotMatch(bare.stdout, /plan/);
+
+  // A file and a directory, with a leading ./ and in both spellings; a directory is a prefix that ends at a slash.
+  const r = report("--plan", "./shared.txt", "--plan=docs/");
+  assert.equal(r.status, 0, output(r));
+  assert.match(r.stdout, /\n  up to date with origin\/main\nits plan, compared with the other branches below: docs\/, shared\.txt\n/);
+  assert.match(r.stdout, /\n      no file in common with this branch\n      3 of its file\(s\) in what this branch plans to change:\n        docs\/a\.md\n        docs\/b\.md\n        shared\.txt\n/);
+  assert.doesNotMatch(r.stdout, /docsx\.md/, "docs/ is not a prefix of docsx.md");
+
+  // An existing directory without its slash is a directory; a name outside ASCII is matched as it is, not as git quotes it.
+  write(dir, "notes/keep.md", "k\n"); git(dir, "add", "-A"); git(dir, "commit", "-qm", "notes");
+  const accents = report("--plan", "notes");
+  assert.match(accents.stdout, /\n      1 of its file\(s\) in what this branch plans to change:\n        notes\/résumé\.md\n/);
+  assert.match(report("--plan", "notes/résumé.md").stdout, /\n        notes\/résumé\.md\n/);
+
+  // A planned file this branch already changes is named once, as a file in common.
+  write(dir, "shared.txt", "3\n"); git(dir, "commit", "-qam", "mine");
+  const once = report("--plan", "shared.txt", "--plan", "docs/a.md");
+  assert.match(once.stdout, /\n      1 file\(s\) in common with this branch: shared\.txt\n      merging the two CONFLICTS in: shared\.txt\n      1 of its file\(s\) in what this branch plans to change:\n        docs\/a\.md\n/);
+
+  // A path that names nothing in the repository, or a hostile one, is compared as text and never run.
+  const hostile = report("--plan", "$(touch PWNED)", "--plan", "`touch PWNED2`;x");
+  assert.equal(hostile.status, 0, output(hostile));
+  assert.deepEqual(fs.readdirSync(root, { recursive: true }).filter((f) => /^PWNED2?$/.test(path.basename(String(f)))), []);
+
+  // No path, an empty one, an absolute one, and --plan with --check, which the gate runs: a usage error.
+  for (const args of [["--plan"], ["--plan", ""], ["--plan=./"], ["--plan", "/etc/passwd"], ["--check", "--plan", "x"], ["--plan", "x", "--check"], ["--plan", "--check"], ["--plan", "--no-fetch"], ["--plan", "."], ["--plan", "../x"], ["--plan", "a/../../x"]]) {
+    const bad = run(dir, "bash", ["scripts/parallel-sessions.sh", ...args], { env });
+    assert.equal(bad.status, 2, `${args.join(" ")}\n${output(bad)}`);
+    assert.equal(bad.stdout, "");
   }
 });
 

@@ -4,6 +4,12 @@
 #
 #   ./scripts/parallel-sessions.sh             fetch the remote's branches, then report
 #   ./scripts/parallel-sessions.sh --no-fetch  report against the last fetched state
+#   ./scripts/parallel-sessions.sh --plan PATH  (repeatable, with or without --no-fetch)
+#                                              also name the other branches' files
+#                                              under PATH: what this branch is about
+#                                              to change, before it holds any of it.
+#                                              PATH is from the repository's root; one
+#                                              that ends in / is a directory.
 #   ./scripts/parallel-sessions.sh --check     one line when this branch is behind the
 #                                              default branch as last fetched — first of
 #                                              all when that branch changed files this
@@ -26,18 +32,33 @@ default="main"
 remote=origin
 mode=report
 fetch=true
-for arg in "$@"; do
-  case "$arg" in
+plan=()
+usage() { echo "usage: $0 [--no-fetch] [--plan PATH]... | --check" >&2; exit 2; }
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --no-fetch) fetch=false ;;
     --check) mode=check; fetch=false ;;
-    *) echo "usage: $0 [--no-fetch | --check]" >&2; exit 2 ;;
+    --plan|--plan=*)
+      if [ "$1" = --plan ]; then [ "$#" -ge 2 ] || usage; p=$2; shift; else p=${1#--plan=}; fi
+      # A path from the repository's root; one that ends in / is a directory.
+      while [ "${p#./}" != "$p" ]; do p=${p#./}; done
+      case "$p" in
+        ""|-*|/*|.|..|../*|*/../*|*/..|*$'\n'*) echo "parallel-sessions: --plan takes a path from the repository's root" >&2; exit 2 ;;
+      esac
+      plan+=("$p") ;;
+    *) usage ;;
   esac
+  shift
 done
+# --check is what the gate runs: it has no plan to compare.
+[ "$mode" = check ] && [ "${#plan[@]}" -gt 0 ] && usage
 
 # --check speaks only when it has a finding: every other way out is silent.
 bye() { [ "$mode" = check ] || echo "parallel-sessions: $1"; exit 0; }
 count() { wc -l < "$1" | tr -d ' '; }
 sorted() { LC_ALL=C sort -u; }
+# comm reads lists sorted in the C order, so it compares in that order too.
+comm() { LC_ALL=C command comm "$@"; }
 # The first names of a list, on one line.
 names() { awk 'NR <= 8 { printf "%s%s", (NR > 1 ? ", " : ""), $0 } END { if (NR > 8) printf " … and %d more", NR - 8 }' "$1"; }
 # A path as git recorded it, without the control characters a directory name may hold.
@@ -90,6 +111,19 @@ git diff --no-renames --name-only "$fork" HEAD 2>/dev/null | sorted > "$tmp/comm
 cat "$tmp/committed" "$tmp/pending" | sorted > "$tmp/mine"
 git diff --no-renames --name-only "$fork" "$base" 2>/dev/null | sorted > "$tmp/base"
 comm -12 "$tmp/mine" "$tmp/base" > "$tmp/stale"
+
+# What this branch plans to change (--plan), one path a line; an existing
+# directory given without its trailing slash is still a directory. The plan is
+# compared with file names as they are, not as git quotes them by default
+# (core.quotePath): a name with a character outside ASCII matches too.
+for p in ${plan[@]+"${plan[@]}"}; do
+  case "$p" in */) ;; *) [ -d "$p" ] && p="$p/" ;; esac
+  printf '%s\n' "$p"
+done | sorted > "$tmp/plan"
+if [ -s "$tmp/plan" ]; then
+  { git -c core.quotePath=false diff --no-renames --name-only "$fork" HEAD; git -c core.quotePath=false diff --no-renames --name-only HEAD
+    git -c core.quotePath=false ls-files --others --exclude-standard; } 2>/dev/null | sorted > "$tmp/mine-raw"
+fi
 stale=$(count "$tmp/stale")
 
 # How to catch up. A rebase rewrites the commits of the branch, so it is for
@@ -133,6 +167,7 @@ elif [ "$behind" -gt 0 ]; then
 else
   printf '  up to date with %s\n' "$base_name"
 fi
+[ -s "$tmp/plan" ] && printf 'its plan, compared with the other branches below: %s\n' "$(printable "$(names "$tmp/plan")")"
 if [ "$base" != "refs/heads/$default" ] && git rev-parse -q --verify "refs/heads/$default" >/dev/null 2>&1; then
   lag=$(git rev-list --count "refs/heads/$default..$base")
   [ "$lag" -gt 0 ] && printf 'the local %s is %s commit(s) behind %s: a branch or a worktree cut from it starts that far behind\n' "$default" "$lag" "$base_name"
@@ -202,6 +237,19 @@ sibling() { # $1 what follows the name (a worktree's path), $2 the ref of its br
       fi
       [ -s "$tmp/unseen" ] && printf '      your changes to %s of them are not committed, and no forecast covers them: %s\n' "$(count "$tmp/unseen")" "$(names "$tmp/unseen")"
     fi
+    # Its files that this branch plans to change and does not change yet, every one of them: the
+    # user decides on that list. No forecast covers them.
+    if [ -s "$tmp/plan" ]; then
+      git -c core.quotePath=false diff --no-renames --name-only "$sfork" "$ref" 2>/dev/null </dev/null \
+        | awk 'NR == FNR { if (substr($0, length($0)) == "/") dir[$0] = 1; else file[$0] = 1; next }
+               ($0 in file) { print; next }
+               { for (d in dir) if (index($0, d) == 1) { print; next } }' "$tmp/plan" - \
+        | sorted | comm -23 - "$tmp/mine-raw" > "$tmp/planned"
+      if [ -s "$tmp/planned" ]; then
+        printf '      %s of its file(s) in what this branch plans to change:\n' "$(count "$tmp/planned")"
+        while IFS= read -r f; do printf '        %s\n' "$(printable "$f")"; done < "$tmp/planned"
+      fi
+    fi
   } >> "$held"
 }
 
@@ -255,10 +303,13 @@ fi
 [ "$detached" -gt 0 ] && printf '%s other worktree(s) on a detached HEAD: not compared\n' "$detached"
 if [ -s "$tmp/pheld" ]; then
   shown=10
-  total=$(grep -c '^  [^ ]' "$tmp/pheld")
   printf '\nbranches pushed to %s with work of their own, no worktree here — another machine, a session in the cloud, or nobody now:\n' "$remote"
-  awk -v max="$shown" '/^  [^ ]/ { n++ } n <= max' "$tmp/pheld"
-  [ "$total" -gt "$shown" ] && printf '  … and %s more, older\n' "$((total - shown))"
+  # Past the first ten, a branch that holds files of the plan is still shown: the plan is what the user decides on.
+  awk -v max="$shown" '
+    function flush() { if (block != "" && (n <= max || block ~ /\n      [0-9]+ of its file\(s\) in what this branch plans to change:/)) { printf "%s", block; kept++ } block = "" }
+    /^  [^ ]/ { flush(); n++ }
+    { block = block $0 "\n" }
+    END { flush(); if (n > kept) printf "  … and %d more, older\n", n - kept }' "$tmp/pheld"
 fi
 if [ -s "$tmp/pidle" ]; then
   sed -E 's/^  ([^,]*),.*/\1/' "$tmp/pidle" > "$tmp/pidle-names"
