@@ -13,8 +13,12 @@
 #         app changed up to the head. A run on an earlier commit stays good
 #         while what came later leaves the app alone. A line that is not a
 #         run — an open point (the session had no device), not run, skipped —
-#         is covered by a `Derogation: device run …` line of the section,
-#         one per line, with a reason that is not a placeholder. A line that
+#         is covered by a line of the section in the kit's dated form,
+#         `Derogation: device run — <reason> — review by YYYY-MM-DD`, one per
+#         line, with a reason that is not a placeholder and a day that exists
+#         at most a year ahead. A date already past still covers the line,
+#         with a note: the gate does not turn red on a calendar date. A
+#         derogation with no date, or one further ahead, covers nothing. A line that
 #         says the run is pending, or that it failed (fail, red, KO), is not
 #         a run either, whatever commit it names. Lines inside a code fence
 #         are examples, not records. A derogation for the device run may not
@@ -126,12 +130,30 @@ fi
 n=$(printf '%s\n' "$runs" | grep -c . || true)
 ok "AV-1: the review record has $n \`Device run:\` line(s) for $touched changed path(s) of the client app"
 
-# A derogation for the device run: `Derogation:` then `device run`, then a
-# reason that is not a placeholder (RR-2's, and a TODO left in).
+# A derogation for the device run: `Derogation:` then `device run`, then
+# ` — <reason> — review by YYYY-MM-DD`, the reason not a placeholder (RR-2's,
+# and a TODO left in), the date one review_date reads as ok or past.
 placeholder='^[^a-z0-9]*(none|n/?a|no|nil|tbd|todo(\(harness\))?)?[^a-z0-9]*$'
 dero_re="${lead}derogation(\\*\\*)?:(\\*\\*)?[[:space:]]*device run"
-derogations=$(printf '%s\n' "$section" | grep -E "$dero_re" \
-  | sed -E 's/.*device run//' | grep -v -c -E "$placeholder" || true)
+dated_re='^[[:space:]]+—[[:space:]]+(.*[^[:space:]])[[:space:]]+—[[:space:]]+review by ([0-9]{4}-[0-9]{2}-[0-9]{2})[[:space:]]*$'
+derogations=0 undated=0 lapsed=0
+while IFS= read -r d; do
+  [ -n "$d" ] || continue
+  # After the first `device run` (the section is lower case): the reason may
+  # name it again.
+  rest=${d#*device run}
+  if [[ $rest =~ $dated_re ]] && ! grep -q -E "$placeholder" <<< "${BASH_REMATCH[1]}"; then
+    case "$(review_date "${BASH_REMATCH[2]}")" in
+      ok) derogations=$((derogations + 1)) ;;
+      past) derogations=$((derogations + 1)); lapsed=$((lapsed + 1)) ;;
+      *) undated=$((undated + 1)) ;;
+    esac
+  else
+    undated=$((undated + 1))
+  fi
+done <<EOF
+$(printf '%s\n' "$section" | grep -E "$dero_re" || true)
+EOF
 # A line that says the run did not happen, or did not pass: never a run,
 # whatever commit it names. RR-2's words (a curly apostrophe too), and those
 # of a run left for later or a result that failed.
@@ -179,8 +201,10 @@ problems=""
 [ "$others" -le "$all_dero" ] || [ "$others" -gt "$total_dero" ] || problems="$problems; $others review pass(es) marked not run and $all_dero \`Derogation:\` line(s) for anything but the device run: a derogation for the device run does not cover a skipped pass"
 [ "$notrun" -le "$derogations" ] || problems="$problems; $notrun line(s) that are no run of a commit of the head's history (an open point, not run, pending, failed, no commit named), $derogations \`Derogation:\` line(s) naming the device run: the owner runs the app and the line names the commit, or the owner grants a derogation"
 [ "$stale" -eq 0 ] || problems="$problems; $stale run(s) on a commit after which the client app changed again: run it again on the head"
+[ "$undated" -eq 0 ] || [ "$notrun" -le "$derogations" ] || problems="$problems; $undated \`Derogation: device run\` line(s) not in the dated form, which cover nothing: write \`Derogation: device run — <reason> — review by YYYY-MM-DD\` with em dashes (—), a day at most a year ahead"
 if [ -z "$problems" ]; then
   ok "AV-2: $current current run(s), $notrun line(s) covered by a derogation"
+  [ "$lapsed" -eq 0 ] || note "AV-2: $lapsed derogation(s) for the device run with a review date already past: look at the device run again"
 else
   report AV-2 "${problems#; }"
 fi

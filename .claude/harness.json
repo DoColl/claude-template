@@ -63,7 +63,7 @@
     },
     "docs/conventions/local-gate.md": {
       "module": "core",
-      "sha256": "2df11fd25c893327f05b1e7fd6237276a025c6345dc5bda8f3a02dad9e3fd675"
+      "sha256": "83855ebd12dcb478dbb6cb4aaecd72722dfd37e2f93092493d90b02eb1f70e18"
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",
@@ -87,7 +87,11 @@
     },
     "scripts/guards.d/12-review-record.sh": {
       "module": "core",
-      "sha256": "9e4d9e1c66011866ad5145a209230e7ddde2a3c008703dcf40d7766423c2214c"
+      "sha256": "9bb8f5fbd94c1420185580f95613670f1a288be909f4d6bb2fb4f3dde8af642e"
+    },
+    "scripts/guards.d/13-derogation-dates.sh": {
+      "module": "core",
+      "sha256": "b3029f963dc72b2a667984f08b032e7aee6139966c84555c4083f8834ec59a92"
     },
     "scripts/guards.d/50-project.sh": {
       "module": "core",
@@ -103,7 +107,7 @@
     },
     "scripts/guards.d/_lib.sh": {
       "module": "core",
-      "sha256": "5e323994876a26cb9f44d259d4b1118dafd3f81608d7411418713fd4ec16f013"
+      "sha256": "a79aa3b2754de22ba918836b9eebb1f914134966386689067149afc753b08371"
     },
     "scripts/security-checks.sh": {
       "module": "core",
@@ -155,7 +159,7 @@
     },
     "docs/conventions/github-actions-rules.md": {
       "module": "ci-security",
-      "sha256": "fd986441d0cc6bc2c2cf9358672969af31eb180dbf45bfd3a4211b84bcf59c53"
+      "sha256": "cb93df9560685fcdaff3050d04c5ff284769a5e9ac8bd963bf30c45992e3eeff"
     },
     "docs/conventions/security-workflow.md": {
       "module": "ci-security",
@@ -183,7 +187,7 @@
     },
     "scripts/guards.d/30-github-actions.sh": {
       "module": "ci-security",
-      "sha256": "1275d1cf2e40aa3e2dc7bb84a3377de57bd83a145d7e57c56997623cd1a89eae"
+      "sha256": "14c0168528bec94d7c6740faf58876b14c49a760114eaaff8ac72c86fc39fa2f"
     },
     ".github/workflows/pr-lifecycle-approval.yml": {
       "module": "pr-lifecycle",
@@ -267,7 +271,7 @@
     },
     "docs/conventions/eco-design.md": {
       "module": "eco-design",
-      "sha256": "b87ab20c6164b998a0e259e0f02beb5eca4dcea4f9a19dba0f85373645dd5f67"
+      "sha256": "13fcda339abdc78ab14273fc20fdc95d19d7dc6c7827895a0c0b049a5ce0b33f"
     },
     "scripts/eco-design-audit.mjs": {
       "module": "eco-design",
@@ -283,7 +287,7 @@
     },
     "scripts/guards.d/49-eco-design.sh": {
       "module": "eco-design",
-      "sha256": "87c70df1844980c458c69d5afe968a3dbb40be18e3eeeb41966fd8ae69b4d5f4"
+      "sha256": "efc06e50c7cc6a7568600a057cea5c2a39a3d824fc1c85df713883bdfd16fed7"
     }
   },
   "fragments": [

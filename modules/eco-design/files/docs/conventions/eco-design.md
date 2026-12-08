@@ -55,7 +55,7 @@ Start advisory, read a few runs, record the decisions the team takes, then raise
 
 Two files of green-claude's own format, at the repository root, read by its audit:
 
-- `.green-claude/decisions.md` — a line `ECO-CONT-01  docs/index.html  ACCEPTED  <reason>` silences one rule for one file; `TODO` in place of `ACCEPTED` keeps the finding visible. The rest of the file is free prose.
+- `.green-claude/decisions.md` — a line `ECO-CONT-01  docs/index.html  ACCEPTED  <reason> — review by YYYY-MM-DD` silences one rule for one file, until someone looks at it again on that day (ED-4: a day at most a year ahead; the audit reads the line up to `ACCEPTED` and ignores the rest); `TODO` in place of `ACCEPTED` keeps the finding visible. The rest of the file is free prose.
 - `.green-claude/ignore` — one extended regular expression per line, matched against paths: what is out of scope (test fixtures, rule catalogues, generated code).
 
 Both silence findings, so both are derogations: tracked, changed in a reviewed pull request, a reason on every line, accepted by a person. A session may propose a line; it does not add one on its own. The summary says when a pull request edits either file.
@@ -106,6 +106,7 @@ If one of these does not hold, this page is wrong for the version in use: correc
 
 - **ED-1** — `scripts/eco-design.config.json` names a repository (`owner/name`), a full 40-character commit and a `fail_on` among none, low, medium and high.
 - **ED-2** — `node --test scripts/eco-design-audit.test.mjs` passes.
+- **ED-4** — each line of `.green-claude/decisions.md` the audit reads as `ACCEPTED` ends with `review by YYYY-MM-DD`, a day that exists at most a year ahead. A date past is a note, never a failure.
 - **ED-3** — `.github/workflows/eco-design.yml` keeps `pull_request` and `workflow_dispatch` as its only triggers and `contents: read` as its one permission under `permissions: {}`, reads no secret, and its checkout keeps no credential.
 
 Nothing checks that a finding was read, or who wrote a line of `.green-claude/decisions.md`: that is the review of the pull request.
