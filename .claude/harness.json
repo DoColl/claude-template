@@ -67,11 +67,11 @@
     },
     "docs/conventions/local-gate.md": {
       "module": "core",
-      "sha256": "2df11fd25c893327f05b1e7fd6237276a025c6345dc5bda8f3a02dad9e3fd675"
+      "sha256": "83855ebd12dcb478dbb6cb4aaecd72722dfd37e2f93092493d90b02eb1f70e18"
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",
-      "sha256": "60e0b22b0b65d2769556332165647005ab3506a6815af13846430c3e21dba499"
+      "sha256": "08347ebfd973208f10ac6d75ded32d0643d9b1100def09f4a84bb140127bc9d5"
     },
     "docs/conventions/session-cost.md": {
       "module": "core",
@@ -91,7 +91,11 @@
     },
     "scripts/guards.d/12-review-record.sh": {
       "module": "core",
-      "sha256": "9e4d9e1c66011866ad5145a209230e7ddde2a3c008703dcf40d7766423c2214c"
+      "sha256": "8dda986f7d0d0b0cb53f63ba55cce5b943298f51eaa2fb1abd2e71db9ffd3557"
+    },
+    "scripts/guards.d/13-derogation-dates.sh": {
+      "module": "core",
+      "sha256": "b3029f963dc72b2a667984f08b032e7aee6139966c84555c4083f8834ec59a92"
     },
     "scripts/guards.d/50-project.sh": {
       "module": "core",
@@ -107,7 +111,7 @@
     },
     "scripts/guards.d/_lib.sh": {
       "module": "core",
-      "sha256": "5e323994876a26cb9f44d259d4b1118dafd3f81608d7411418713fd4ec16f013"
+      "sha256": "a79aa3b2754de22ba918836b9eebb1f914134966386689067149afc753b08371"
     },
     "scripts/security-checks.sh": {
       "module": "core",
@@ -159,7 +163,7 @@
     },
     "docs/conventions/github-actions-rules.md": {
       "module": "ci-security",
-      "sha256": "fd986441d0cc6bc2c2cf9358672969af31eb180dbf45bfd3a4211b84bcf59c53"
+      "sha256": "cb93df9560685fcdaff3050d04c5ff284769a5e9ac8bd963bf30c45992e3eeff"
     },
     "docs/conventions/security-workflow.md": {
       "module": "ci-security",
@@ -187,7 +191,7 @@
     },
     "scripts/guards.d/30-github-actions.sh": {
       "module": "ci-security",
-      "sha256": "1275d1cf2e40aa3e2dc7bb84a3377de57bd83a145d7e57c56997623cd1a89eae"
+      "sha256": "14c0168528bec94d7c6740faf58876b14c49a760114eaaff8ac72c86fc39fa2f"
     },
     ".github/rulesets/release-tags.json": {
       "module": "release",
@@ -223,7 +227,7 @@
     },
     "docs/conventions/pr-lifecycle.md": {
       "module": "pr-lifecycle",
-      "sha256": "1e6e6559876126daa11f3cf5c4878e329f461bfcbb155cd2c584ed84b1a3e836"
+      "sha256": "28ed6f535d132d4f6c240cb83892cdc4c95591005b15a9dc69267615704db02d"
     },
     "scripts/dependabot-majors.json": {
       "module": "pr-lifecycle",
@@ -239,11 +243,11 @@
     },
     "scripts/pr-lifecycle.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "1dfc17d48e5b511fb38b944ca868ef66c0348d2bd0c64015aaabf86a677add5f"
+      "sha256": "6363c5e6013423ad02eab4f46376650ec696a33e6ec74b2220c3343ffe9ca43a"
     },
     "scripts/pr-lifecycle.test.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "32991e416dd7f4d7263ab96cc006a6b6abfef7f791898ac39a771a547cc150b0"
+      "sha256": "9b7894db6cf3bcbdd46b10dfe8f89fdea4d8faf19faa4e2ad348d294882322a0"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",
@@ -251,7 +255,7 @@
     },
     "docs/conventions/weekly-digest.md": {
       "module": "weekly-digest",
-      "sha256": "942d38e593932d7fb4df0eab57b22d5c7fc37d14b5e2743b6161b7c86a193284"
+      "sha256": "39a1fbf0559148b2f9bc20f7dee20031b734fe548081c93792a5d2126c88dbf3"
     },
     "scripts/guards.d/42-weekly-digest.sh": {
       "module": "weekly-digest",
@@ -263,11 +267,11 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "4182a5d972de16235df6f0da6beff2ca8842568cc1407f82f8b1ced174573106"
+      "sha256": "6aeb2c07520071e8bd50a053d5bf51bcba7590e08f1ec8122a17229bfe0c7b18"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "3b61e0ff61b801919cf01dac9c3eb66605cfdac7a7ce59b872ad856c1d271647"
+      "sha256": "de5d4722ab0f5ef4dbb0a1bdd3ad06234457d545c4dd18af3e6154672893734d"
     },
     ".claude/rules/openspec.md": {
       "module": "openspec",
@@ -295,7 +299,7 @@
     },
     "docs/conventions/eco-design.md": {
       "module": "eco-design",
-      "sha256": "b87ab20c6164b998a0e259e0f02beb5eca4dcea4f9a19dba0f85373645dd5f67"
+      "sha256": "13fcda339abdc78ab14273fc20fdc95d19d7dc6c7827895a0c0b049a5ce0b33f"
     },
     "scripts/eco-design-audit.mjs": {
       "module": "eco-design",
@@ -311,7 +315,7 @@
     },
     "scripts/guards.d/49-eco-design.sh": {
       "module": "eco-design",
-      "sha256": "87c70df1844980c458c69d5afe968a3dbb40be18e3eeeb41966fd8ae69b4d5f4"
+      "sha256": "efc06e50c7cc6a7568600a057cea5c2a39a3d824fc1c85df713883bdfd16fed7"
     }
   },
   "fragments": [

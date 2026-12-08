@@ -291,6 +291,7 @@ test('PR reasons without a CI workflow: no run is expected, age and conflicts on
 test('deadline parsing', () => {
   assert.equal(parseDeadline('x\nDue: 2030-03-07\n').toISOString().slice(0, 10), '2030-03-07');
   assert.equal(parseDeadline('due:2030-01-02').toISOString().slice(0, 10), '2030-01-02');
+  assert.equal(parseDeadline('Due: 2030-02-30'), null, 'a day that does not exist is no day');
   assert.equal(parseDeadline('DUE :  2030-01-02').toISOString().slice(0, 10), '2030-01-02');
   assert.equal(parseDeadline('overdue: 2030-01-02'), null, 'a word that merely ends in "due" is not the marker');
   assert.equal(parseDeadline('Due: soon'), null);
@@ -418,7 +419,7 @@ test('Dependabot major derogations: due, overdue, unreadable', () => inTmp((dir)
   assert.deepEqual(loadMajors(dir), { error: 'not valid JSON' });
   writeFileSync(join(dir, MAJORS), '{}');
   assert.deepEqual(loadMajors(dir), { error: 'no `derogations` list' });
-  const g = (o) => ({ ecosystem: 'npm_and_yarn', dependency: 'lib-b', directory: '/api', reason: 'r', review_by: '2030-09-01', ...o });
+  const g = (o) => ({ ecosystem: 'npm_and_yarn', dependency: 'lib-b', directory: '/api', reason: 'r', review_by: '2030-09-01', issue: 12, ...o });
   writeFileSync(join(dir, MAJORS), JSON.stringify({ derogations: [g(), g({ dependency: 'x', directory: undefined })] }));
   assert.equal(loadMajors(dir).derogations.length, 2);
   assert.deepEqual(majorLines(loadMajors(dir), now), [], 'nothing due');
@@ -426,10 +427,22 @@ test('Dependabot major derogations: due, overdue, unreadable', () => inTmp((dir)
   assert.match(majorLines({ derogations: [g({ directory: undefined, review_by: '2030-03-31' })] }, now)[0], /derogation of lib-b \(npm_and_yarn, \/\): review due 2030-03-31/);
   assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-04-01' })] }, now), [], 'beyond 30 days');
   assert.match(majorLines({ derogations: [g({ review_by: '2030-02-30' })] }, now)[0], /no review date/, 'a date that does not exist');
+  const due = (number, day) => ({ number, body: `Follow-up.\n\nDue: ${day}\n` });
+  assert.deepEqual(majorLines({ derogations: [g()] }, now, [due(12, '2030-09-01')]), [], 'its follow-up is open and due the same day');
+  assert.match(majorLines({ derogations: [g()] }, now, [])[0], /derogation of lib-b \(npm_and_yarn, \/api\): its follow-up #12 is not an open issue labelled `deadline`/);
+  assert.match(majorLines({ derogations: [g()] }, now, [due(12, '2030-08-01')])[0], /its follow-up #12 is due 2030-08-01, the derogation 2030-09-01/);
+  assert.match(majorLines({ derogations: [g()] }, now, [{ number: 12, body: 'no date' }])[0], /its follow-up #12 is due on no day/);
+  assert.match(majorLines({ derogations: [g({ issue: undefined })] }, now, [])[0], /no follow-up issue — run the gate/);
+  assert.deepEqual(majorLines({ derogations: [g()] }, now, null), [], 'deadlines not listed: nothing said about the follow-up');
+  assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-03-20' })] }, now, [due(12, '2030-03-20')]), ['- [ ] derogation of lib-b (npm_and_yarn, /api): review due 2030-03-20'], 'due within 30 days with its follow-up in place: listed once, Deadlines lists it from 7 days');
+  assert.match(majorLines({ derogations: [g()] }, now, [due(12, '2030-09-31')])[0], /due on no day/, 'a Due: day that does not exist');
+  assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-02-30' })] }, now, [due(12, '2030-02-28')]).length, 1, 'no review date: one line, not two');
   assert.match(majorLines({ error: 'not valid JSON' }, now)[0], /cannot be read \(not valid JSON\): every Dependabot major waits/);
   assert.doesNotMatch(majorLines({ derogations: [g({ dependency: '@scope/`x`', review_by: '2030-02-01' })] }, now)[0], /`x`|@scope/, 'no mention, no code span opened');
-  const d = buildDigest({ now, prs: [], alerts: [], deadlines: [], schedules: [], mainCi: null, ...res, majors: { derogations: [g({ review_by: '2030-02-01' })] } });
-  assert.equal(d.count, 1);
+  const d = buildDigest({ now, prs: [], alerts: [], deadlines: [due(12, '2030-02-01')], schedules: [], mainCi: null, ...res, majors: { derogations: [g({ review_by: '2030-02-01' })] } });
+  assert.equal(d.count, 2, 'the follow-up overdue in Deadlines, the derogation in its section');
+  const bad = buildDigest({ now, prs: [], alerts: [], deadlines: [{ number: 20, title: 't', body: 'Due: 2030-02-30' }], schedules: [], mainCi: null, ...res });
+  assert.match(bad.markdown, /#20 t — its `Due:` day does not exist/);
   assert.match(d.markdown, /### Dependabot major derogations \(1\)/);
 }));
 

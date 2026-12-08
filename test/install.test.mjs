@@ -1808,7 +1808,7 @@ test("pr-lifecycle: broken copies of its workflows, settings the workflows contr
   assert.match(output(laneOn), /PL-6: \.github\/dependabot\.yml has 1 update entr\(ies\) and 0 cooldown/, "a missing cooldown is a note");
   const M = "scripts/dependabot-majors.json";
   assert.match(output(r0), /PL-7: no Dependabot major derogation/, "the derogations as shipped");
-  const lapsed = guard({ [M]: JSON.stringify({ derogations: [{ ecosystem: "npm_and_yarn", dependency: "lib-b", reason: "the only fix", review_by: "2020-01-01" }] }) });
+  const lapsed = guard({ [M]: JSON.stringify({ derogations: [{ ecosystem: "npm_and_yarn", dependency: "lib-b", reason: "the only fix", review_by: "2020-01-01", issue: 7 }] }) });
   assert.equal(lapsed.status, 0, `a lapsed derogation is a note, never a failure\n${output(lapsed)}`);
   assert.match(output(lapsed), /PL-7: the derogation of lib-b \(npm_and_yarn, \/\) was due for review on 2020-01-01/);
   for (const [what, id, files] of [
@@ -1827,12 +1827,89 @@ test("pr-lifecycle: broken copies of its workflows, settings the workflows contr
     ["the Dependabot lane with version updates on indirect dependencies", "PL-6", { [C]: once(config, "    dependabot: false,", "    dependabot: true,"), ".github/dependabot.yml": "version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    schedule: { interval: weekly }\n    cooldown: { default-days: 7 }\n    allow:\n      - dependency-type: all\n" }],
     ["a derogation file that is not JSON", "PL-7", { "scripts/dependabot-majors.json": "{ derogations: [] }" }],
     ["a derogation without a reason", "PL-7", { "scripts/dependabot-majors.json": JSON.stringify({ derogations: [{ ecosystem: "npm_and_yarn", dependency: "lib-b", review_by: "2020-01-01" }] }) }],
-    ["a derogation reviewed in ten years", "PL-7", { "scripts/dependabot-majors.json": JSON.stringify({ derogations: [{ ecosystem: "npm_and_yarn", dependency: "lib-b", reason: "r", review_by: "2099-01-01" }] }) }],
+    ["a derogation reviewed in ten years", "PL-7", { "scripts/dependabot-majors.json": JSON.stringify({ derogations: [{ ecosystem: "npm_and_yarn", dependency: "lib-b", reason: "r", review_by: "2099-01-01", issue: 7 }] }) }],
+    ["a derogation with no follow-up issue", "PL-7", { "scripts/dependabot-majors.json": JSON.stringify({ derogations: [{ ecosystem: "npm_and_yarn", dependency: "lib-b", reason: "r", review_by: "2027-01-01" }] }) }],
     ["the Dependabot lane beside a dependabot.yaml", "PL-6", { [C]: once(config, "    dependabot: false,", "    dependabot: true,"), ".github/dependabot.yaml": "version: 2\n" }],
   ]) {
     const r = guard(files);
     assert.equal(r.status, 1, `${what}: the guard passes\n${output(r)}`);
     assert.match(output(r), new RegExp(`FAIL  ${id}: `), `${what}: ${id} is the one that fails\n${output(r)}`);
+  }
+});
+
+// Every derogation the kit reads is dated: `review by YYYY-MM-DD`, a day that exists at most a year ahead; a date past
+// is a note, never a failure. DD-1 (core), GA-3 (ci-security), ED-4 (eco-design), one review_date in _lib.sh.
+test("DD-1, GA-3, ED-4: a derogation without a review date, or one more than a year ahead, turns its guard red", () => {
+  const pristine = tmp();
+  install(pristine, ["ci-security", "eco-design"]);
+  const guard = (script, files) => {
+    const dir = tmp();
+    fs.cpSync(pristine, dir, { recursive: true });
+    for (const [rel, text] of Object.entries(files)) write(dir, rel, text);
+    return run(dir, "bash", [`scripts/guards.d/${script}`], { env: { ...ENV, CI: "", HARNESS_OFFLINE: "true", HARNESS_TODAY: "2026-12-08" } });
+  };
+  const sr = read(pristine, "SECURITY_REVIEW.md");
+  const zz = read(pristine, ".github/zizmor.yml");
+  const dz = (items) => `${zz}  dangerous-triggers:\n    ignore:\n${items.map((i) => `      ${i}\n`).join("")}`;
+  const cases = [
+    ["13-derogation-dates.sh", {}, true, /DD-1: 0 open derogation/, "the catalogue as shipped"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW.md": `${sr}| M2 | not now | owner | 2027-06-01 |\n` }, true, /DD-1: 1 open derogation/, "a dated row"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW.md": `${sr}| M2 | not now | owner | 2020-06-01 |\n` }, true, /note.*DD-1: .*M2: review date 2020-06-01 is past/, "a date past is a note"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW.md": `${sr}| M2 | not now | owner | next quarter |\n` }, false, /DD-1: .*\(M2\): the Review by cell is not/, "no date"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW.md": `${sr}| M2 | not now | owner | 2027-12-09 |\n` }, false, /more than a year ahead/, "a day past the year"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_2027-01.md": "## Derogations\n\n| ID | Reason | Decided by | Review by |\n|---|---|---|---|\n| H1 | r | o | 2027-02-30 |\n" }, false, /SECURITY_REVIEW_2027-01\.md line 5 \(H1\)/, "a later round, a day that does not exist"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW.md": `${sr}| M2 | not now | owner | never |\n`.replace(/\n/g, "\r\n") }, false, /DD-1: .*\(M2\): the Review by cell is not/, "CRLF line endings"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW.md": `${sr}|  | not now | owner | 2027-06-01 |\n` }, true, /DD-1: 1 open derogation/, "an empty ID cell keeps the date in its place"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_round 2.md": "## Derogations\n\n| ID | Reason | Decided by | Review by |\n|---|---|---|---|\n| H1 | r | o | later |\n" }, false, /SECURITY_REVIEW_round\?2\.md line 5 \(H1\)/, "a round file with a space in its name, shown in plain characters"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_::error::x.md": "## Derogations\n\n| ID | Review by |\n|---|---|\n| H1 | later |\n" }, false, /SECURITY_REVIEW_\?\?error\?\?x\.md line 5/, "a file name never reaches the log as a workflow command"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n\nID | Review by\n---|---\nH1 | later\n" }, false, /SECURITY_REVIEW_b\.md line 5 \(H1\)/, "rows without a leading pipe"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "### derogations ###\n\n| ID | Review by |\n|---|---|\n| H1 | later |\n" }, false, /line 5 \(H1\)/, "another level, case and closing hashes"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "Derogations\n-----------\n\n| ID | Review by |\n|---|---|\n| H1 | later |\n" }, false, /line 6 \(H1\)/, "an underlined heading"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n\n| ID | Review by |\n|---|---|\n| `<!--` | 2027-06-01 |\n| H1 | later |\n" }, false, /line 6 \(H1\)/, "a comment opener inside a row hides nothing"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n\n| ID | Review by |\n|---|---|\n### Notes\n| ID | Review by |\n|---|---|\n| H1 | later |\n" }, false, /line 8 \(H1\)/, "a lower heading stays in the section"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n<!--\n| X9 | example | later |\n-->\n| ID | Review by |\n|---|---|\n| H1 | 2027-06-01 |\n" }, true, /DD-1: 1 open derogation/, "an example in a comment is not a record"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n\n```sh\n# a comment\n<!--\n```\n\n| ID | Review by |\n|---|---|\n| H1 | later |\n" }, false, /line 10 \(H1\)/, "a code block hides neither a heading nor a comment opener"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n\n```\n| ID | Review by |\n|---|---|\n| H1 | later |\n" }, false, /never closed/, "a code block left open"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n\n<!-- draft\n| ID | Review by |\n|---|---|\n| H1 | later |\n" }, false, /never closed/, "a comment left open"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n\nNote: a | b\n\n| ID | Review by |\n|---|---|\n| H1 | 2027-06-01 |\n" }, true, /DD-1: 1 open derogation/, "a line of prose with a pipe is not a row"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n\n| ID | Review by |\n|---|---|\n<!-- x --> | H1 | later |\n" }, false, /line 5 \(H1\)/, "a row after a comment closed on its line"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW_b.md": "## Derogations\n\n| ID | Review by |\n|---|---|\n| H0 | 2027-06-01 |\r| H1 | later |\n" }, false, /a line break other than LF or CRLF/, "a lone CR"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW.md": `${sr}| M2 | not now | owner | Closed 2026-12-06: fixed in PR 9 |\n| M3 | r | o | 2027-06-01: a live run, or reopen |\n` }, true, /DD-1: 1 open derogation.*\(1 closed\)/, "a closed row is history; a note may follow the day"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW.md": `${sr}| M2 | not now | owner | 2027-06-011 |\n` }, false, /DD-1: .*\(M2\): the Review by cell is not/, "a day with a digit after it"],
+    ["13-derogation-dates.sh", { "SECURITY_REVIEW.md": `${sr}| M2 | not now | owner | Closedish |\n` }, false, /DD-1: .*\(M2\): the Review by cell is not/, "a word that starts like Closed"],
+    ["30-github-actions.sh", {}, true, /GA-3: 0 zizmor triage/, "zizmor.yml as shipped"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": dz(["# why — bounded by the default branch", "- a.yml:8 # bounded — review by 2027-06-01"]) }, true, /GA-3: 1 zizmor triage decision/, "a dated ignore"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": dz(["# why — review by 2027-06-01", "- a.yml:8"]) }, false, /GA-3: .*line \d+: no `# … review by/, "the date on the comment above, not on the item"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": dz(["- a.yml:8 # review by 2030-01-01"]) }, false, /GA-3: .*more than a year ahead/, "a date too far"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  dangerous-triggers:\n    ignore:\n    - a.yml:8\n  artipacked:\n    ignore:\n    - b.yml:3 # review by 2027-06-01\n` }, false, /GA-3: .*line \d+: no `# … review by/, "an indentless sequence"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  excessive-permissions:\n    ignore: [a.yml:3]\n` }, false, /GA-3: .*YAML form this check does not read \(flow/, "a flow list"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  artipacked:\n    disable: true\n` }, false, /GA-3: .*no `# … review by/, "a rule disabled with no date"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": dz(["- a.yml:8 # review by 2026-01-01"]) }, true, /note.*GA-3: .*2026-01-01 is past/, "a date past is a note"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  artipacked:\n    disable: false\n` }, true, /GA-3: 0 zizmor triage/, "a rule left on"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  artipacked:\n    Ignore:\n      - a.yml:8\n` }, false, /GA-3: .*no `# … review by/, "a key in another case"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  artipacked: &x\n    ignore:\n      - a.yml:8 # review by 2027-06-01\n` }, false, /GA-3: .*YAML form this check does not read/, "an anchor"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  artipacked:\n    ignore: !!seq\n      - a.yml:8\n` }, false, /GA-3: /, "a tag"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  artipacked:\n    disable: |\n      true\n` }, false, /GA-3: .*YAML form this check does not read/, "a block scalar"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  artipacked:\n    ignore:\n\t- a.yml:8\n` }, false, /GA-3: .*YAML form this check does not read/, "a tab"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": dz([`- "a.yml:8" # review by 2027-06-01`, `- 'b.yml:3' # why — review by 2027-06-01`]) }, true, /GA-3: 2 zizmor triage decision/, "quoted items with their date"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": dz([`- "a.yml:8 # review by 2027-06-01"`]) }, false, /GA-3: .*no `# … review by/, "a date inside the quotes is no comment"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": dz(["- a.yml:8#x review by 2027-06-01"]) }, false, /GA-3: .*no `# … review by/, "a # with no space before it is no comment"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  artipacked:\n    "ignore":\n      - a.yml:8\n` }, false, /GA-3: .*YAML form this check does not read/, "a quoted ignore key"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `---\n${zz}` }, true, /GA-3: 0 zizmor triage/, "a leading document marker"],
+    ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}---\nrules:\n  artipacked:\n    disable: true\n` }, false, /GA-3: .*YAML form this check does not read/, "a second document"],
+    ...["\r", "\u0085", "\u2028", "\u2029"].map((b) => ["30-github-actions.sh", { ".github/zizmor.yml": `${zz}  # note${b}  dangerous-triggers:${b}    ignore:${b}      - w.yml\n` }, false, /GA-3: .*a line break other than LF or CRLF/, `a YAML line break awk does not see (U+${b.charCodeAt(0).toString(16)})`]),
+    ["30-github-actions.sh", { ".github/zizmor.yml": zz.replace(/\n/g, "\r\n") }, true, /GA-3: 0 zizmor triage/, "CRLF line endings"],
+    ["49-eco-design.sh", {}, true, /ED-4: no \.green-claude\/decisions\.md/, "no decisions file"],
+    ["49-eco-design.sh", { ".green-claude/decisions.md": "# Decisions\n\nECO-CONT-01  docs/index.html  ACCEPTED  logo kept — review by 2027-06-01\nECO-SQL-01  q.sql  TODO  later\n" }, true, /ED-4: 1 ACCEPTED decision/, "a dated decision, a TODO left alone"],
+    ["49-eco-design.sh", { ".green-claude/decisions.md": "ECO-CONT-01  docs/index.html  ACCEPTED  logo kept\n" }, false, /ED-4: .*line 1: no `review by/, "an undated decision"],
+    ["49-eco-design.sh", { ".green-claude/decisions.md": "  ECO-CONT-01 a.html ACCEPTEDLY r — review by 2028-01-01\n" }, false, /ED-4: .*more than a year ahead/, "what the audit reads as ACCEPTED, read the same way"],
+    ["49-eco-design.sh", { ".green-claude/decisions.md": "ECO-CONT-01  a.html  ACCEPTED  r — review by 2026-01-01\n" }, true, /note.*ED-4: .*past/, "a date past is a note"],
+    ["49-eco-design.sh", { ".green-claude/decisions.md": "ECO-CONT-01\fa.html ACCEPTED r\n" }, false, /ED-4: .*line 1: no `review by/, "a form feed reads as a space"],
+  ];
+  for (const [script, files, pass, re, why] of cases) {
+    const r = guard(script, files);
+    if (pass) assert.notEqual(r.status, 1, `${why}\n${output(r)}`); else assert.equal(r.status, 1, `${why}\n${output(r)}`);
+    assert.match(output(r), re, `${why}\n${output(r)}`);
   }
 });
 
@@ -2307,6 +2384,18 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- /security-review: not run"), false, "an ogham space"],
     [rec("- Passes skipped: none"), false, "skipped: none is still the words: write that every pass ran"],
     [rec("- Tests: 120 passed, 2 skipped"), false, "a count with the words: write it otherwise"],
+    [rec("- /security-review: no"), false, "a review pass whose status only says no is a skipped pass"],
+    [rec("- /security-review:no"), false, "no space after the colon"],
+    [rec("- /security-review : pending"), false, "a space before the colon, pending"],
+    [rec("- /code-review: not done"), false, "not done"],
+    [rec("- /code-review: no run"), false, "no run"],
+    [rec("- /security-review: none"), true, "none reads as no findings"],
+    [rec("1. /code-review: n/a."), false, "a numbered item, n/a and a period"],
+    [rec("+ /security-review: -"), false, "a plus bullet and a dash"],
+    [rec("- /security-review: no findings"), true, "no findings is a pass that ran"],
+    [rec("- Findings: none"), true, "a line that names no review pass is not one"],
+    [rec("- Device run: n/a"), true, "the device run is AV's, not a review pass"],
+    [rec("- /security-review: no", "", "Derogation: /security-review — the owner's reason — review by 2027-01-10"), true, "a derogation covers it by name"],
     [rec("- the security pass is not running twice: done once"), true, "not running is not not run"],
     // "not required": the strict form only, in a plain record.
     [rec("- /security-review: not run, not required"), false, "not required without the strict form"],
@@ -2423,6 +2512,19 @@ test("RR-1..2: a pull request description without a current review record, or wi
   assert.equal(rr({ PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" }).status, 1, "a pull request with an empty description has no record");
   assert.equal(rr({ PR_BODY_FILE: path.join(dir, "missing.md") }).status, 1, "a named file that does not exist is an error");
   assert.equal(rr({ PR_HEAD_SHA: "zz", PR_BODY: good }).status, 1, "a head that is not a hash is an error");
+  // --print-section: the record for another guard, only when it reads as the owner sees it; nothing printed otherwise.
+  const sec = (body) => run(dir, "bash", ["scripts/guards.d/12-review-record.sh", "--print-section"], { env: { ...ENV, CI: "", GITHUB_ACTIONS: "", PR_BODY_FILE: "", PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "" } });
+  assert.equal(rr({ PR_BODY: "## Review record\n\nx\n", PR_HEAD_SHA: head, RR_SECTION: "print" }).stdout.includes("\nx\n"), false, "the mode is an argument, never read from the environment");
+  let p = sec("Intro.\n\n## Review record\n\nDevice run: on abc1234 pass\n");
+  assert.equal(p.status, 0, output(p)); assert.equal(p.stdout, "\nDevice run: on abc1234 pass\n", "the lines after the heading, nothing else");
+  for (const [body, why] of [["Intro\n\n<rp>\n\n## Review record\n\nx\n", "an rp left open above"], ["Intro\n\n<del>\n\n## Review record\n\nx\n", "a del left open above"], ["Intro <s>\n\n## Review record\n\nx\n", "an s left open on a line above"], ["Intro \\`<details>` text\n\n## Review record\n\nx\n", "an escaped backtick before a tag"], ["Intro `\\`<details>` text\n\n## Review record\n\nx\n", "a code span that holds a backslash, then a tag"]]) {
+    p = sec(body); assert.notEqual(p.status, 0, why); assert.equal(p.stdout, "", `${why}: nothing printed`);
+  }
+  p = sec("Tests: 3 skipped.\n\n## Review record\n\nx\n");
+  assert.equal(p.status, 0, `skip words above are RR-2's to report, they hide no line\n${output(p)}`);
+  for (const [body, why] of [["## Review record\n\n<!-- Device run: on abc1234 pass -->\n", "a comment in the record"], ["<details>\n\n## Review record\n\nx\n", "a folded block open above"], ["## Review record\n\nx\n\n## Review record\n\ny\n", "two headings"], ["Intro.\n", "no record"]]) {
+    p = sec(body); assert.notEqual(p.status, 0, why); assert.equal(p.stdout, "", `${why}: nothing printed`);
+  }
 });
 
 // RR-3: outside GitHub Actions, a clone with an origin remote and no usable origin/HEAD gets a note: /security-review
@@ -2468,30 +2570,45 @@ test("AV-1..2: a change to the client app needs a current device run or a deroga
   git("checkout", "-q", "-b", "feat");
   const app1 = commit("app/screen.js", "1\n");
   const doc = commit("README.md", "doc\n");
-  const av = (env) => run(dir, "bash", ["scripts/guards.d/43-app-verification.sh"], { env: { ...ENV, CI: "", GITHUB_ACTIONS: "", PR_BODY_FILE: "", PR_BODY: "", PR_HEAD_SHA: "", PR_BASE_SHA: "", REVIEW_RECORD: "", ...env } });
-  const rec = (...lines) => `## Summary\n\nx\n\n## Review record\r\n\r\nTier 1 on ${doc.slice(0, 9)}.\r\n${lines.join("\r\n")}\r\n\r\n## Notes\nDevice run: on ${doc} pass\n`;
+  const av = (env) => run(dir, "bash", ["scripts/guards.d/43-app-verification.sh"], { env: { ...ENV, CI: "", GITHUB_ACTIONS: "", PR_BODY_FILE: "", PR_BODY: "", PR_HEAD_SHA: "", PR_BASE_SHA: "", REVIEW_RECORD: "", HARNESS_TODAY: "2026-12-08", ...env } });
+  // The record is the last section (RR-2); a line above it is not part of it.
+  const rec = (...lines) => `## Summary\n\nDevice run: on ${doc} pass\n\n## Review record\r\n\r\nTier 1 on ${doc.slice(0, 9)}.\r\n${lines.join("\r\n")}\r\n`;
+  const unseen = /AV-1: .*review record is not one the owner sees as written/;
   assert.equal(av({}).status, 77, "no pull request: skipped");
   const cases = [
-    [rec(), false, /AV-1: .*no `Device run:` line/, "no line (one after the section does not count)"],
+    [rec(), false, /AV-1: .*no `Device run:` line/, "no line (one above the record does not count)"],
     [rec(`- Device run: web, Android — npm run e2e — on ${app1.slice(0, 9)} — pass`), true, /AV-2: 1 current run/, "a run on the last commit that changed the app"],
-    [rec(`| **Device run:** | on ${doc.toUpperCase().slice(0, 12)} | pass |`), true, /AV-2: 1 current run/, "a table cell, bold, upper-case hash"],
+    [rec(`- Device run: on ${doc.toUpperCase().slice(0, 12)} pass`), true, /AV-2: 1 current run/, "an upper-case hash"],
+    [rec(`| **Device run:** | on ${doc.slice(0, 12)} | pass |`), false, unseen, "a table cell in bold: the record is not plain"],
+    [rec(`<!-- Device run: on ${doc.slice(0, 9)} pass -->`), false, unseen, "a line inside a comment"],
+    [rec("<details>", "", `Device run: on ${doc.slice(0, 9)} pass`, "", "</details>"), false, unseen, "a line inside a folded block"],
+    [`<!--\n## Review record\n\nDevice run: on ${doc.slice(0, 9)} pass\n-->\n\n` + rec(), false, /AV-1: .*no `Device run:` line/, "a record inside a comment above the one shown"],
+    [rec(`- Device run: on ${doc.slice(0, 9)} pass`, "", "## Notes", "x"), false, unseen, "a section after the record"],
+    [rec("- Device run: android — flutter_test — on abc — pass"), false, unseen, "an underscore is not plain: name the suite"],
     [rec("- Device run: open point — no emulator in this session"), false, /AV-2: 1 line/, "an open point alone"],
-    [rec("- Device run: open point — no emulator", "- Derogation: device run — the owner's reason"), true, /covered by a derogation/, "an open point with a derogation"],
+    [rec("- Device run: open point — no emulator", "- Derogation: device run — the owner's reason — review by 2027-03-01"), true, /covered by a derogation/, "an open point with a derogation"],
     [rec("- Device run: not run", "- Derogation: device run: none"), false, /AV-2/, "a placeholder derogation"],
     [rec("- Device run: not run", "- Derogation: general review — the owner's reason"), false, /AV-2/, "a derogation for something else"],
-    [rec("- Device run: android not run", "- Device run: ios open point", "- Derogation: device run — the owner's reason"), false, /AV-2: 2 line/, "two lines, one derogation"],
+    [rec("- Device run: android not run", "- Device run: ios open point", "- Derogation: device run — the owner's reason — review by 2027-03-01"), false, /AV-2: 2 line/, "two lines, one derogation"],
     [rec("- Device run: pass on deadbeef12"), false, /AV-2: 1 line/, "a commit this clone does not know"],
     [rec(`- Device run: pass on ${base.slice(0, 9)}`), false, /client app changed again/, "a run before the app changed"],
-    [rec(`- Device run: didn’t run on ${doc.slice(0, 9)} — no emulator`), false, /AV-2: 1 line/, "didn't run, curly apostrophe, with a commit"],
+    [rec(`- Device run: didn't run on ${doc.slice(0, 9)} — no emulator`), false, /AV-2: 1 line/, "didn't run, with a commit"],
+    [rec(`- Device run: didn’t run on ${doc.slice(0, 9)} — no emulator`), false, unseen, "a curly apostrophe is not plain"],
     [rec(`- Device run: pending on ${doc.slice(0, 9)}`), false, /AV-2: 1 line/, "pending, with a commit"],
     [rec(`- Device run: web on ${doc.slice(0, 9)} — FAIL`), false, /AV-2: 1 line/, "a failed run"],
-    [rec(`- Device run: web on ${doc.slice(0, 9)} — FAIL`, "- Derogation: device run — the owner's reason"), true, /covered by a derogation/, "a failed run the owner accepts"],
-    [rec("```", `Device run: web on ${doc.slice(0, 9)} — pass`, "```"), false, /AV-1: .*no `Device run:` line/, "a line inside a fence is an example"],
+    [rec(`- Device run: web on ${doc.slice(0, 9)} — FAIL`, "- Derogation: device run — the owner's reason — review by 2027-03-01"), true, /covered by a derogation/, "a failed run the owner accepts"],
+    [rec("```", `Device run: web on ${doc.slice(0, 9)} — pass`, "```"), false, unseen, "a fence is not plain"],
     [rec("- Device run: open point", "- Derogation: none — device run pending"), false, /AV-2/, "a derogation that does not start with the device run"],
-    [rec("- Device run: open point", "- Derogation: device run — TODO(harness)"), false, /AV-2/, "a TODO for a reason"],
-    [rec("- /security-review: not run", "- Device run: open point", "- Derogation: device run — the owner's reason"), false, /does not cover a skipped pass/, "one derogation, a skipped review pass and an open point"],
-    [rec("- /security-review: not run", "- Device run: open point", "- Derogation: device run — the owner's reason", "- Derogation: /security-review — the owner's reason"), true, /covered by a derogation/, "a derogation each"],
+    [rec("- Device run: open point", "- Derogation: device run — TODO(harness) — review by 2027-03-01"), false, /AV-2/, "a TODO for a reason"],
+    [rec("- /security-review: not run", "- Device run: open point", "- Derogation: device run — the owner's reason — review by 2027-03-01"), false, /does not cover a skipped pass/, "one derogation, a skipped review pass and an open point"],
+    [rec("- /security-review: not run", "- Device run: open point", "- Derogation: device run — the owner's reason — review by 2027-03-01", "- Derogation: /security-review — the owner's reason"), true, /covered by a derogation/, "a derogation each"],
     [rec("- /security-review: not run", `- Device run: on ${doc.slice(0, 9)} pass`), true, /1 current run/, "a skipped pass with no derogation is RR-2's to report"],
+    [rec("- Device run: open point", "- Derogation: device run — the owner's reason"), false, /not in the dated form/, "a derogation with no review date"],
+    [rec("- Device run: open point", "- Derogation: device run — the owner's reason — review by 2027-12-09"), false, /not in the dated form/, "a review date more than a year ahead"],
+    [rec("- Device run: open point", "- Derogation: device run — the owner's reason — review by 2027-02-29"), false, /not in the dated form/, "a day that does not exist"],
+    [rec("- Device run: open point", "- Derogation: device run — the owner's reason — review by soon"), false, /not in the dated form/, "no date"],
+    [rec("- Device run: open point", "- Derogation: device run — the owner's reason — review by 2026-12-01"), true, /derogation\(s\) for the device run with a review date already past/, "a past date still covers, with a note"],
+    [rec("- Device run: open point", "- Derogation: device run — no device run was possible here — review by 2027-03-01"), true, /covered by a derogation/, "a reason that names the device run again"],
   ];
   for (const [body, pass, re, why] of cases) {
     const r = av({ PR_BODY: body, PR_HEAD_SHA: doc, PR_BASE_SHA: base });
@@ -2503,6 +2620,10 @@ test("AV-1..2: a change to the client app needs a current device run or a deroga
   const file = path.join(dir, "..", `body-${path.basename(dir)}.md`);
   fs.writeFileSync(file, rec());
   assert.equal(av({ PR_BODY_FILE: file, PR_BASE_SHA: base, REVIEW_RECORD: "advisory" }).status, 1, "from a file, whatever REVIEW_RECORD says");
+  // A description past the size of one environment string (128 KiB on Linux) is read whole.
+  fs.writeFileSync(file, "é".repeat(70000) + "\n\n" + rec(`- Device run: on ${doc.slice(0, 9)} pass`));
+  const big = av({ PR_BODY_FILE: file, PR_HEAD_SHA: doc, PR_BASE_SHA: base });
+  assert.equal(big.status, 0, output(big)); assert.match(big.stdout, /AV-2: 1 current run/);
   // A later change to the app makes an earlier run stale.
   const app2 = commit("app/écran.js", "2\n"); // a non-ASCII name, which git quotes unless told not to
   let r = av({ PR_BODY: rec(`- Device run: on ${app1} pass`), PR_HEAD_SHA: app2, PR_BASE_SHA: base });

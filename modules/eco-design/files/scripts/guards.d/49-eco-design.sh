@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ED-1..3 — the eco-design audit in CI (docs/conventions/eco-design.md).
+# ED-1..4 — the eco-design audit in CI (docs/conventions/eco-design.md).
 #   ED-1  scripts/eco-design.config.json names the repository to fetch
 #         (owner/name), a full 40-character commit and a fail_on among none,
 #         low, medium and high. The workflow runs what it names on every pull
@@ -12,6 +12,11 @@
 #         workflow_dispatch, its one permission contents: read under
 #         `permissions: {}`; it reads no secret and its checkout keeps no
 #         credential.
+#   ED-4  each line of .green-claude/decisions.md that the audit reads as
+#         ACCEPTED (a decision that silences a rule for a file) ends with
+#         `review by YYYY-MM-DD`, a day that exists at most a year ahead. A
+#         date already past is a note, never a failure: the gate does not
+#         turn red on a calendar date.
 . "$(dirname "$0")/_lib.sh"
 
 C=scripts/eco-design.config.json
@@ -36,6 +41,41 @@ else
   else
     fail "ED-3: $W holds$bad"
   fi
+fi
+
+# ─── ED-4 ───────────────────────────────────────────────────────────────
+# A decision is a derogation: dated like every other. The lines the audit
+# reads as ACCEPTED, with its own pattern (green-claude's eco-audit.sh), each
+# end with `review by YYYY-MM-DD`. Prints line numbers and dates, never text.
+D=.green-claude/decisions.md
+# The pattern is green-claude's, written without the character classes an old
+# mawk lacks. A reader that fails fails the check, never reads as no line.
+if [ -f "$D" ]; then
+  ed4_bad="" ed4_n=0
+  if ! ed4_lines=$(tr '\r\f\v' '   ' < "$D" | awk '/^[ \t]*ECO-[A-Z]+-[0-9]+[ \t]+[^ \t]+[ \t]+ACCEPTED/ {
+      d = ""; if (match($0, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/)) d = substr($0, RSTART + 10, 10)
+      print NR "\t" d }'); then
+    ed4_bad="; it could not be read"
+  fi
+  while IFS="$(printf '\t')" read -r nr date; do
+    [ -n "$nr" ] || continue
+    ed4_n=$((ed4_n + 1))
+    case "$(review_date "$date")" in
+      ok) ;;
+      past) note "ED-4: $D line $nr: the review date $date is past — look at the finding again, then move the date or remove the decision" ;;
+      far) ed4_bad="$ed4_bad; line $nr: a review date more than a year ahead" ;;
+      *) ed4_bad="$ed4_bad; line $nr: no \`review by YYYY-MM-DD\` at the end" ;;
+    esac
+  done <<LINES
+$ed4_lines
+LINES
+  if [ -n "$ed4_bad" ]; then
+    fail "ED-4: $D: ${ed4_bad#; } — every ACCEPTED decision ends with its review date, at most a year ahead"
+  else
+    ok "ED-4: $ed4_n ACCEPTED decision(s) in $D, each with a review date within a year"
+  fi
+else
+  ok "ED-4: no $D, no decision to date"
 fi
 
 if ! command -v node >/dev/null 2>&1; then

@@ -33,7 +33,7 @@ Storage for run artifacts and run logs is capped by the plan, and past the cap G
 
 ### Triage
 
-A finding is fixed. When it cannot be — the trigger is the design, the action has no safer mode — the decision is recorded in `.github/zizmor.yml`: the rule, the file and **line**, and a comment saying why the trigger or pattern is needed, who can reach it and what bounds the job. Entries are anchored to one line on purpose: an edit above shifts the finding off its ignore, it comes back, and someone looks at it again. Never a whole-file ignore, never a rule disabled globally. It is the same bar as any derogation under the findings policy.
+A finding is fixed. When it cannot be — the trigger is the design, the action has no safer mode — the decision is recorded in `.github/zizmor.yml`: the rule, the file and **line**, and a comment saying why the trigger or pattern is needed, who can reach it and what bounds the job. Entries are anchored to one line on purpose: an edit above shifts the finding off its ignore, it comes back, and someone looks at it again. Never a whole-file ignore, never a rule disabled globally. It is the same bar as any derogation under the findings policy, and like every derogation of the kit it is dated: each item of an `ignore:` list (and a `disable: true`, if one is ever written) ends its line with a comment that ends `review by YYYY-MM-DD`, a day at most a year ahead (GA-3), as in `- some-workflow.yml:8 # bounded by the default branch's checkout — review by 2027-06-01`. On that day someone looks at the finding again: fix it, or move the date. A date past is a note, never a failure.
 
 ### Running it
 
@@ -50,6 +50,7 @@ zizmor runs with its own `--offline` flag in both places: no GitHub token, so th
 
 - **GA-1** — every non-local `uses:` under `.github/` names a 40-char SHA or a sha256 digest. Pure grep: it runs everywhere, with no tool.
 - **GA-2** — zizmor at the pinned version reports nothing on `.github/workflows/`. Fails when the archive does not match its pinned sha256, on any machine. Skipped on a platform with no pinned archive, when the download fails, and offline without a cached archive; a failure on a CI runner in each of those cases, since it is mandatory there.
+- **GA-3** — every triage decision of `.github/zizmor.yml` (or `zizmor.yml` at the root, `.yaml` too) carries its review date at the end of its line, a day that exists at most a year ahead. The file is read in plain block YAML only: a flow list, an anchor, an alias, a tag, a block scalar, an explicit key, an escape, a tab or a second document fails, since the check cannot tell what zizmor would make of it; and `disable:` set to anything but `false` is a decision. A date past is a note. A configuration passed with `--config` or `ZIZMOR_CONFIG` is not read. The `# zizmor: ignore[...]` comments inside a workflow are not read: they sit on the line they silence.
 
 Both are in `scripts/guards.d/30-github-actions.sh`.
 

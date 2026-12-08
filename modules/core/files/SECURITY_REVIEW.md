@@ -21,7 +21,7 @@ A later review round gets its own file (`SECURITY_REVIEW_<yyyy-mm>.md`) with the
 
 ## Derogations
 
-A finding left open on purpose is recorded here, never silently: which finding, why not now, who decided, the review date.
+A finding left open on purpose is recorded here, never silently: which finding, why not now, who decided, the review date: a YYYY-MM-DD day at most a year ahead, which `scripts/guards.d/13-derogation-dates.sh` (DD-1) checks. On that day the owner looks at it again: fix it, or move the date. The day comes first in the cell, a note may follow it; a derogation closed and kept as history reads `Closed YYYY-MM-DD: <how>`.
 
 | ID | Reason | Decided by | Review by |
 |---|---|---|---|

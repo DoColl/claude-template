@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GA-1..2 — GitHub Actions workflows (docs/conventions/github-actions-rules.md).
+# GA-1..3 — GitHub Actions workflows (docs/conventions/github-actions-rules.md).
 #   GA-1  every non-local `uses:` under .github/ names a 40-char commit SHA, or
 #         a sha256 digest for `docker://` refs. A tag or a branch moves with
 #         whoever controls the action's repository; a commit does not. Local =
@@ -9,6 +9,18 @@
 #         nothing on .github/workflows/, at any severity, at the version
 #         pinned below. Triage decisions live in .github/zizmor.yml, each
 #         with its justification.
+#   GA-3  every triage decision of the zizmor config (.github/zizmor.yml,
+#         or zizmor.yml at the root; .yaml too) is dated: each item of an
+#         `ignore:` list, and each `disable: true`, ends its line with a
+#         comment that ends `review by YYYY-MM-DD`, a day that exists at most
+#         a year ahead. An `ignore:` written as a flow list fails: its items
+#         cannot carry their date. A date already past is a note, never a
+#         failure: the gate does not turn red on a calendar date. The file
+#         is read as plain block YAML only: any other form (flow, anchor,
+#         alias, tag, block scalar, explicit key, escape, tab) fails. Not
+#         checked: the `# zizmor: ignore[...]` comments inside a workflow,
+#         which sit on the line they silence and are read with it, and a
+#         config named by ZIZMOR_CONFIG or --config, which GA-2 never sets.
 #
 # zizmor is the release archive of the pinned version for this platform,
 # checked against the sha256 recorded below before anything is unpacked
@@ -54,6 +66,83 @@ if [ -d .github ]; then
   fi
 else
   ok "GA-1: no .github/ directory, nothing to pin"
+fi
+
+# ─── GA-3 ───────────────────────────────────────────────────────────────
+# Prints the file, a line number and the date it found, never the line.
+ga3_bad="" ga3_n=0
+odd_breaks=$(printf '\r.|\302\205|\342\200[\250\251]')
+for cfg in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do
+  [ -f "$cfg" ] || continue
+  # YAML also breaks lines on a lone CR, NEL, LS and PS, which this reader
+  # would take for one line: such a file is not read.
+  if LC_ALL=C grep -qE "$odd_breaks" "$cfg"; then
+    ga3_bad="$ga3_bad; $cfg: a line break other than LF or CRLF (a lone CR, NEL, LS or PS)"
+    continue
+  fi
+  # A reader that fails fails the check, never reads as no decision.
+  # Block YAML only, read whole: a form this reader does not read (a flow
+  # collection, an anchor, an alias, a tag, a block scalar, an explicit key,
+  # an escape, a quote left open or on an ignore/disable key, a tab, a
+  # second document) fails, never reads as no decision. Quoted scalars are
+  # read; a date counts only in the comment, after a ` #`.
+  if ! items=$(tr -d '\r' < "$cfg" | awk '
+    function ind(s) { match(s, /^ */); return RLENGTH }
+    {
+      l = $0
+      if (l ~ /^[ \t]*(#|$)/) next
+      # Quoted scalars first, so that a `#` inside one is not a comment; an
+      # escape or a quote left open is not read. Then the comment: a `#`
+      # at the start or after a space.
+      if (l ~ /"[^"]*\\/ || tolower(l) ~ /^[ \t]*(- +)?["\047](ignore|disable)["\047][ \t]*:/) { print NR "\tunread\t"; next }
+      q = l; gsub(/"[^"]*"|\047[^\047]*\047/, "\"\"", q)
+      cm = ""; code = q
+      if (match(q, /(^|[ \t])#/)) { cm = substr(q, RSTART); code = substr(q, 1, RSTART - 1) }
+      bare = code; left = code; gsub(/""/, "", left)
+      if (left ~ /["\047\t]/) { print NR "\tunread\t"; next }
+      # One document: a `---` is read only on the first line that holds code.
+      if (!started++ && bare ~ /^---[ \t]*$/) next
+      if (bare ~ /[{}\[\]\\]/ || bare ~ /(^|[ \t:-])[&*!]/ || bare ~ /(:|^[ \t]*-)[ \t]+[|>]/ || bare ~ /^[ \t]*(- +)?\?([ \t]|$)/ || bare ~ /^(---|\.\.\.)([ \t]|$)/ || bare ~ /^[ \t]*(- +)?:([ \t]|$)/) { print NR "\tunread\t"; next }
+      k = tolower(code)
+      # The list ends at a key at the depth of ignore: or above; its items may
+      # sit at that depth too (an indentless sequence).
+      if (inl && (ind(l) < base || (ind(l) == base && l !~ /^ *-/))) inl = 0
+      d = ""
+      if (match(cm, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/)) { d = substr(cm, RSTART + 10, 10) }
+      if (k ~ /^[ \t]*(- +)?["\047]?ignore["\047]?[ \t]*:/) {
+        v = code; sub(/^[^:]*:[ \t]*/, "", v)
+        if (v != "") { print NR "\tflow\t"; next }
+        inl = 1; base = ind(l); next
+      }
+      if (inl && l ~ /^[ \t]*-/) { print NR "\titem\t" d; next }
+      # Any value of disable but a plain false is a decision, dated.
+      if (k ~ /^[ \t]*(- +)?["\047]?disable["\047]?[ \t]*:/) {
+        v = k; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+        if (v != "false") print NR "\tdisable\t" d
+      }
+    }'); then
+    ga3_bad="$ga3_bad; $cfg could not be read"
+    continue
+  fi
+  while IFS="$(printf '\t')" read -r nr kind date; do
+    [ -n "$nr" ] || continue
+    if [ "$kind" = flow ]; then ga3_bad="$ga3_bad; $cfg line $nr: an \`ignore:\` flow list, whose items cannot carry their date"; continue; fi
+    if [ "$kind" = unread ]; then ga3_bad="$ga3_bad; $cfg line $nr: a YAML form this check does not read (flow, anchor, alias, tag, block scalar, explicit key, escape, tab or a second document): write it in plain block style"; continue; fi
+    ga3_n=$((ga3_n + 1))
+    case "$(review_date "$date")" in
+      ok) ;;
+      past) note "GA-3: $cfg line $nr: the review date $date is past — look at the finding again, then move the date or remove the decision" ;;
+      far) ga3_bad="$ga3_bad; $cfg line $nr: a review date more than a year ahead" ;;
+      *) ga3_bad="$ga3_bad; $cfg line $nr: no \`# … review by YYYY-MM-DD\` at the end of the line" ;;
+    esac
+  done <<ITEMS
+$items
+ITEMS
+done
+if [ -n "$ga3_bad" ]; then
+  fail "GA-3: ${ga3_bad#; } — every zizmor triage decision is dated (docs/conventions/github-actions-rules.md § Triage)"
+else
+  ok "GA-3: $ga3_n zizmor triage decision(s), each with a review date within a year"
 fi
 
 # Advisory: security.yml gates pull requests only once a CI workflow calls it.
