@@ -199,11 +199,11 @@
     },
     ".github/workflows/github-release.yml": {
       "module": "release",
-      "sha256": "f39253d26bbca4024084b7efc07204f67066750a9d274451defa491cdfa59ada"
+      "sha256": "918465c9a46caa8fecc519bd596192a370677578072d3a2cc40c0f7158a9d94a"
     },
     "docs/conventions/release.md": {
       "module": "release",
-      "sha256": "64b8b92468972028b4ba99d423293e17b79d35d933331c6470de4439f315654a"
+      "sha256": "48767ea681a9d2f4da6c9c41f093936802d663f060de45d9755a063cd445d0be"
     },
     "docs/runbook/release.md": {
       "module": "release",

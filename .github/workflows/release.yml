@@ -9,7 +9,8 @@ name: Release tag
 # No checkout and no action: kit.json and CHANGELOG.md are read through the
 # API at the pushed commit, the tag and the release are one API call each. An
 # existing tag is never moved; a tag that names another commit ends the job
-# with no release. An existing release is left as it is. Only a push to main
+# with no release. A published release of the tag is left as it is (a draft
+# is not seen: publish or delete it by hand). Only a push to main
 # starts it, and only a merged pull request reaches main.
 on:
   push:
@@ -44,8 +45,11 @@ jobs:
             exit 1
           fi
           tag="v$version"
-          if at=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null); then
+          if ref=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.type + " " + .object.sha' 2>/dev/null); then
             echo "$tag already exists: left where it is"
+            at=${ref#* }
+            # An annotated tag names a tag object: the commit is the one it points to.
+            if [ "${ref%% *}" = tag ]; then at=$(gh api "repos/$GH_REPO/git/tags/$at" --jq '.object.sha'); fi
             if [ "$at" != "$SHA" ]; then
               echo "::warning::$tag names another commit than $SHA: no release from this run"
               exit 0
@@ -60,12 +64,14 @@ jobs:
           fi
           # The notes: the entry of this version in CHANGELOG.md at this commit,
           # from its heading to the next one, heading excluded.
-          notes=$(mktemp)
-          gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$SHA" --jq '.content' | base64 -d \
-            | awk -v h="## $version" '$0 == h { f = 1; next } f && /^## / { exit } f' > "$notes"
+          # Decoded to a file first, read to its end: an awk that stopped early
+          # would cut the pipe, and pipefail would fail the job.
+          changelog=$(mktemp) notes=$(mktemp)
+          gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$SHA" --jq '.content' | base64 -d > "$changelog"
+          awk -v h="## $version" '$0 == h && !d { f = 1; next } f && /^## / { f = 0; d = 1 } f' "$changelog" > "$notes"
           if ! grep -q '[^[:space:]]' "$notes"; then
             echo "::error::CHANGELOG.md at $SHA has no entry for $version: the release is not published"
             exit 1
           fi
-          gh api "repos/$GH_REPO/releases" -f tag_name="$tag" -f name="$version" -F body=@"$notes" >/dev/null
+          gh api "repos/$GH_REPO/releases" -f tag_name="$tag" -f name="$tag" -F body=@"$notes" >/dev/null
           echo "release $tag published"

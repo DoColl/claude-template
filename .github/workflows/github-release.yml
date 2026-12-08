@@ -7,8 +7,12 @@ name: GitHub Release
 #
 # No checkout and no action, no secret: the release is one API call with the
 # job's own token, which can write the repository's contents and nothing else.
-# An existing release is left as it is. A tag that is not v<x.y.z>, with an
-# optional pre-release or build suffix, fails the job and publishes nothing.
+# A published release of the tag is left as it is (a draft is not seen). A tag
+# that no longer exists gets no release: creating one would put the tag back,
+# on the default branch's head. A tag that is not v<x.y.z>, with an optional
+# pre-release or build suffix, fails the job and publishes nothing. A
+# pre-release suffix (-rc.1) publishes a pre-release; "Latest" goes to the
+# highest version, not to the last tag pushed (a backport stays below it).
 # A tag pushed with the job token of another workflow starts no workflow, this
 # one included: such a workflow publishes its release itself.
 on:
@@ -40,9 +44,16 @@ jobs:
             echo "::error::the tag is not v<x.y.z>: no release published"
             exit 1
           fi
+          if ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::warning::$TAG no longer exists: no release published"
+            exit 0
+          fi
           if gh api "repos/$GH_REPO/releases/tags/$TAG" >/dev/null 2>&1; then
             echo "the release of $TAG already exists: left as it is"
             exit 0
           fi
-          gh api "repos/$GH_REPO/releases" -f tag_name="$TAG" -f name="$TAG" -F generate_release_notes=true >/dev/null
+          prerelease=false
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+- ]]; then prerelease=true; fi
+          gh api "repos/$GH_REPO/releases" -f tag_name="$TAG" -f name="$TAG" -F generate_release_notes=true \
+            -F prerelease="$prerelease" -f make_latest=legacy >/dev/null
           echo "release $TAG published"

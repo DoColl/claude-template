@@ -17,14 +17,14 @@ Open it as a pull request of its own. `pr-lifecycle` leaves it alone (`MANUAL_ME
 
 ## 2. The tag and the GitHub Release
 
-`.github/workflows/release.yml` runs on the push of that merge, puts `v<version>` on it, once (an existing tag is never moved), then publishes the GitHub Release of that tag with the version's entry of `CHANGELOG.md` as its notes. A release that already exists is left as it is; a tag already on another commit gets no release from that run. Check that both are there:
+`.github/workflows/release.yml` runs on the push of that merge, puts `v<version>` on it, once (an existing tag is never moved), then publishes the GitHub Release of that tag with the version's entry of `CHANGELOG.md` as its notes. A published release of the tag is left as it is (a draft is not seen); a tag already on another commit gets no release from that run, and an annotated tag is followed to its commit. Check that both are there:
 
 ```bash
 git fetch --tags origin && git rev-parse "v$(node -p 'require("./kit.json").version')^{commit}"
 gh api "repos/{owner}/{repo}/releases/tags/v$(node -p 'require("./kit.json").version')" --jq '.html_url'
 ```
 
-The tag names the merge commit of the release pull request. A tag created by this workflow starts no other workflow, so the module's `github-release.yml`, also installed here, does not run for it; it publishes the release of a tag pushed by hand. If the run failed after the tag (no changelog entry for the version, an API error), run it again from the Actions tab: the tag stays, and the release is published.
+The tag names the merge commit of the release pull request. A tag created by this workflow starts no other workflow, so the module's `github-release.yml`, also installed here, does not run for it; it publishes the release of a tag pushed by hand. If the run failed after the tag on an API error, run it again from the Actions tab: the tag stays, and the release is published. A run again reads `CHANGELOG.md` at the same commit, so a missing entry fails again: publish that release by hand, with `gh release create v<version> --verify-tag --title v<version> --notes-file <the entry>`.
 
 ## Going back
 
