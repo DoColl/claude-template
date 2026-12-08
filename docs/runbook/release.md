@@ -15,20 +15,21 @@ node bin/release.mjs             # writes kit.json, package.json, CHANGELOG.md, 
 
 Open it as a pull request of its own. `pr-lifecycle` leaves it alone (`MANUAL_MERGE_RE` holds `kit.json`): the owner reviews and merges it by hand once its CI is green.
 
-## 2. The tag
+## 2. The tag and the GitHub Release
 
-`.github/workflows/release.yml` runs on the push of that merge and puts `v<version>` on it, once; an existing tag is never moved. Check that the tag is there:
+`.github/workflows/release.yml` runs on the push of that merge, puts `v<version>` on it, once (an existing tag is never moved), then publishes the GitHub Release of that tag with the version's entry of `CHANGELOG.md` as its notes. A release that already exists is left as it is; a tag already on another commit gets no release from that run. Check that both are there:
 
 ```bash
 git fetch --tags origin && git rev-parse "v$(node -p 'require("./kit.json").version')^{commit}"
+gh api "repos/{owner}/{repo}/releases/tags/v$(node -p 'require("./kit.json").version')" --jq '.html_url'
 ```
 
-It names the merge commit of the release pull request.
+The tag names the merge commit of the release pull request. A tag created by this workflow starts no other workflow, so the module's `github-release.yml`, also installed here, does not run for it; it publishes the release of a tag pushed by hand. If the run failed after the tag (no changelog entry for the version, an API error), run it again from the Actions tab: the tag stays, and the release is published.
 
-## 3. The GitHub Release
+## Going back
 
-Create it from the tag with the notes GitHub generates at it, and name the previous tag in its text: the version a project goes back to with `update` from a checkout of that tag.
+The version before this one is the previous release on the repository's releases page: a project goes back to it with `update` from a checkout of that tag.
 
 ## Done
 
-The tag names the merge of the release pull request, CI on `main` is green at that commit, and the GitHub Release is published with the previous version named.
+The tag names the merge of the release pull request, CI on `main` is green at that commit, and the GitHub Release of the tag is published with its changelog entry.

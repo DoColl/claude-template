@@ -21,8 +21,8 @@
     "RELEASE_ENVIRONMENT_RE": "^release$",
     "PRODUCTION_ENVIRONMENT": "production",
     "PRODUCTION_SECRETS_RE": "^$",
-    "CI_WORKFLOW": "CI",
     "LIGHT_RUNNER": "ubuntu-slim",
+    "CI_WORKFLOW": "CI",
     "MERGE_ON_APPROVAL": "merge",
     "MANUAL_MERGE_RE": "^kit\\.json$",
     "EXTRA_SIGNAL_WORKFLOWS": "",
@@ -197,9 +197,13 @@
       "module": "release",
       "seed": true
     },
+    ".github/workflows/github-release.yml": {
+      "module": "release",
+      "sha256": "f39253d26bbca4024084b7efc07204f67066750a9d274451defa491cdfa59ada"
+    },
     "docs/conventions/release.md": {
       "module": "release",
-      "sha256": "148ef90df696dff10392732ef253ae6215ec14372e3b3b4f17e92585782dc2d0"
+      "sha256": "64b8b92468972028b4ba99d423293e17b79d35d933331c6470de4439f315654a"
     },
     "docs/runbook/release.md": {
       "module": "release",
@@ -331,6 +335,7 @@
     "pr-lifecycle:docs/conventions/README.md#conventions-index",
     "release:CLAUDE.md#conventions",
     "release:docs/conventions/README.md#conventions-index",
+    "release:scripts/pr-lifecycle.config.mjs#pr-lifecycle-skip",
     "weekly-digest:CLAUDE.md#conventions",
     "weekly-digest:docs/conventions/README.md#conventions-index"
   ],

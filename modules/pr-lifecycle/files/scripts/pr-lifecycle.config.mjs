@@ -29,6 +29,7 @@ export default {
   ],
   postMergeSkip: [
     // { path: '.github/workflows/release.yml', reason: 'release pull requests are merged by hand (MANUAL_MERGE_RE)' },
+    // harness:rows pr-lifecycle-skip
   ],
 
   // true: one pull request ready at a time. The others stay drafts once green,

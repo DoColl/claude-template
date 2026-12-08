@@ -458,6 +458,7 @@ const NOT_HELD_BY_MERGE_GATE = new Map([
   [".github/workflows/weekly-digest.yml", "a workflow outside the kit's list: only a Dependabot pin bump reaches it unattended"],
   [".github/workflows/pr-lifecycle.yml", "pr-lifecycle's lane holds it (LANE_NEVER)"],
   [".github/workflows/pr-lifecycle-approval.yml", "a relay with no permission; pr-lifecycle's lane holds it (LANE_NEVER)"],
+  [".github/workflows/github-release.yml", "a workflow outside the kit's list, with no action for Dependabot to bump; RL-2..3 judge it as a tag job and an install test pins its step"],
   [".github/workflows/eco-design.yml", "a workflow outside the kit's list, its shape pinned by ED-3; the code it fetches and runs is named in scripts/, which is held"],
   [".github/dependabot.yml", "pr-lifecycle's lane holds it (LANE_NEVER); PL-6 checks it"],
   [".github/rulesets/release-tags.json", "a copy of a tag ruleset to import by hand: nothing runs or reads it, and RL-5 reads the live ruleset"],
