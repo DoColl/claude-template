@@ -2654,6 +2654,46 @@ test("AV-1: with no client app declared, the guard notes it and asks nothing", (
   assert.equal(g.status, 0, output(g)); assert.match(g.stdout, /no client app is declared/);
 });
 
+// RL-1..5: a tag is a privileged trigger. The jobs a tag can start read their secrets in the release environment,
+// never production's; the runbook stays; the tag ruleset is only reported. The reader's own table is its self-test
+// (RL-4); here, the installed guard on a project's workflows.
+test("release: a tag job reads its secrets in the release environment, never production's, and the gate says so", () => {
+  const dir = tmp();
+  install(dir, ["release"], { given: { PROJECT_NAME: "demo-app", PRODUCTION_SECRETS_RE: "^PROD_" } });
+  run(dir, "git", ["init", "-q"]);
+  const rl = (env = {}) => run(dir, "bash", ["scripts/guards.d/32-release.sh"], { env: { ...ENV, HARNESS_OFFLINE: "true", ...env } });
+  let r = gate(dir);
+  assert.equal(r.status, 0, output(r));
+  assert.match(r.stdout, /note +RL-5: offline/, "the ruleset is not read offline, and that is no failure");
+  const tagJob = (body) => `name: Release\non:\n  push:\n    tags: ['v*']\npermissions: {}\njobs:\n  publish:\n    runs-on: ubuntu-latest\n${body}    steps:\n      - run: ./publish.sh\n        env:\n          KEY: \${{ secrets.STORE_KEY }}\n`;
+  const rows = [
+    [tagJob("    environment: release\n"), 0, /ok +RL-2/, "the release environment"],
+    [tagJob(""), 1, /RL-2: .*outside any environment/, "no environment"],
+    [tagJob("    environment:\n      name: staging\n"), 1, /RL-2: .*does not match/, "another environment"],
+    [tagJob("    environment: production\n"), 1, /RL-3: .*the production environment/, "production"],
+    [tagJob("    environment: release\n").replace("STORE_KEY", "PROD_DEPLOY"), 1, /RL-3: .*production secret\(s\) PROD_DEPLOY/, "a production secret"],
+    [tagJob("").replace("tags: ['v*']", "branches: [main]"), 0, /0 a tag can start/, "a branch filter keeps tags out"],
+    [tagJob("").replace("  push:\n    tags: ['v*']", "  release:\n    types: [published]"), 1, /RL-2: .*\(a tag starts it: release\)/, "a release starts it"],
+    ["on: {push: {}}\njobs: {}\n", 1, /RL-2: .*cannot tell whether a tag starts it/, "a workflow the reader refuses"],
+  ];
+  for (const [text, status, re, why] of rows) {
+    write(dir, ".github/workflows/release.yml", text);
+    r = rl();
+    assert.equal(r.status, status, `${why}\n${output(r)}`);
+    assert.match(output(r), re, why);
+  }
+  fs.rmSync(path.join(dir, ".github/workflows"), { recursive: true });
+  fs.rmSync(path.join(dir, "docs/runbook/release.md"));
+  r = rl();
+  assert.equal(r.status, 1, output(r));
+  assert.match(r.stderr, /RL-1: docs\/runbook\/release.md is missing/);
+  // Online, with no GitHub repository to read: a note, never a failure.
+  write(dir, "docs/runbook/release.md", "# Release\n");
+  r = rl({ HARNESS_OFFLINE: "", GITHUB_REPOSITORY: "" });
+  assert.equal(r.status, 0, output(r));
+  assert.match(r.stdout, /note +RL-5:/);
+});
+
 // NA-3: the Node major running against the project's pin. A mismatch is a note, never a failure: the tests that
 // fail under another major are not results, and the line says so. Each row writes the pin files, then reads NA-3.
 test("NA-3: a Node runtime other than the pinned major is noted, never a failure", () => {

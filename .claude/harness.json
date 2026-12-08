@@ -7,6 +7,7 @@
     "core",
     "parallel-sessions",
     "ci-security",
+    "release",
     "pr-lifecycle",
     "weekly-digest",
     "openspec",
@@ -17,6 +18,9 @@
     "CLAUDE_MD_BUDGET": "25000",
     "DEFAULT_BRANCH": "main",
     "KIT_REPOSITORY": "DoColl/claude-template",
+    "RELEASE_ENVIRONMENT_RE": "^release$",
+    "PRODUCTION_ENVIRONMENT": "production",
+    "PRODUCTION_SECRETS_RE": "^$",
     "CI_WORKFLOW": "CI",
     "LIGHT_RUNNER": "ubuntu-slim",
     "MERGE_ON_APPROVAL": "merge",
@@ -189,6 +193,30 @@
       "module": "ci-security",
       "sha256": "14c0168528bec94d7c6740faf58876b14c49a760114eaaff8ac72c86fc39fa2f"
     },
+    ".github/rulesets/release-tags.json": {
+      "module": "release",
+      "seed": true
+    },
+    "docs/conventions/release.md": {
+      "module": "release",
+      "sha256": "148ef90df696dff10392732ef253ae6215ec14372e3b3b4f17e92585782dc2d0"
+    },
+    "docs/runbook/release.md": {
+      "module": "release",
+      "seed": true
+    },
+    "scripts/guards.d/32-release/release-tags.mjs": {
+      "module": "release",
+      "sha256": "8585892bc113bfbe83266dce297428954ce096f9a4a5243ecaaaf11eb755cd0a"
+    },
+    "scripts/guards.d/32-release/release-tags.test.mjs": {
+      "module": "release",
+      "sha256": "85a43032e7761abdfe2f71c31eb2cfafdad84cea82fc304c9694812d695d65d8"
+    },
+    "scripts/guards.d/32-release.sh": {
+      "module": "release",
+      "sha256": "0afe1d30c22b993ffc91543d82a638f89e05796020b178ff0f7c2b698941b13b"
+    },
     ".github/workflows/pr-lifecycle-approval.yml": {
       "module": "pr-lifecycle",
       "sha256": "b0d27a6aa58327d4f82f3e486bf942360950aacdae7127886a6b383e9ba3483d"
@@ -301,6 +329,8 @@
     "parallel-sessions:docs/conventions/README.md#conventions-index",
     "pr-lifecycle:CLAUDE.md#conventions",
     "pr-lifecycle:docs/conventions/README.md#conventions-index",
+    "release:CLAUDE.md#conventions",
+    "release:docs/conventions/README.md#conventions-index",
     "weekly-digest:CLAUDE.md#conventions",
     "weekly-digest:docs/conventions/README.md#conventions-index"
   ],

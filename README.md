@@ -91,6 +91,7 @@ node /path/to/claude-template/bin/harness.mjs show . scripts/security-checks.sh 
 | `claude-ci` | on demand | `@claude` on plain issues of a private repository, with the job token only |
 | `openspec` | on demand | the OpenSpec convention (specs for current behaviour, changes for work in flight) and its validation guard |
 | `headroom` | on demand | how to run the Headroom compression proxy on one machine (pinned install, a launch script with a clean environment and the egress switches), and a guard that keeps proxy routing, Headroom wiring and its local state out of git |
+| `release` | on demand, projects that tag releases | deploy is not release: a runbook for the preparation pull request, the tag on a deployed green commit and the release with its rollback commit; a tag ruleset to import that keeps `v*` tags to the owner; a guard that keeps every secret a tag job reads in a release environment and production out of its reach (RL-1..5) |
 
 `node bin/harness.mjs list` prints the same with each module's requirements.
 
@@ -118,6 +119,7 @@ Each module's convention page says where its piece comes from and what has actua
 | `eco-design` | Ran once live, on the kit's own pull request that added it: green-claude fetched at the pinned commit, the 8 changed files of covered kinds audited, 12 new findings reported as annotations and in the log, ECO-HEB-06 left out, the check green with `fail_on: none`. A first run had stopped on the shape of the real rule catalogues, fixed since. The script is unit-tested against a stand-in of the audit. The inventory, a blocking level and a required check have not run. |
 | `headroom` | Written from Headroom 0.44.0's source, read and never executed. Its launch script ran once against a stand-in `headroom` (environment, arguments, refusals); the real proxy was not started and no session went through it. The guard is tested on tables, and was reviewed adversarially four times: each pass found bypasses the previous one had missed, until the guard was changed to read every committed file rather than model what Claude Code loads; the fourth pass confirmed its findings by running Claude Code with a stand-in `headroom`. What it still does not see is listed on the page. Its page lists what is unknown and has a live check. |
 | `app-verification` | Written for the kit. The guard is tested in the kit's suite and was tried by hand in a scratch project (no line, an open point, a stale run, GitHub's merge commit); it has never run on a live pull request. |
+| `release` | The scheme comes from a project that runs it across its releases; the module, its guard and its workflow reader are written for the kit and tested in its suite, and the kit's root installs it. RL-5 has not read a live tag ruleset yet. |
 
 Treat anything marked "has not run", and every part of a piece this table does not say has run, as a draft until you have watched it work once.
 
@@ -236,7 +238,7 @@ node bin/record-tool-output.mjs <id>  # after a change of pin: what the module's
 
 No workflow commits the version or opens the release pull request: a bot that writes to `main` without a pull request is a privilege the kit refuses itself, such a commit would start no CI, and a ruleset that forbids direct pushes would stop it; a pull request opened with a job's own token starts no CI either. The level sits in the fragment rather than in a label, so that it is in the diff, reviewed and checked by the tests.
 
-The kit installs part of itself at its root — `core`, `parallel-sessions`, `ci-security`, `pr-lifecycle`, `weekly-digest`, `eco-design` and `openspec` — so `scripts/`, `docs/conventions/` and most of `.github/` here are installed copies of what `modules/` ships, recorded in `.claude/harness.json`. Change the module, then run `node bin/harness.mjs update .`. The statuses in "What has been exercised" change only once a piece has been watched working here.
+The kit installs part of itself at its root — `core`, `parallel-sessions`, `ci-security`, `pr-lifecycle`, `weekly-digest`, `eco-design`, `openspec` and `release` — so `scripts/`, `docs/conventions/` and most of `.github/` here are installed copies of what `modules/` ships, recorded in `.claude/harness.json`. Change the module, then run `node bin/harness.mjs update .`. The statuses in "What has been exercised" change only once a piece has been watched working here.
 
 ## License and security
 
