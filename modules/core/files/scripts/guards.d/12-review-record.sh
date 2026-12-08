@@ -27,7 +27,7 @@
 #         words. Any other text with the skip words (not run, skipped,
 #         omitted...) counts as a skipped pass no derogation can cover; a
 #         list item that names a review pass as a slash command and whose
-#         status only says no (`- /security-review: no`, none, n/a, -...)
+#         status only says no (`- /security-review: no`, n/a, pending, -...)
 #         is a skipped pass of that name. The
 #         date is a day that exists, at most a year ahead; one already past
 #         is a note, never a failure (a gate does not turn red on a calendar
@@ -55,7 +55,7 @@
 # a run on a push or on a schedule sets neither and is skipped.
 # Advisory: a finding is a note and, on a runner, a warning annotation. Set
 # REVIEW_RECORD=enforce to turn it into a failure.
-# RR_SECTION=print: for another guard that reads the record (AV-1..2). It
+# --print-section: for another guard that reads the record (AV-1..2). It
 # prints the record, the lines after its heading, and exits 0 only when RR-1
 # and RR-2 read the description as the owner sees it: one heading, nothing
 # left open above it, the record in plain text.
@@ -64,7 +64,7 @@
 . "$(dirname "$0")/_lib.sh"
 export LC_ALL=C # byte-wise matching in every awk: gawk under a UTF-8 locale refuses byte ranges
 section_only=""
-[ "${RR_SECTION:-}" = print ] && section_only=1
+[ "${1:-}" = --print-section ] && section_only=1
 
 # RR-3 runs first: on a laptop the rest is skipped.
 if [ -z "$section_only" ] && [ -z "${GITHUB_ACTIONS:-}" ] && in_git && git remote get-url origin >/dev/null 2>&1; then
@@ -149,8 +149,10 @@ heads=$(printf '%s\n' "$body" | unix_lines | awk "$STRIP_AWK"'
   # A letter from another alphabet may stand for any letter of the title.
   function looks(s,   a) { a = strip(s); gsub(/[\300-\367][\200-\277]*/, "?", a); gsub(/[^a-z?]/, "", a); return a ~ alike }
   BEGIN { alike = "^(r|[?])(e|[?])(v|[?])(i|[?])(e|[?])(w|[?])(r|[?])(e|[?])(c|[?])(o|[?])(r|[?])(d|[?])$"
-    # Tags that hide or fold what follows until they close.
-    hide = "^(details|pre|script|style|textarea|plaintext|xmp|noscript|template|iframe|noembed|noframes|object|svg|math|select|title)$" }
+    # Tags that hide or fold what follows until they close, and those an
+    # HTML parser carries into every block that follows (formatting
+    # elements: strike-through, emphasis...) or hides (rp).
+    hide = "^(details|pre|script|style|textarea|plaintext|xmp|noscript|template|iframe|noembed|noframes|object|svg|math|select|title|rp|rt|ruby|a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u|del|ins|sub|sup|mark|q|kbd|samp|var)$" }
   { raw = $0; l = tolower(raw); exact = (raw ~ /^ ? ? ?##[ \t]+[Rr]eview [Rr]ecord[ \t]*$/)
     if (inf) { f = l; sub(/^([ \t]|>|[-*+][ \t]|[0-9]+[.)][ \t])*/, "", f); run = f; sub(/[ \t]*$/, "", run); if (run != "" && length(run) >= flen && run !~ ("[^" inf "]")) inf = ""; prev = ""; next }
     if (inc) { p = index(l, "-->"); prev = ""; if (!p) next; inc = 0; l = substr(l, p + 3) }
@@ -301,8 +303,8 @@ if [ "$found" -gt 0 ]; then
         while (extra-- > 0) { s++; sname[s] = "" }
         # A review pass (a slash command) whose status only says no is a
         # skipped pass too, named so that a derogation can cover it.
-        if (!n && x ~ "^([-*+]|[0-9]+[.)]) /[a-z0-9_.-]+: (no|none|n/a|na|nil|skip|todo|tbd|-|—)[.!]?$") {
-          y = x; sub(/^([-*+]|[0-9]+[.)]) /, "", y); sub(/:.*$/, "", y); s++; sname[s] = y; continue }
+        if (!n && x ~ "^([-*+]|[0-9]+[.)]) /[a-z0-9_.-]+ ?: ?(no|no run|not done|pending|n/a|na|nil|skip|todo|tbd|-|—)[.!]?$") {
+          y = x; sub(/^([-*+]|[0-9]+[.)]) /, "", y); sub(/ ?:.*$/, "", y); s++; sname[s] = y; continue }
         if (!n) continue
         if (n == 1 && x ~ ("^- " pass ": not run$")) { s++; sname[s] = substr(x, 3, length(x) - 11); continue }
         if (plain && x ~ ("^- " pass ": not run — not required: ")) n--

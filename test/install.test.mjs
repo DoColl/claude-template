@@ -2384,6 +2384,11 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- Passes skipped: none"), false, "skipped: none is still the words: write that every pass ran"],
     [rec("- Tests: 120 passed, 2 skipped"), false, "a count with the words: write it otherwise"],
     [rec("- /security-review: no"), false, "a review pass whose status only says no is a skipped pass"],
+    [rec("- /security-review:no"), false, "no space after the colon"],
+    [rec("- /security-review : pending"), false, "a space before the colon, pending"],
+    [rec("- /code-review: not done"), false, "not done"],
+    [rec("- /code-review: no run"), false, "no run"],
+    [rec("- /security-review: none"), true, "none reads as no findings"],
     [rec("1. /code-review: n/a."), false, "a numbered item, n/a and a period"],
     [rec("+ /security-review: -"), false, "a plus bullet and a dash"],
     [rec("- /security-review: no findings"), true, "no findings is a pass that ran"],
@@ -2506,10 +2511,14 @@ test("RR-1..2: a pull request description without a current review record, or wi
   assert.equal(rr({ PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" }).status, 1, "a pull request with an empty description has no record");
   assert.equal(rr({ PR_BODY_FILE: path.join(dir, "missing.md") }).status, 1, "a named file that does not exist is an error");
   assert.equal(rr({ PR_HEAD_SHA: "zz", PR_BODY: good }).status, 1, "a head that is not a hash is an error");
-  // RR_SECTION=print: the record for another guard, only when it reads as the owner sees it; nothing printed otherwise.
-  const sec = (body) => rr({ PR_BODY: body, PR_HEAD_SHA: head, RR_SECTION: "print" });
+  // --print-section: the record for another guard, only when it reads as the owner sees it; nothing printed otherwise.
+  const sec = (body) => run(dir, "bash", ["scripts/guards.d/12-review-record.sh", "--print-section"], { env: { ...ENV, CI: "", GITHUB_ACTIONS: "", PR_BODY_FILE: "", PR_BODY: body, PR_HEAD_SHA: head, REVIEW_RECORD: "" } });
+  assert.equal(rr({ PR_BODY: "## Review record\n\nx\n", PR_HEAD_SHA: head, RR_SECTION: "print" }).stdout.includes("\nx\n"), false, "the mode is an argument, never read from the environment");
   let p = sec("Intro.\n\n## Review record\n\nDevice run: on abc1234 pass\n");
   assert.equal(p.status, 0, output(p)); assert.equal(p.stdout, "\nDevice run: on abc1234 pass\n", "the lines after the heading, nothing else");
+  for (const [body, why] of [["Intro\n\n<rp>\n\n## Review record\n\nx\n", "an rp left open above"], ["Intro\n\n<del>\n\n## Review record\n\nx\n", "a del left open above"], ["Intro <s>\n\n## Review record\n\nx\n", "an s left open on a line above"]]) {
+    p = sec(body); assert.notEqual(p.status, 0, why); assert.equal(p.stdout, "", `${why}: nothing printed`);
+  }
   p = sec("Tests: 3 skipped.\n\n## Review record\n\nx\n");
   assert.equal(p.status, 0, `skip words above are RR-2's to report, they hide no line\n${output(p)}`);
   for (const [body, why] of [["## Review record\n\n<!-- Device run: on abc1234 pass -->\n", "a comment in the record"], ["<details>\n\n## Review record\n\nx\n", "a folded block open above"], ["## Review record\n\nx\n\n## Review record\n\ny\n", "two headings"], ["Intro.\n", "no record"]]) {

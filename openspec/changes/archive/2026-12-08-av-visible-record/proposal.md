@@ -4,9 +4,9 @@ AV-1..2 read the review record with an awk of their own that skipped code fences
 
 ## What Changes
 
-- `core`: `12-review-record.sh` can print the record for another guard (`RR_SECTION=print`): the lines after the one heading the owner sees, only when nothing is left open above it and the record is plain text; otherwise it prints nothing and exits non-zero.
+- `core`: `12-review-record.sh` can print the record for another guard (`--print-section`): the lines after the one heading the owner sees, only when nothing is left open above it and the record is plain text; otherwise it prints nothing and exits non-zero.
 - `app-verification`: AV-1..2 read the record through it. A record that is not one the owner sees as written fails AV-1, whatever `REVIEW_RECORD` says.
-- `core`: RR-2 counts `- /<pass>: no` (none, n/a, skip, todo, -), a review pass named as a slash command, as a skipped pass of that name.
+- `core`: RR-2 counts `- /<pass>: no` (n/a, pending, not done, skip, todo, -), a review pass named as a slash command, as a skipped pass of that name.
 
 ## Impact
 

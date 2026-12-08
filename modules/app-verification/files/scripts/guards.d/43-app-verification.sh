@@ -116,7 +116,7 @@ if [ "$touched" -eq 0 ]; then
   finish
 fi
 
-# The record as RR-1 and RR-2 read it (12-review-record.sh, RR_SECTION=print):
+# The record as RR-1 and RR-2 read it (12-review-record.sh --print-section):
 # only a record the owner sees as written, one heading with nothing left open
 # above it and plain text to the end of the description. A line hidden from
 # the owner (a comment, a folded block, a heading in a comment above the
@@ -125,8 +125,8 @@ fi
 # (128 KiB on Linux), a description is not.
 body_file=$(mktemp) || { fail "AV-1: no temporary file for the description"; finish; }
 trap 'rm -f "$body_file"' EXIT
-printf '%s\n' "$body" > "$body_file"
-if ! section=$(RR_SECTION=print PR_BODY_FILE="$body_file" PR_BODY= PR_HEAD_SHA="$head" bash "$(dirname "$0")/12-review-record.sh" 2>/dev/null); then
+printf '%s\n' "$body" > "$body_file" || { fail "AV-1: the description could not be written to a temporary file"; finish; }
+if ! section=$(PR_BODY_FILE="$body_file" PR_BODY= PR_HEAD_SHA="$head" bash "$(dirname "$0")/12-review-record.sh" --print-section 2>/dev/null); then
   report AV-1 "the pull request changes $touched path(s) of the client app and its review record is not one the owner sees as written: one \`## Review record\` heading, nothing left open above it, the record in plain text to the end of the description (RR-1, RR-2)"
   finish
 fi
