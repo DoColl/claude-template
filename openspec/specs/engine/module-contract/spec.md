@@ -112,3 +112,11 @@ Enforced by: `test/engine.test.mjs` "every post-install line and summary is one 
 #### Scenario: a multi-line step
 - **WHEN** a `postInstall` entry holds a line break
 - **THEN** the engine test fails
+
+### Requirement: Workflows follow the workflow contract
+Every workflow a module ships, and every one the kit runs, SHALL have a top-level `permissions: {}`, a `timeout-minutes` on each job that has a `runs-on`, `persist-credentials: false` on each checkout unless its job has `contents: write` and says why, and no `${{ }}` inside `run:`. A job's runner is left to review.
+Enforced by: `test/engine.test.mjs` "every workflow the kit ships or runs follows…", "workflowBreaches reads…".
+
+#### Scenario: an expression in a script
+- **WHEN** a shipped workflow writes `${{ github.head_ref }}` inside a `run:` block
+- **THEN** the engine test fails

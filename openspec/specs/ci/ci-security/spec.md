@@ -68,3 +68,11 @@ Enforced by: the script's refusal, with zizmor (`test/install.test.mjs` "ci-secu
 #### Scenario: a replaced archive
 - **WHEN** the downloaded archive does not match its pinned sha256
 - **THEN** the script fails and the scanner does not run
+
+### Requirement: The Dependabot file it ships keeps the Actions pins current
+The seed `.github/dependabot.yml` SHALL watch `github-actions` at `/` weekly with a cooldown, patch and minor in separate groups, no `allow:`, and the modules' groups first; each module's group SHALL name its actions, no wildcard. What the project adds to its seed is its own.
+Enforced by: `test/engine.test.mjs` "the dependabot.yml the kit ships watches the Actions pins…".
+
+#### Scenario: one group for patch and minor
+- **WHEN** the shipped file puts patch and minor updates in one group
+- **THEN** the engine test fails
