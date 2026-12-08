@@ -7,7 +7,7 @@ How the kit records what a pinned tool writes into a project (`openspec init`, f
 
 ### Requirement: The recording is made by running the pinned tool
 `node bin/record-tool-output.mjs <module>` SHALL install the package the module pins from its lockfile with `npm ci --ignore-scripts`, run the recorded command in an empty git repository with the recorded environment, and write every file (with its executable bit) and link it left there into `entries`, with the pinned version.
-Enforced by: no automated test (it needs npm and the registry).
+Enforced by: untested — it needs npm and the registry.
 
 #### Scenario: pin bumped
 - **WHEN** a module's pin changes and the command is run
@@ -15,7 +15,7 @@ Enforced by: no automated test (it needs npm and the registry).
 
 ### Requirement: Check mode tells whether the recording is current
 With `--check`, the command SHALL write nothing and exit 1 when the recording differs from what the tool writes now.
-Enforced by: no automated test.
+Enforced by: untested — it needs npm and the registry.
 
 #### Scenario: stale recording
 - **WHEN** the tool now writes a file the recording lacks

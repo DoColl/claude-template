@@ -676,7 +676,7 @@ async function collect(gh, repo, now) {
   };
 }
 
-async function publish(gh, owner, { count, markdown }, now) {
+export async function publish(gh, owner, { count, markdown }, now) {
   // Labels are idempotent: 422 = already there.
   for (const [name, color, description] of [
     [DIGEST_LABEL, '0E8A16', 'Weekly digest of what waits on the owner'],

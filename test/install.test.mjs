@@ -1385,6 +1385,72 @@ test("git-hooks: pre-push blocks on a red gate and lets a deletion through", () 
   assert.equal(push("").status, 0);
 });
 
+test("git-hooks: pre-commit scans the staged changes with the repository's gitleaks config, and refuses on a finding", () => {
+  if (!kit.modules.has("git-hooks")) return;
+  const dir = tmp();
+  install(dir, ["git-hooks"]);
+  const bin = path.join(dir, "fake-bin");
+  fs.mkdirSync(bin);
+  // A stand-in gitleaks: records its arguments, exits with the code the test asks for.
+  write(dir, "fake-bin/gitleaks", '#!/bin/sh\nprintf "%s\\n" "$@" > "$GITLEAKS_ARGS"\nexit "${GITLEAKS_EXIT:-0}"\n', 0o755);
+  const sh = run(os.tmpdir(), "bash", ["-c", "type -P sh"]).stdout.trim();
+  const args = path.join(dir, "args");
+  const commit = (env) => run(dir, sh, [".githooks/pre-commit"], { env: { ...ENV, GITLEAKS_ARGS: args, ...env } });
+  const clean = commit({ PATH: `${bin}:${ENV.PATH}` });
+  assert.equal(clean.status, 0, output(clean));
+  const given = read(dir, "args").split("\n");
+  for (const a of ["git", "--staged", "--redact", "--config", ".gitleaks.toml"]) assert.ok(given.includes(a), `pre-commit passes ${a} to gitleaks: ${given.join(" ")}`);
+  assert.equal(given[given.indexOf("--exit-code") + 1], "1", "a finding is gitleaks' exit 1");
+  assert.equal(commit({ PATH: `${bin}:${ENV.PATH}`, GITLEAKS_EXIT: "1" }).status, 1, "a finding refuses the commit");
+  const none = path.join(dir, "no-bin");
+  fs.mkdirSync(none);
+  const missing = commit({ PATH: none });
+  assert.equal(missing.status, 1, "without gitleaks the hook refuses rather than letting the commit through");
+  assert.match(missing.stderr, /pre-commit: gitleaks not found/);
+});
+
+// The kit's own release workflow, not a module's: its one step is run as written, with a stand-in `gh`.
+test("release.yml tags the version of kit.json once, leaves an existing tag where it is, and refuses a version that is not semver", (t) => {
+  const yml = read(KIT_ROOT, ".github/workflows/release.yml");
+  const m = /^ {8}run: \|\n((?: {10}.*\n|\n)+)/m.exec(yml);
+  assert.ok(m, "release.yml has one run: | step");
+  const script = m[1].split("\n").map((l) => l.slice(10)).join("\n");
+  const bash = run(os.tmpdir(), "bash", ["-c", "type -P bash"]).stdout.trim();
+  for (const tool of ["jq", "base64"]) if (!run(os.tmpdir(), "bash", ["-c", `type -P ${tool}`]).stdout.trim()) {
+    if (process.env.CI) assert.fail(`${tool} is missing on this runner`);
+    return t.skip(`${tool} is not installed here`);
+  }
+  const dir = tmp();
+  // gh api <path> [--jq …] [-f k=v…]: kit.json's content (base64), a tag that exists or not, the creation logged.
+  write(dir, "bin/gh", [
+    "#!/usr/bin/env bash",
+    'echo "$*" >> "$GH_LOG"',
+    'case "$2" in',
+    '  */contents/kit.json\\?ref=*) printf "%s" "$KIT_JSON" | base64 ;;',
+    '  */git/ref/tags/*) [ "${2##*/}" = "$EXISTING" ] ;;',
+    '  */git/refs) echo "{}" ;;',
+    "  *) exit 9 ;;",
+    "esac",
+    "",
+  ].join("\n"), 0o755);
+  const log = path.join(dir, "log");
+  const step = (kitJson, existing) => {
+    fs.writeFileSync(log, "");
+    const env = { ...ENV, PATH: `${path.join(dir, "bin")}:${ENV.PATH}`, GH_LOG: log, KIT_JSON: kitJson, EXISTING: existing, GH_REPO: "o/r", SHA: "a".repeat(40) };
+    return { ...run(dir, bash, ["-c", script], { env }), calls: read(dir, "log") };
+  };
+  const created = step('{"version": "1.2.3"}', "");
+  assert.equal(created.status, 0, output(created));
+  assert.match(created.calls, /^api repos\/o\/r\/git\/refs -f ref=refs\/tags\/v1\.2\.3 -f sha=a{40}$/m, "the tag is created on the pushed commit");
+  const kept = step('{"version": "1.2.3"}', "v1.2.3");
+  assert.equal(kept.status, 0, output(kept));
+  assert.match(kept.stdout, /v1\.2\.3 already exists: left where it is/);
+  assert.doesNotMatch(kept.calls, /git\/refs /, "an existing tag is never moved");
+  const bad = step('{"version": "1.2"}', "");
+  assert.equal(bad.status, 1, "a version that is not x.y.z fails the job");
+  assert.doesNotMatch(bad.calls, /git\/refs /, "and creates nothing");
+});
+
 // Git exports GIT_DIR to a hook run from a linked worktree, and a `!` alias or `rebase -x` does the same. Inherited by
 // the gate, it pointed a guard's `git init` in a scratch directory at the real repository: `core.bare = true`, and a tag.
 test("git-hooks, core: the gate never writes to the repository through an inherited GIT_DIR", () => {
