@@ -218,7 +218,7 @@ export function actionTouched(paths, ecosystem) {
 export function majorRelease(name, paths, majors, ecosystem) {
   if (!majors || majors.error || !Array.isArray(majors.derogations) || !parseDay(majors.today)) return { ok: false, why: `${MAJORS} could not be read${majors?.error ? `: ${majors.error}` : ''}` };
   if (!paths.length) return { ok: false, why: 'no changed path to judge by' };
-  // A composite action outside .github/ runs with the workflow's token too, whatever the branch calls the update.
+  // An Action's major never: see actionTouched.
   const action = actionTouched(paths, ecosystem);
   if (action) return { ok: false, why: action };
   if (!ecosystem) return { ok: false, why: 'the branch names no ecosystem (dependabot/<ecosystem>/…)' };

@@ -243,7 +243,7 @@
     },
     "scripts/pr-lifecycle.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "16082e3adcceaa822623c6d6db618cd68b29720e395ed6594d5c08babacc14d1"
+      "sha256": "eb6944bef6b5995ddf61ab5034dda1ba0a7401680ca022b91b119d7853eb716e"
     },
     "scripts/pr-lifecycle.test.mjs": {
       "module": "pr-lifecycle",
