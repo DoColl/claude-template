@@ -12,11 +12,12 @@
 // runs what a pull request carries: the workflow runs this file from the
 // default branch.
 //
-// Usage: node scripts/pr-lifecycle.mjs <pass|main|dispatch|check>
+// Usage: node scripts/pr-lifecycle.mjs <pass|main|dispatch|check|majors>
 //   pass      a pull request: the one of the triggering run, or PR (dispatch)
 //   main      a run on the default branch ended: open or close its issue
 //   dispatch  after a merge: start the workflows of postMergeDispatch
 //   check     the settings against the repository's workflows (guard PL-4)
+//   majors    the Dependabot major derogations, checked (guard PL-7)
 // env GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_PATH, GITHUB_OUTPUT,
 //     MERGE_METHOD (off|merge|squash|rebase), MANUAL_MERGE_RE, PR, MERGED_SHA.
 
@@ -108,9 +109,122 @@ export function checkEnv(env) {
   // The lane's patterns: one this script cannot read holds the lane (heldPaths, dependabotVerdict), never the pass,
   // so that a value carried over from another module does not stop the merges on approval.
   const projectGate = usablePattern(env.PROJECT_GATE_RE ?? '^$');
-  // Kept as text: dependabotVerdict joins it to ^\.github/, and an empty or unusable one holds every major.
-  const majorHold = env.MAJOR_HOLD_RE ?? '.';
-  return { method, manual, projectGate, majorHold };
+  return { method, manual, projectGate };
+}
+
+// ── Dependabot major derogations ────────────────────────────────────────────
+// Every Dependabot major holds for an approval, unless scripts/dependabot-majors.json names its package with a
+// reason and a review date at most a year ahead. A date past stops releasing (the major holds again) and the weekly
+// digest lists it; the gate does not turn red on a calendar date. The file is in GATE_RE: a pull request that writes
+// it never merges without an approval, and a pass reads it from the default branch.
+
+export const MAJORS = 'scripts/dependabot-majors.json';
+// An ecosystem as Dependabot writes it in its branch names (npm_and_yarn, pip, docker, go_modules…), not the
+// package-ecosystem key of dependabot.yml. Never github_actions: an Action runs with the workflow's token, wherever
+// its action.yml sits.
+const ECOSYSTEM = /^[a-z0-9][a-z0-9_-]{0,40}$/;
+// A dependency as Dependabot names it (npm scopes, Maven coordinates, Go modules, images): no space, no quote.
+const DEP_NAME = /^[A-Za-z0-9@][A-Za-z0-9@\/._:+-]{0,213}$/;
+// A directory of the repository, `/` for its root; no `.` or `..` segment.
+const DIRECTORY = /^\/?(?:[A-Za-z0-9_@-][A-Za-z0-9._@-]*)(?:\/[A-Za-z0-9_@-][A-Za-z0-9._@-]*)*\/?$|^\/$/;
+
+/** Today at UTC midnight, as YYYY-MM-DD. */
+export const isoDay = (d) => d.toISOString().slice(0, 10);
+
+/** A YYYY-MM-DD that is a real date, as a Date at UTC midnight, or null. */
+export function parseDay(s) {
+  if (typeof s !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s)) return null;
+  const d = new Date(`${s}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || isoDay(d) !== s ? null : d;
+}
+
+/** The ecosystem of a Dependabot branch, `dependabot/<ecosystem>/…`, or null (another separator: nothing matches). */
+export function ecosystemOf(ref) {
+  return /^dependabot\/([a-z0-9][a-z0-9_-]{0,40})\//.exec(ref ?? '')?.[1] ?? null;
+}
+
+/** The last day a review may be set on: the same day a year later (a 29 February, on 1 March). */
+export function latestReview(today) {
+  return new Date(Date.UTC(today.getUTCFullYear() + 1, today.getUTCMonth(), today.getUTCDate()));
+}
+
+/** `/api/`, `api` → `api/`; `/` → `` (every path). */
+export function dirPrefix(d) {
+  const t = String(d).replace(/^\/+|\/+$/g, '');
+  return t ? `${t}/` : '';
+}
+
+/**
+ * The derogations, checked whole: throws on anything malformed, so that a derogation with no reason, no date, a
+ * date past the bound or a package twice never passes the gate. today: a Date at UTC midnight.
+ */
+export function checkMajors(data, today) {
+  const where = MAJORS;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${where}: an object with a \`derogations\` list`);
+  const extra = Object.keys(data).filter((k) => k !== 'derogations');
+  if (extra.length) throw new Error(`${where}: unknown key ${plain(extra[0])} (only \`derogations\`)`);
+  if (!Array.isArray(data.derogations)) throw new Error(`${where}: \`derogations\` is a list`);
+  const latest = latestReview(today);
+  const seen = new Set();
+  return data.derogations.map((d, n) => {
+    const at = `${where}: derogation #${n + 1}`;
+    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${at} is not an object`);
+    const unknown = Object.keys(d).filter((k) => !['ecosystem', 'dependency', 'directory', 'reason', 'review_by'].includes(k));
+    if (unknown.length) throw new Error(`${at}: unknown key ${plain(unknown[0])}`);
+    if (typeof d.ecosystem !== 'string' || !ECOSYSTEM.test(d.ecosystem)) throw new Error(`${at}: \`ecosystem\` is the ecosystem as Dependabot names it in its branches (npm_and_yarn, pip, docker, go_modules…): a name alone would release another ecosystem's package of that name`);
+    if (d.ecosystem === 'github_actions') throw new Error(`${at}: no derogation for github_actions: an Action runs with the workflow's token, and its majors always wait for an approval`);
+    if (typeof d.dependency !== 'string' || !DEP_NAME.test(d.dependency)) throw new Error(`${at}: \`dependency\` is a package name as Dependabot writes it (no space or quote)`);
+    if (d.directory !== undefined && (typeof d.directory !== 'string' || !DIRECTORY.test(d.directory) || d.directory.split('/').some((s) => s === '.' || s === '..'))) throw new Error(`${at}: \`directory\` is a directory of the repository, such as /api (/ for the root)`);
+    if (typeof d.reason !== 'string' || !d.reason.trim()) throw new Error(`${at}: \`reason\` says why this package's majors may merge with no approval`);
+    const due = parseDay(d.review_by);
+    if (!due) throw new Error(`${at}: \`review_by\` is not a YYYY-MM-DD date`);
+    if (due > latest) throw new Error(`${at}: \`review_by\` ${d.review_by} is more than a year ahead (${isoDay(latest)} at the latest): a derogation is looked at again within a year`);
+    const key = `${d.ecosystem} ${d.dependency} ${dirPrefix(d.directory ?? '/')}`;
+    if (seen.has(key)) throw new Error(`${at}: a second derogation for ${plain(d.dependency)} in the same ecosystem and directory`);
+    seen.add(key);
+    return { ecosystem: d.ecosystem, dependency: d.dependency, prefix: dirPrefix(d.directory ?? '/'), directory: d.directory ?? '/', reason: d.reason, review_by: d.review_by };
+  });
+}
+
+/** The derogations of a checkout: { derogations, today } (none when the file is absent) or { error }. Never throws. */
+export function loadMajors(root, today) {
+  const file = join(root, MAJORS);
+  if (!existsSync(file)) return { derogations: [], today: isoDay(today) };
+  try { return { derogations: checkMajors(JSON.parse(readFileSync(file, 'utf8')), today), today: isoDay(today) }; }
+  catch (e) { return { error: e instanceof SyntaxError ? `${MAJORS} is not valid JSON` : e.message }; }
+}
+
+/**
+ * What a derogation does for this major: { ok: true, by } when one names the package in the ecosystem of the
+ * Dependabot branch, covers every changed path and is not past its review date; { ok: false, why } otherwise. A path
+ * under .github/ is never released: an Action runs with the workflow's token.
+ */
+export function majorRelease(name, paths, majors, ecosystem) {
+  if (!majors || majors.error || !Array.isArray(majors.derogations) || !parseDay(majors.today)) return { ok: false, why: `${MAJORS} could not be read${majors?.error ? `: ${majors.error}` : ''}` };
+  if (!paths.length) return { ok: false, why: 'no changed path to judge by' };
+  if (paths.some((p) => p.startsWith('.github/'))) return { ok: false, why: 'a path under .github/' };
+  // A composite action outside .github/ runs with the workflow's token too, whatever the branch calls the update.
+  if (paths.some((p) => /(^|\/)action\.ya?ml$/i.test(p))) return { ok: false, why: 'an action.yml, which runs with the workflow\'s token' };
+  if (!ecosystem) return { ok: false, why: 'the branch names no ecosystem (dependabot/<ecosystem>/…)' };
+  if (ecosystem === 'github_actions') return { ok: false, why: 'an Action, which runs with the workflow\'s token' };
+  const named = majors.derogations.filter((d) => d.dependency === name && d.ecosystem === ecosystem);
+  if (!named.length) return { ok: false, why: `no derogation for ${ecosystem} in ${MAJORS}` };
+  const covering = named.filter((d) => paths.every((p) => p.startsWith(d.prefix)));
+  if (!covering.length) {
+    const outside = paths.find((p) => named.every((d) => !p.startsWith(d.prefix)));
+    return { ok: false, why: `its derogation is for ${named.map((d) => plain(d.directory)).join(', ')}, and ${plain(outside ?? paths[0])} is outside it` };
+  }
+  const live = covering.find((d) => d.review_by >= majors.today);
+  if (!live) return { ok: false, why: `its derogation was due for review on ${covering[0].review_by}` };
+  return { ok: true, by: live };
+}
+
+/** PL-7: the derogations, as `level<TAB>text` results. fail: malformed. note: a review that is due. */
+export function majorsReport(majors, today) {
+  if (majors.error) return [{ level: 'fail', text: `PL-7: ${plain(majors.error)}` }];
+  const out = [{ level: 'ok', text: majors.derogations.length ? `PL-7: ${majors.derogations.length} Dependabot major derogation(s), each with its ecosystem, reason and a review date within a year` : `PL-7: no Dependabot major derogation: every major waits for an approval` }];
+  for (const d of majors.derogations) if (d.review_by < isoDay(today)) out.push({ level: 'note', text: `PL-7: the derogation of ${plain(d.dependency)} (${plain(d.ecosystem)}, ${plain(d.directory)}) was due for review on ${d.review_by}: its majors wait for an approval until it is looked at again` });
+  return out;
 }
 
 // ── Pure judgement ──────────────────────────────────────────────────────────
@@ -185,14 +299,14 @@ export function approvalOf({ reviews, head, roles, authors }) {
 }
 
 // ── The unattended lane ─────────────────────────────────────────────────────
-// A merge with no approval: a Dependabot patch or minor (a major only for an indirect dependency, a security update,
-// outside MAJOR_HOLD_RE), or a pull request whose every file matches unattended.paths. Off until the project turns it
+// A merge with no approval: a Dependabot patch or minor (a major only when scripts/dependabot-majors.json releases
+// it), or a pull request whose every file matches unattended.paths. Off until the project turns it
 // on in scripts/pr-lifecycle.config.mjs. Ported from the gate of the auto-merge module, which this one replaced.
 
 // What the gate runs or reads, and the instructions every session loads: never merged without an approval. The kit
 // copies it into the weekly digest and the rework hold (its tests hold the copies equal), read as grep -iE reads it.
 // It still names auto-merge.yml and auto-merge-paths.txt: a project carried over may keep them until it deletes them.
-export const GATE_RE = '(^|/)\\.claude(/|$)|(^|/)\\.agents(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|dependency-freezes(\\.test)?\\.mjs|dependency-freezes\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json|pr-lifecycle(\\.test|\\.config)?\\.mjs)$|^security_review[^/]*\\.md$|^docs/conventions/';
+export const GATE_RE = '(^|/)\\.claude(/|$)|(^|/)\\.agents(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|dependency-freezes(\\.test)?\\.mjs|dependency-freezes\\.json|dependabot-majors\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json|pr-lifecycle(\\.test|\\.config)?\\.mjs)$|^security_review[^/]*\\.md$|^docs/conventions/';
 // Never in the lane either, whatever the project's patterns: this workflow and its relay, who reviews what, and what
 // Dependabot is allowed to do.
 export const LANE_NEVER = /^\.github\/(workflows\/pr-lifecycle[^/]*\.ya?ml|CODEOWNERS|dependabot\.ya?ml)$|^(docs\/)?CODEOWNERS$|^openspec\//i;
@@ -224,12 +338,12 @@ export function bumpLevel(from, to) {
 /**
  * Whether a Dependabot pull request may merge with no approval, from its commit messages and changed paths:
  * 'merge', or 'hold: <reason>'. Each entry of the updated-dependencies trailer is paired, by name, with its
- * "from A to B" line; a major (trailer or pair), a move to a pre-release, an unreadable version, a GitHub Action
- * minor (it runs with the workflow's token) or an entry without its pair holds. An entry typed indirect is a
- * security update (version updates cover direct dependencies only: PL-6 keeps dependabot.yml so): its major goes
- * through unless a changed path matches .github/ or MAJOR_HOLD_RE.
+ * "from A to B" line; a move to a pre-release, an unreadable version, a GitHub Action minor (it runs with the
+ * workflow's token) or an entry without its pair holds. A major (trailer or pair), direct or indirect, holds unless
+ * a derogation of scripts/dependabot-majors.json releases it (majorRelease); majors: what loadMajors returned;
+ * ecosystem: that of the Dependabot branch (ecosystemOf).
  */
-export function dependabotVerdict(msgs, paths, majorHold) {
+export function dependabotVerdict(msgs, paths, majors, ecosystem) {
   const entries = [];
   let inTrailer = false; let cur = null;
   const flush = () => { if (cur && cur.name) entries.push(cur); cur = null; };
@@ -244,9 +358,12 @@ export function dependabotVerdict(msgs, paths, majorHold) {
     else if (cur && (m = /^ {2}update-type: (\S+)/.exec(line))) cur.update = m[1];
   }
   flush();
-  // By name: a package with any entry not typed indirect (direct in one manifest, indirect in another) is direct.
-  const direct = new Set(entries.filter((e) => e.type !== 'indirect').map((e) => e.name));
-  for (const e of entries) if (e.update === 'version-update:semver-major' && direct.has(e.name)) return `hold: the trailer says semver-major for ${e.name}`;
+  // A major, whether the trailer or the pair says so, needs its derogation.
+  for (const e of entries) {
+    if (e.update !== 'version-update:semver-major') continue;
+    const r = majorRelease(e.name, paths, majors, ecosystem);
+    if (!r.ok) return `hold: the trailer says semver-major for ${e.name}: ${r.why}`;
+  }
   const pairs = [];
   for (const raw of String(msgs ?? '').split('\n')) {
     if (!/^(Bumps|Updates) /.test(raw)) continue;
@@ -267,10 +384,8 @@ export function dependabotVerdict(msgs, paths, majorHold) {
       continue;
     }
     if (level === 'major') {
-      // Only "no path matched" lets an indirect major through: a match, an unusable pattern or no path holds.
-      const re = usablePattern(`^\\.github/|${majorHold || '.'}`);
-      const held = !re || !paths.length || paths.some((p) => re.test(p));
-      if (held || direct.has(name)) return `hold: major bump of ${name}: ${from} -> ${to}`;
+      const r = majorRelease(name, paths, majors, ecosystem);
+      if (!r.ok) return `hold: major bump of ${name}: ${from} -> ${to}: ${r.why}`;
       continue;
     }
     return `hold: ${level} bump of ${name}: ${from} -> ${to}`;
@@ -307,7 +422,7 @@ export function laneOf({ unattended, pr, range, env }) {
     // The author is read from an e-mail anyone can write. A commit Dependabot made is signed by GitHub, which also
     // commits it: anything else is someone writing in Dependabot's name.
     if (range.commits.some((c) => c.commit?.verification?.verified !== true || !COMMITTERS.includes(c.committer?.login))) return no('Dependabot: a commit not signed and committed by GitHub for Dependabot');
-    const verdict = dependabotVerdict(range.commits.map((c) => c.commit?.message ?? '').join('\n'), paths, env.majorHold);
+    const verdict = dependabotVerdict(range.commits.map((c) => c.commit?.message ?? '').join('\n'), paths, env.majors, ecosystemOf(pr.head?.ref));
     return verdict === 'merge' ? { ok: true, kind: 'dependabot', why: 'a Dependabot bump the lane takes' } : no(`Dependabot: ${verdict.replace(/^hold: /, '')}`);
   }
   if (!unattended.paths.length) return no('no unattended path is set');
@@ -454,7 +569,7 @@ const list = (data, what, { capped = false } = {}) => {
   return data;
 };
 // Text written by others, printed on one line: no workflow command can ride on it.
-const plain = (s) => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/::/g, ': :');
+const plain = (s) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').replace(/::/g, ': :');
 
 /** The pull request a triggering run names: by number when GitHub gives one, else by its head (or its title, for a run named after a head). */
 export async function findPull({ api, event, defaultBranch }) {
@@ -784,6 +899,14 @@ export function readWorkflows(dir = join(ROOT, '.github/workflows')) {
 // ── Entry point ─────────────────────────────────────────────────────────────
 
 async function main(mode) {
+  const now = new Date();
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  // PL-7 reads the derogations alone: a settings file PL-3 refuses does not hide them.
+  if (mode === 'majors') {
+    const results = majorsReport(loadMajors(ROOT, today), today);
+    for (const r of results) console.log(`${r.level}\t${r.text}`);
+    process.exit(results.some((r) => r.level === 'fail') ? 1 : 0);
+  }
   const { default: raw } = await import('./pr-lifecycle.config.mjs');
   const config = checkConfig(raw);
   const log = (line) => console.log(line);
@@ -802,7 +925,8 @@ async function main(mode) {
   if (mode === 'main') return onMain({ api, event, config, defaultBranch, owner: repository.owner?.type === 'User' ? repository.owner.login : null, log });
   if (mode !== 'pass') throw new Error(`unknown mode ${mode}`);
   // Only the pass job renders the merge settings: the dispatch and main jobs never read them.
-  const env = checkEnv(process.env);
+  // The derogations as the default branch holds them: one that cannot be read releases no major.
+  const env = { ...checkEnv(process.env), majors: loadMajors(ROOT, today) };
   let number = null;
   if (process.env.PR) {
     if (!/^[1-9][0-9]{0,9}$/.test(process.env.PR)) throw new Error('PR must be a pull request number');

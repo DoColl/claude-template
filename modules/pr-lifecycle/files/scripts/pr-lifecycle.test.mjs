@@ -3,7 +3,7 @@
 // No network: every pass runs against a fake API that records what it writes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
@@ -12,6 +12,7 @@ import config from './pr-lifecycle.config.mjs';
 import {
   checkConfig, checkEnv, globToRegExp, signalApplies, runIsFor, judgeSignal, approvalOf, decide, WRITES,
   bumpLevel, dependabotVerdict, laneOf, checkWritten, heldPaths, GATE_RE,
+  checkMajors, loadMajors, majorRelease, majorsReport, parseDay, ecosystemOf, latestReview, MAJORS,
   findPull, passOn, onMain, dispatchAfterMerge, checkRepository, triggersOf, workflowName, listenedNames,
 } from './pr-lifecycle.mjs';
 
@@ -382,7 +383,7 @@ test('the dispatch and main jobs run without the merge settings, which only the 
 // ── The unattended lane ─────────────────────────────────────────────────────
 
 // The Dependabot table of the auto-merge module this one replaced, on commit bodies in the shapes Dependabot writes and on every shape that
-// must hold. MAJOR_HOLD_RE: ^mobile/.
+// must hold. Derogations (MAJORS_SET): lib-b under /api, x anywhere.
 const AM5 = [
   ["merge", "security update, indirect, no update-type", "api/package-lock.json", "Bumps [@scope/server](https://github.com/example/server) from 2.0.12 to 2.1.6.\n---\nupdated-dependencies:\n- dependency-name: \"@scope/server\"\n  dependency-type: indirect\n..."],
   ["merge", "minor group", "api/package.json", "Bumps the api-minor group with 3 updates in the /api directory:\nUpdates `@scope/core` from 12.0.4 to 12.3.2\nUpdates `@types/node` from 24.13.5 to 24.19.2\nUpdates `globals` from 17.12.0 to 17.14.0\n---\nupdated-dependencies:\n- dependency-name: \"@scope/core\"\n  update-type: version-update:semver-minor\n- dependency-name: \"@types/node\"\n  update-type: version-update:semver-minor\n- dependency-name: globals\n  update-type: version-update:semver-minor\n..."],
@@ -390,14 +391,14 @@ const AM5 = [
   ["merge", "actions patch group", ".github/workflows/ci.yml", "Bumps the actions-patch group with 2 updates: [actions/upload-artifact](https://github.com/actions/upload-artifact) and [actions/download-artifact](https://github.com/actions/download-artifact).\nUpdates `actions/upload-artifact` from 7.0.1 to 7.0.2\nUpdates `actions/download-artifact` from 8.0.1 to 8.0.2\n---\nupdated-dependencies:\n- dependency-name: actions/upload-artifact\n  update-type: version-update:semver-patch\n- dependency-name: actions/download-artifact\n  update-type: version-update:semver-patch\n..."],
   ["hold", "GitHub Action minor", ".github/workflows/ci.yml", "Updates `docker/login-action` from 4.6.0 to 4.7.0\n---\nupdated-dependencies:\n- dependency-name: docker/login-action\n  update-type: version-update:semver-minor\n..."],
   ["hold", "major in the trailer", "api/package.json", "Bumps [lib-a](https://github.com/example/lib-a) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  update-type: version-update:semver-major\n..."],
-  ["hold", "trailer says major, pair looks minor", "api/package.json", "Bumps [x](u) from 1.2.0 to 1.3.0.\n---\nupdated-dependencies:\n- dependency-name: x\n  update-type: version-update:semver-major\n..."],
-  ["merge", "indirect major (security update: the only fix)", "api/package-lock.json", "Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n..."],
-  ["merge", "indirect major typed semver-major", "api/package-lock.json", "Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n  update-type: version-update:semver-major\n..."],
-  ["hold", "direct major without update-type", "api/package.json", "Bumps [lib-a](https://github.com/example/lib-a) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:development\n..."],
+  ["hold", "trailer says major, pair looks minor", "api/package.json", "Bumps [y](u) from 1.2.0 to 1.3.0.\n---\nupdated-dependencies:\n- dependency-name: y\n  update-type: version-update:semver-major\n..."],
+  ["merge", "indirect major its derogation releases", "api/package-lock.json", "Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n..."],
+  ["merge", "indirect major typed semver-major, released", "api/package-lock.json", "Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n  update-type: version-update:semver-major\n..."],
+  ["hold", "direct major without update-type, no derogation", "api/package.json", "Bumps [lib-a](https://github.com/example/lib-a) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:development\n..."],
   ["hold", "indirect move to a pre-release", "api/package-lock.json", "Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1-rc.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n..."],
-  ["hold", "indirect major touching .github/", ".github/workflows/ci.yml", "Bumps [x](u) from 1.0.0 to 2.0.0.\n---\nupdated-dependencies:\n- dependency-name: x\n  dependency-type: indirect\n..."],
-  ["hold", "indirect major under a MAJOR_HOLD_RE path", "mobile/package-lock.json", "Bumps [lib-b](u) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n..."],
-  ["merge", "indirect 0.x minor (rated major) outside MAJOR_HOLD_RE", "api/package-lock.json", "Bumps [x](u) from 0.3.1 to 0.4.0.\n---\nupdated-dependencies:\n- dependency-name: x\n  dependency-type: indirect\n..."],
+  ["hold", "major touching .github/, though released", ".github/workflows/ci.yml", "Bumps [x](u) from 1.0.0 to 2.0.0.\n---\nupdated-dependencies:\n- dependency-name: x\n  dependency-type: indirect\n..."],
+  ["hold", "indirect major outside its derogation's directory", "mobile/package-lock.json", "Bumps [lib-b](u) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n..."],
+  ["merge", "indirect 0.x minor (rated major), released", "api/package-lock.json", "Bumps [x](u) from 0.3.1 to 0.4.0.\n---\nupdated-dependencies:\n- dependency-name: x\n  dependency-type: indirect\n..."],
   ["hold", "type line outside the trailer block", "api/package-lock.json", "Bumps [lib-a](u) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:development\n...\n  dependency-type: indirect"],
   ["hold", "same package direct in one manifest, indirect in another", "api/package-lock.json", "Updates `lib-a` from 17.4.2 to 18.0.9\nUpdates `lib-a` from 16.4.7 to 16.6.1\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:development\n- dependency-name: lib-a\n  dependency-type: indirect\n..."],
   ["hold", "group: direct major next to an indirect one", "api/package-lock.json", "Updates `lib-b` from 9.0.5 to 11.0.1\nUpdates `lib-a` from 17.4.2 to 18.0.9\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n- dependency-name: lib-a\n  dependency-type: direct:production\n..."],
@@ -412,21 +413,125 @@ const AM5 = [
   ["hold", "no trailer", "api/package.json", "Bumps [x](u) from 1.0.0 to 1.0.1."],
 ];
 
-test('Dependabot: patch and minor merge, a major only when indirect and outside MAJOR_HOLD_RE, the rest holds', () => {
+const TODAY = '2026-12-08';
+const majorsOf = (derogations, today = TODAY) => ({ derogations: checkMajors({ derogations }, parseDay(today)), today });
+const NPM = 'npm_and_yarn';
+const dero = (dependency, over = {}) => ({ ecosystem: NPM, dependency, reason: 'the only fix of an advisory', review_by: '2027-03-01', ...over });
+const MAJORS_NONE = majorsOf([]);
+const MAJORS_SET = majorsOf([dero('lib-b', { directory: '/api' }), dero('x')]);
+
+test('Dependabot: patch and minor merge, a major only where a dated derogation releases it, the rest holds', () => {
   for (const [want, label, path, body] of AM5) {
-    const got = dependabotVerdict(body, [path], '^mobile/');
+    const got = dependabotVerdict(body, [path], MAJORS_SET, NPM);
     assert.equal(got === 'merge' ? 'merge' : 'hold', want, `${label}: ${got}`);
+    // With no derogation, only what holds no major merges: every merge of the table above that is not a major's.
+    const none = dependabotVerdict(body, [path], MAJORS_NONE, NPM);
+    if (/major|rated major/.test(label)) assert.match(none, /^hold/, `${label}, no derogation: ${none}`);
   }
-  assert.match(dependabotVerdict('Bumps [x](u) from 1.0.0 to 1.0.1.', ['api/package.json'], '.'), /^hold/, 'no trailer');
-  assert.match(dependabotVerdict('', ['api/package.json'], '.'), /^hold/, 'empty body');
-  const indirect = 'Bumps [lib-b](https://github.com/example/lib-b) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: lib-b\n  dependency-type: indirect\n...';
-  for (const [hold, want, label] of [['.', 'hold', 'as shipped, every path'], ['^$', 'merge', 'holding nothing beyond .github/'], ['(', 'hold', 'unusable'], ['', 'hold', 'empty'], [undefined, 'hold', 'unset']]) {
-    const got = dependabotVerdict(indirect, ['api/package-lock.json'], hold);
-    assert.equal(got === 'merge' ? 'merge' : 'hold', want, `indirect major, MAJOR_HOLD_RE ${label}: ${got}`);
-  }
-  assert.match(dependabotVerdict(indirect, [], '^mobile/'), /^hold/, 'no changed path to judge by');
-  assert.match(dependabotVerdict(indirect, ['Mobile/package-lock.json'], '^mobile/'), /^hold/, 'MAJOR_HOLD_RE ignores case, the stricter reading');
-  assert.equal(dependabotVerdict('Bumps [@scope/server](https://github.com/example/server) from 2.0.12 to 2.1.6.\n---\nupdated-dependencies:\n- dependency-name: "@scope/server"\n  dependency-type: indirect\n...', ['api/package-lock.json'], '.'), 'merge', 'an indirect minor, MAJOR_HOLD_RE as shipped');
+  assert.match(dependabotVerdict('Bumps [x](u) from 1.0.0 to 1.0.1.', ['api/package.json'], MAJORS_SET), /^hold/, 'no trailer');
+  assert.match(dependabotVerdict('', ['api/package.json'], MAJORS_SET), /^hold/, 'empty body');
+  assert.equal(dependabotVerdict('Bumps [@scope/server](https://github.com/example/server) from 2.0.12 to 2.1.6.\n---\nupdated-dependencies:\n- dependency-name: "@scope/server"\n  dependency-type: indirect\n...', ['api/package-lock.json'], MAJORS_NONE), 'merge', 'an indirect minor, no derogation');
+});
+
+test('a derogation releases the majors of its package, in its directory, until its review date', () => {
+  const direct = 'Bumps [lib-a](https://github.com/example/lib-a) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...';
+  const v = (majors, paths = ['api/package.json'], body = direct, eco = NPM) => { const got = dependabotVerdict(body, paths, majors, eco); return got === 'merge' ? 'merge' : got; };
+  assert.equal(v(majorsOf([dero('lib-a')])), 'merge', 'a direct major, released (the owner allowed direct majors too)');
+  assert.equal(v(majorsOf([dero('lib-a', { directory: '/api' })]), ['api/package.json', 'api/package-lock.json']), 'merge', 'every path under its directory');
+  assert.equal(v(majorsOf([dero('lib-a', { directory: 'api/' })])), 'merge', 'the directory written without its leading slash');
+  assert.equal(v(majorsOf([dero('lib-a', { directory: '/' })])), 'merge', '/ is the whole repository');
+  assert.equal(v(majorsOf([dero('lib-a', { review_by: TODAY })])), 'merge', 'its review day itself still releases');
+  for (const [majors, paths, label] of [
+    [MAJORS_NONE, undefined, 'no derogation'],
+    [majorsOf([dero('lib-a', { review_by: '2026-12-07' })]), undefined, 'a review date past: holds again'],
+    [majorsOf([dero('lib-ab')]), undefined, 'another package with a longer name'],
+    [majorsOf([dero('Lib-a')]), undefined, 'another case: names are compared as written'],
+    [majorsOf([dero('lib')]), undefined, 'a prefix of the name'],
+    [majorsOf([dero('lib-a', { directory: '/web' })]), undefined, 'another directory'],
+    [majorsOf([dero('lib-a', { directory: '/ap' })]), undefined, 'a directory that is a prefix of the path\'s'],
+    [majorsOf([dero('lib-a', { directory: '/api' })]), ['api/package.json', 'web/package.json'], 'one path outside its directory'],
+    [majorsOf([dero('lib-a')]), ['.github/workflows/ci.yml'], 'a path under .github/'],
+    [majorsOf([dero('lib-a')]), ['api/package.json', '.github/actions/x/action.yml'], 'one path under .github/'],
+    [majorsOf([dero('lib-a')]), [], 'no path to judge by'],
+    [{ error: 'broken' }, undefined, 'a file that could not be read'],
+    [{ derogations: [{ dependency: 'lib-a', prefix: '', directory: '/', review_by: '2027-03-01' }], today: 'soon' }, undefined, 'no date to judge by'],
+    [null, undefined, 'none passed'],
+  ]) assert.match(v(majors, paths), /^hold/, label);
+  // The name alone never releases: the Docker image or the pip package of that name stays held.
+  assert.match(v(majorsOf([dero('lib-a')]), undefined, direct, 'docker'), /no derogation for docker/, 'another ecosystem');
+  assert.match(v(majorsOf([dero('lib-a')]), undefined, direct, null), /names no ecosystem/, 'a branch with another separator');
+  assert.equal(v(majorsOf([dero('lib-a', { ecosystem: 'docker' })]), ['Dockerfile'], direct, 'docker'), 'merge', 'its own ecosystem');
+  // An Action's major outside .github/ (a composite action.yml elsewhere) holds, even with a derogation slipped past PL-7.
+  const forged = { derogations: [{ ecosystem: 'github_actions', dependency: 'lib-a', prefix: '', directory: '/', review_by: '2027-03-01' }], today: TODAY };
+  assert.match(v(forged, ['actions/build/index.js'], direct, 'github_actions'), /an Action,/, 'github_actions never released');
+  assert.match(v(majorsOf([dero('lib-a')]), ['actions/build/Action.YAML'], direct, 'group-name'), /an action\.yml/, 'an action.yml under a group named in place of the ecosystem');
+  assert.equal(v(majorsOf([dero('lib-a')]), ['docs/action.yml.md']), 'merge', 'a file that only begins with action.yml');
+  assert.match(v(majorsOf([dero('lib-a', { directory: '/api' })]), ['api/package.json', 'package-lock.json']), /\/api, and package-lock\.json is outside it/, 'the path outside is named (a workspace lockfile at the root)');
+  assert.deepEqual(['dependabot/npm_and_yarn/api/lib-a-18.0.9', 'dependabot/docker/redis-7', 'dependabot-npm_and_yarn-x', 'feature/x', undefined, 'dependabot/NPM/x'].map(ecosystemOf), [NPM, 'docker', null, null, null, null]);
+  // Two derogations for one package: the one covering the paths and still live releases.
+  assert.equal(v(majorsOf([dero('lib-a', { directory: '/web' }), dero('lib-a', { directory: '/api' })])), 'merge', 'the one for this directory');
+  assert.match(v(majorsOf([dero('lib-a', { directory: '/api', review_by: '2026-01-01' }), dero('lib-a', { directory: '/web' })])), /due for review on 2026-01-01/, 'the one for this directory has lapsed');
+  // A group: each major needs its own.
+  const group = 'Updates `lib-a` from 17.4.2 to 18.0.9\nUpdates `lib-b` from 9.0.5 to 11.0.1\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:production\n- dependency-name: lib-b\n  dependency-type: indirect\n...';
+  assert.match(v(majorsOf([dero('lib-a')]), undefined, group), /^hold: major bump of lib-b/, 'a group with one major left unreleased');
+  assert.equal(v(majorsOf([dero('lib-a'), dero('lib-b')]), undefined, group), 'merge', 'a group whose every major is released');
+  // A derogation releases a major, nothing else: a pre-release, a bad version and an Action's minor still hold.
+  assert.match(v(majorsOf([dero('lib-a')]), undefined, direct.replace('18.0.9', '18.0.0-rc.1')), /^hold: prerelease/);
+  assert.match(v(majorsOf([dero('lib-a')]), undefined, direct.replace('18.0.9', 'abc1234')), /^hold: bad/);
+  assert.equal(majorRelease('lib-a', ['api/package.json'], majorsOf([dero('lib-a')]), NPM).ok, true);
+});
+
+test('PL-7: the derogations file is read whole, its dates bounded', () => {
+  const today = parseDay(TODAY);
+  assert.deepEqual(checkMajors({ derogations: [] }, today), []);
+  assert.doesNotThrow(() => checkMajors({ derogations: [dero('@scope/pkg'), dero('org.example:lib'), dero('github.com/a/b'), dero('library/node', { directory: '/docker/app' })] }, today));
+  assert.doesNotThrow(() => checkMajors({ derogations: [dero('x', { review_by: '2027-12-08' })] }, today), 'a year ahead, to the day');
+  assert.equal(latestReview(parseDay('2028-02-29')).toISOString().slice(0, 10), '2029-03-01', 'a 29 February');
+  assert.doesNotThrow(() => checkMajors({ derogations: [dero('x'), dero('x', { ecosystem: 'pip' })] }, today), 'one name in two ecosystems');
+  for (const [data, re, label] of [
+    [null, /an object/, 'null'], [[], /an object/, 'a list'], [{}, /is a list/, 'no list'], [{ derogations: {} }, /is a list/, 'not a list'],
+    [{ derogations: [], extra: 1 }, /unknown key extra/, 'an unknown top key'],
+    [{ derogations: ['x'] }, /is not an object/, 'a string entry'],
+    [{ derogations: [dero('x', { until: '2027-01-01' })] }, /unknown key until/, 'an unknown key'],
+    [{ derogations: [dero('')] }, /dependency/, 'an empty name'], [{ derogations: [dero('a b')] }, /dependency/, 'a space'],
+    [{ derogations: [dero('"x"')] }, /dependency/, 'a quote'], [{ derogations: [dero('*')] }, /dependency/, 'a wildcard'],
+    [{ derogations: [{ ecosystem: NPM, reason: 'r', review_by: '2027-01-01' }] }, /dependency/, 'no name'],
+    [{ derogations: [dero('x', { directory: '../app' })] }, /directory/, 'a .. segment'],
+    [{ derogations: [dero('x', { directory: 'app/./b' })] }, /directory/, 'a . segment'],
+    [{ derogations: [dero('x', { directory: 'a b' })] }, /directory/, 'a space in the directory'],
+    [{ derogations: [dero('x', { directory: '//' })] }, /directory/, 'two slashes'],
+    [{ derogations: [dero('x', { directory: 3 })] }, /directory/, 'a number'],
+    [{ derogations: [dero('x', { reason: ' ' })] }, /reason/, 'a blank reason'],
+    [{ derogations: [dero('x', { reason: undefined })] }, /reason/, 'no reason'],
+    [{ derogations: [dero('x', { review_by: undefined })] }, /review_by/, 'no date'],
+    [{ derogations: [dero('x', { review_by: '2027-02-30' })] }, /not a YYYY-MM-DD date/, 'a day that does not exist'],
+    [{ derogations: [dero('x', { review_by: '27-01-01' })] }, /not a YYYY-MM-DD date/, 'a short year'],
+    [{ derogations: [dero('x', { review_by: '2027-12-09' })] }, /more than a year ahead \(2027-12-08 at the latest\)/, 'a day past the bound'],
+    [{ derogations: [dero('x', { ecosystem: undefined })] }, /ecosystem/, 'no ecosystem'],
+    [{ derogations: [dero('x', { ecosystem: 'NPM' })] }, /ecosystem/, 'an ecosystem in capitals'],
+    [{ derogations: [dero('x', { ecosystem: 'npm/yarn' })] }, /ecosystem/, 'a slash in the ecosystem'],
+    [{ derogations: [dero('actions/x', { ecosystem: 'github_actions', directory: '/actions' })] }, /no derogation for github_actions/, 'an Action'],
+    [{ derogations: [dero('x'), dero('x', { directory: '/' })] }, /a second derogation/, 'the same package twice for the whole repository'],
+    [{ derogations: [dero('x', { directory: '/api' }), dero('x', { directory: 'api/' })] }, /a second derogation/, 'one directory spelled two ways'],
+  ]) assert.throws(() => checkMajors(data, today), re, label);
+  // The report: a past date is a note, never a failure.
+  const report = majorsReport(majorsOf([dero('x', { review_by: '2026-12-01' }), dero('y')]), today);
+  assert.deepEqual(report.map((r) => r.level), ['ok', 'note']);
+  assert.match(report[1].text, /^PL-7: the derogation of x \(npm_and_yarn, \/\) was due for review on 2026-12-01/);
+  assert.deepEqual(majorsReport({ error: 'bad\n::error::x' }, today), [{ level: 'fail', text: 'PL-7: bad : :error: :x' }]);
+  assert.deepEqual(majorsReport({ error: 'a\tb' }, today), [{ level: 'fail', text: 'PL-7: a b' }], 'a tab never splits a result line');
+  // The file: absent is none; malformed or not JSON is an error, never an exception.
+  const dir = mkdtempSync(join(tmpdir(), 'majors-'));
+  assert.deepEqual(loadMajors(dir, today), { derogations: [], today: TODAY });
+  mkdirSync(join(dir, 'scripts'));
+  writeFileSync(join(dir, MAJORS), '{ "derogations": [ }');
+  assert.match(loadMajors(dir, today).error, /not valid JSON/);
+  writeFileSync(join(dir, MAJORS), JSON.stringify({ derogations: [dero('x', { review_by: '2030-01-01' })] }));
+  assert.match(loadMajors(dir, today).error, /more than a year ahead/);
+  writeFileSync(join(dir, MAJORS), JSON.stringify({ derogations: [dero('x')] }));
+  assert.equal(loadMajors(dir, today).derogations.length, 1);
+  // The file as shipped holds none.
+  assert.deepEqual(loadMajors(join(HERE, '..'), today).error, undefined, `${MAJORS} as it stands here is well formed`);
 });
 
 test('bumpLevel reads versions as the auto-merge gate reads them', () => {
@@ -438,9 +543,9 @@ test('bumpLevel reads versions as the auto-merge gate reads them', () => {
   ]) assert.equal(bumpLevel(from, to), want, `${from} -> ${to}`);
 });
 
-const LANE_ENV = checkEnv({ MERGE_METHOD: 'squash', MANUAL_MERGE_RE: '^$', PROJECT_GATE_RE: '^infra/', MAJOR_HOLD_RE: '.' });
+const LANE_ENV = { ...checkEnv({ MERGE_METHOD: 'squash', MANUAL_MERGE_RE: '^$', PROJECT_GATE_RE: '^infra/' }), majors: MAJORS_NONE };
 const PATCH = 'Bumps [x](u) from 1.0.0 to 1.0.1.\n---\nupdated-dependencies:\n- dependency-name: x\n  update-type: version-update:semver-patch\n...';
-const bot = { user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm/x-1.0.1' }, changed_files: 1 };
+const bot = { user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm_and_yarn/x-1.0.1' }, changed_files: 1 };
 const signed = (login = 'dependabot[bot]', over = {}) => ({ author: { login }, committer: { login: 'web-flow' }, commit: { message: PATCH, verification: { verified: true } }, ...over });
 const range = (files, commits = [signed()], over = {}) => ({ files: files.map((filename) => ({ filename })), commits, total: commits.length, mergeBase: OTHER, ...over });
 
@@ -524,6 +629,8 @@ const GATE_HELD = [
   "scripts/dependency-freezes.mjs",
   "scripts/dependency-freezes.test.mjs",
   "scripts/dependency-freezes.json",
+  "scripts/dependabot-majors.json",
+  "SCRIPTS/Dependabot-Majors.JSON",
   "Scripts/Dependency-Freezes.JSON",
   "scripts/parallel-sessions.sh",
   "Scripts/Audit-Allowlist.JSON",
@@ -594,6 +701,8 @@ const GATE_FREE = [
   "scripts/audit-allowlist.json.example",
   "scripts/dependency-freezes.md",
   "scripts/dependency-freezes.json.example",
+  "scripts/dependabot-majors.json.example",
+  "scripts/dependabot-majors.jsonl",
   "src/scripts/dependency-freezes.mjs",
   "scripts/parallel-sessions.md",
   "src/scripts/audit-gate.mjs",
@@ -642,8 +751,6 @@ test('the lane settings are read whole', () => {
   const unusable = checkEnv({ MERGE_METHOD: 'off', PROJECT_GATE_RE: '^infra/[[:alpha:]]+' });
   assert.equal(unusable.projectGate, null);
   assert.deepEqual(heldPaths(['docs/a.md'], unusable), ['docs/a.md'], 'every path held');
-  assert.doesNotThrow(() => checkEnv({ MERGE_METHOD: 'off', MAJOR_HOLD_RE: '(' }));
-  assert.match(dependabotVerdict('Bumps [b](u) from 9.0.5 to 11.0.1.\n---\nupdated-dependencies:\n- dependency-name: b\n  dependency-type: indirect\n...', ['api/package-lock.json'], '^[[:digit:]]'), /^hold/, 'an indirect major under a POSIX MAJOR_HOLD_RE holds');
 });
 
 test('decide: the lane merges with no approval, unless an admin asked for changes', () => {
@@ -662,7 +769,7 @@ test('decide: the lane merges with no approval, unless an admin asked for change
 });
 
 const DEPENDABOT_LANE = { ...BASE, unattended: { dependabot: true } };
-const botPull = () => pull({ draft: false, user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm/x', repo: { full_name: REPO } } });
+const botPull = () => pull({ draft: false, user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm_and_yarn/x', repo: { full_name: REPO } } });
 
 test('a pass merges a Dependabot patch with no approval, judged on the range from the tip, then checks what it wrote', async () => {
   const state = { pulls: { 7: botPull() }, runs: [run()], files: { 7: ['package.json'] }, commits: { 7: ['dependabot[bot]'] }, message: PATCH };
@@ -674,6 +781,9 @@ test('a pass merges a Dependabot patch with no approval, judged on the range fro
   assert.ok(!r.done.checkFailed);
   assert.deepEqual((await pass({ ...structuredClone(state), pulls: { 7: botPull() } }, { config: BASE, env: LANE_ENV })).writes, [], 'the lane off');
   assert.deepEqual((await pass({ ...structuredClone(state), pulls: { 7: botPull() }, message: PATCH.replace('1.0.1', '2.0.0') }, { config: DEPENDABOT_LANE, env: LANE_ENV })).writes, [], 'a major');
+  const released = { ...LANE_ENV, majors: majorsOf([dero('x')]) };
+  assert.deepEqual((await pass({ ...structuredClone(state), pulls: { 7: botPull() }, message: PATCH.replace('1.0.1', '2.0.0') }, { config: DEPENDABOT_LANE, env: released })).writes.map((x) => x[0]), ['merge', 'deleteBranch'], 'a major its derogation releases');
+  assert.deepEqual((await pass({ ...structuredClone(state), pulls: { 7: botPull() }, message: PATCH.replace('1.0.1', '2.0.0') }, { config: DEPENDABOT_LANE, env: { ...released, majors: majorsOf([dero('x', { review_by: '2026-12-07' })]) } })).writes, [], 'a major whose derogation lapsed');
   assert.deepEqual((await pass({ ...structuredClone(state), pulls: { 7: botPull() }, reviews: { 7: [review('owner', 'CHANGES_REQUESTED')] } }, { config: DEPENDABOT_LANE, env: LANE_ENV })).writes, [], 'changes requested');
 });
 
