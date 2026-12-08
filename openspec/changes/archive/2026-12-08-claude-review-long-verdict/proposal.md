@@ -4,7 +4,7 @@
 
 ## What Changes
 
-- The verdict step reads the text whole, replaces backticks and cuts it in bash (`${text:0:60000}`).
+- The verdict step reads the text whole, replaces backticks and cuts it in bash (`${text:0:60000}` under `LC_ALL=C`: bytes, as `head -c` counted).
 - `claude-review.yml` changes, so `CLAUDE_REVIEW_DIGEST` in `45-claude-review.sh` (CR-1) is updated with it.
 - An engine test refuses `head` or `grep -m` at the end of a pipeline in a module's scripts and workflows that set `pipefail`; `31-ci-workflow.sh`, which had one where it did no harm, reads its input whole.
 

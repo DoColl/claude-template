@@ -1009,18 +1009,20 @@ test("no script or workflow a module ships ends a pipeline in a quiet grep", () 
 // `head` and `grep -m` close the pipe once they have what they want; under pipefail the writer then dies of SIGPIPE
 // once its output outgrows the pipe buffer, and the pipeline fails: with `set -e` the step stops there. Only files
 // that set pipefail (or a workflow step's `shell: bash`, which runs `bash -eo pipefail`) are looked at: elsewhere the
-// pipeline's status is the reader's. Read the input whole, then cut it in bash: `text=${text:0:60000}`.
+// pipeline's status is the reader's. Read the input whole, then cut it in bash: `text=${text:0:60000}`. A YAML block
+// scalar (`run: |`) is not a pipe and is not joined. Other early readers (`sed …q`, `awk … exit`, `|& head`, a
+// command prefix before `head`) are not looked for.
 const earlyReadersAtPipeEnd = (text) =>
   text
     .replace(/\\\n/g, " ")
-    .replace(/\|[ \t]*\n/g, "| ")
+    .replace(/(?<!:[ \t]*)\|[ \t]*\n/g, "| ")
     .split("\n")
     .filter((line) => !/^\s*#/.test(line) && /(?:^|[^|])\|\s*(?:head\b|(?:git\s+)?[ef]?grep\b[^|;&<>\n]*?\s(?:-[A-Za-z]*m[0-9]*|--max-count\b))/.test(line));
 
 test("earlyReadersAtPipeEnd finds head or grep -m that ends a pipeline, and only that", () => {
   for (const l of ["a | head -c 60000", "a|head -n 1", "x=$(a | tr x y | head -1)", "a | grep -m1 x", "a | grep -E -m 1 x", "a | grep --max-count=1 x", "a |\n  head -n 1", "a \\\n  | head"])
     assert.equal(earlyReadersAtPipeEnd(l).length, 1, l);
-  for (const l of ["head -c 10 <<< \"$a\"", "a || head f", "# a | head", "a | grep -c x", "a | header", "a | tail -n 1", "a | grep -E x; b -m 1"])
+  for (const l of ["head -c 10 <<< \"$a\"", "a || head f", "# a | head", "a | grep -c x", "a | header", "a | tail -n 1", "a | grep -E x; b -m 1", "run: |\n  head -n 1 f"])
     assert.equal(earlyReadersAtPipeEnd(l).length, 0, l);
 });
 
