@@ -351,8 +351,12 @@ export function loadMajors(root = ROOT) {
   return { derogations: data.derogations.filter((d) => d && typeof d === 'object') };
 }
 
-/** Pure: the digest lines for the derogations, one per derogation due within FREEZE_SOON_DAYS or past. */
-export function majorLines(file, now) {
+/**
+ * Pure: the digest lines for the derogations, one per derogation due within FREEZE_SOON_DAYS or past, and one per
+ * derogation whose follow-up issue is not an open `deadline` issue due on its review date. deadlines: the open
+ * issues labelled deadline ({ number, body }); null when they could not be listed.
+ */
+export function majorLines(file, now, deadlines = null) {
   if (!file) return [];
   if (file.error) return [`- [ ] \`${MAJORS}\` cannot be read (${file.error}): every Dependabot major waits for an approval — run the gate`];
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
@@ -365,6 +369,13 @@ export function majorLines(file, now) {
     if (days === null) lines.push(`- [ ] derogation of ${what}: no review date this digest reads — run the gate (PL-7)`);
     else if (days < 0) lines.push(`- [ ] derogation of ${what}: **review overdue since ${d.review_by}**, its majors wait for an approval — look at it again, then move the date or remove it`);
     else if (days <= FREEZE_SOON_DAYS) lines.push(`- [ ] derogation of ${what}: review due ${d.review_by}`);
+    if (!deadlines) continue;
+    const n = Number.isSafeInteger(d.issue) && d.issue > 0 ? d.issue : null;
+    const follow = n && deadlines.find((i) => i.number === n);
+    const fdue = follow && parseDeadline(follow.body);
+    if (!n) lines.push(`- [ ] derogation of ${what}: no follow-up issue — run the gate (PL-7)`);
+    else if (!follow) lines.push(`- [ ] derogation of ${what}: its follow-up #${n} is not an open issue labelled \`${DEADLINE_LABEL}\` — reopen or label it, or open one`);
+    else if (!fdue || isoDay(fdue) !== d.review_by) lines.push(`- [ ] derogation of ${what}: its follow-up #${n} is due ${fdue ? isoDay(fdue) : 'on no day'}, the derogation ${real ? d.review_by : 'on no day'} — make them the same day`);
   }
   return lines;
 }
@@ -498,7 +509,7 @@ export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, ga
   }));
 
   section('Dependency freezes', freezeLines(freezes, now, lags));
-  section('Dependabot major derogations', majorLines(majors, now));
+  section('Dependabot major derogations', majorLines(majors, now, deadlines));
 
   const markdown = count
     ? [

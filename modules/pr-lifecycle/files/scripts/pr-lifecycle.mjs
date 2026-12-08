@@ -169,7 +169,7 @@ export function checkMajors(data, today) {
   return data.derogations.map((d, n) => {
     const at = `${where}: derogation #${n + 1}`;
     if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${at} is not an object`);
-    const unknown = Object.keys(d).filter((k) => !['ecosystem', 'dependency', 'directory', 'reason', 'review_by'].includes(k));
+    const unknown = Object.keys(d).filter((k) => !['ecosystem', 'dependency', 'directory', 'reason', 'review_by', 'issue'].includes(k));
     if (unknown.length) throw new Error(`${at}: unknown key ${plain(unknown[0])}`);
     if (typeof d.ecosystem !== 'string' || !ECOSYSTEM.test(d.ecosystem)) throw new Error(`${at}: \`ecosystem\` is the ecosystem as Dependabot names it in its branches (npm_and_yarn, pip, docker, go_modules…): a name alone would release another ecosystem's package of that name`);
     if (d.ecosystem === 'github_actions') throw new Error(`${at}: no derogation for github_actions: an Action runs with the workflow's token, and its majors always wait for an approval`);
@@ -179,10 +179,13 @@ export function checkMajors(data, today) {
     const due = parseDay(d.review_by);
     if (!due) throw new Error(`${at}: \`review_by\` is not a YYYY-MM-DD date`);
     if (due > latest) throw new Error(`${at}: \`review_by\` ${d.review_by} is more than a year ahead (${isoDay(latest)} at the latest): a derogation is looked at again within a year`);
+    // The follow-up: an issue of the repository, labelled deadline, whose `Due:` is the review date (the weekly
+    // digest checks it is open and on that day). A derogation nobody tracks is forgotten.
+    if (!Number.isSafeInteger(d.issue) || d.issue < 1) throw new Error(`${at}: \`issue\` is the number of its follow-up issue (labelled deadline, \`Due: ${typeof d.review_by === 'string' ? plain(d.review_by) : 'YYYY-MM-DD'}\`), a positive whole number`);
     const key = `${d.ecosystem} ${d.dependency} ${dirPrefix(d.directory ?? '/')}`;
     if (seen.has(key)) throw new Error(`${at}: a second derogation for ${plain(d.dependency)} in the same ecosystem and directory`);
     seen.add(key);
-    return { ecosystem: d.ecosystem, dependency: d.dependency, prefix: dirPrefix(d.directory ?? '/'), directory: d.directory ?? '/', reason: d.reason, review_by: d.review_by };
+    return { ecosystem: d.ecosystem, dependency: d.dependency, prefix: dirPrefix(d.directory ?? '/'), directory: d.directory ?? '/', reason: d.reason, review_by: d.review_by, issue: d.issue };
   });
 }
 
@@ -222,7 +225,7 @@ export function majorRelease(name, paths, majors, ecosystem) {
 /** PL-7: the derogations, as `level<TAB>text` results. fail: malformed. note: a review that is due. */
 export function majorsReport(majors, today) {
   if (majors.error) return [{ level: 'fail', text: `PL-7: ${plain(majors.error)}` }];
-  const out = [{ level: 'ok', text: majors.derogations.length ? `PL-7: ${majors.derogations.length} Dependabot major derogation(s), each with its ecosystem, reason and a review date within a year` : `PL-7: no Dependabot major derogation: every major waits for an approval` }];
+  const out = [{ level: 'ok', text: majors.derogations.length ? `PL-7: ${majors.derogations.length} Dependabot major derogation(s), each with its ecosystem, reason, follow-up issue and a review date within a year` : `PL-7: no Dependabot major derogation: every major waits for an approval` }];
   for (const d of majors.derogations) if (d.review_by < isoDay(today)) out.push({ level: 'note', text: `PL-7: the derogation of ${plain(d.dependency)} (${plain(d.ecosystem)}, ${plain(d.directory)}) was due for review on ${d.review_by}: its majors wait for an approval until it is looked at again` });
   return out;
 }
