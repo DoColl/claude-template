@@ -303,11 +303,11 @@
     },
     "scripts/eco-design-audit.mjs": {
       "module": "eco-design",
-      "sha256": "1c71fd756fdbb8bc96fb0f42fdc73dfa5de298185954c6daf60f8c8b209652db"
+      "sha256": "00cb4a2a05037fb9cbe4771b4e9cdba59c9e9971ade420fb9f8130fa38b481b5"
     },
     "scripts/eco-design-audit.test.mjs": {
       "module": "eco-design",
-      "sha256": "39743ffd87c949c267b7e0b855241427715dbd51eedd20667f46394a13f25876"
+      "sha256": "962414dd1433d6bcbb8d93a6c92bdd2d8286429523ac4a0a2a498b25371fe4de"
     },
     "scripts/eco-design.config.json": {
       "module": "eco-design",
