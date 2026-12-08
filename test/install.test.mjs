@@ -2569,6 +2569,11 @@ test("claude-review bounds a verdict of any length, keeps the verdict, posts it 
   assert.match(pass.comment, /Verdict: pass\n\nfine ''''\n\n- \[minor\] f1:2: a 'name'\n````\n$/);
   assert.doesNotMatch(pass.comment, /not shown/);
 
+  // Keys outside the schema are dropped, however long: they never reach the report.
+  const extra = review({ verdict: "hold", summary: "s", findings: [{ ...finding(0, "f"), note: "N".repeat(200000) }], x: "A".repeat(200000) });
+  assert.equal(extra.bound.status, 0, extra.bound.stderr);
+  assert.deepEqual(JSON.parse(extra.verdict), { verdict: "hold", summary: "s", findings: [{ severity: "blocking", file: "f0", line: 1, finding: "f" }], omitted: 0 });
+
   // Nothing usable: the review job fails, which the report turns into a hold.
   for (const [structured, why] of [[undefined, "no result message"], [{ verdict: "PASS", summary: "", findings: [] }, "a verdict outside the schema"], ["pass", "not an object"], [{ verdict: "pass", summary: "x", findings: "none" }, "findings not a list"]]) {
     const r = review(structured);

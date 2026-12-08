@@ -150,9 +150,9 @@ jobs:
       # the action's execution file, never from structured_output through an
       # environment variable, which has the same cap. The first result message
       # is the one structured_output comes from (the action stops reading at
-      # it). Long fields are cut and the last findings dropped until it fits;
-      # the verdict itself is never touched. Anything unreadable fails the
-      # job, which the report turns into a hold.
+      # it). Only the schema's keys are kept, long fields are cut and the last
+      # findings dropped until it fits; the verdict itself is never touched.
+      # Anything unreadable fails the job, which the report turns into a hold.
       - name: Bound the verdict
         id: verdict
         env:
@@ -162,10 +162,8 @@ jobs:
           bounded=$(jq -c '
             first(.[] | select(.type == "result")) | .structured_output
             | if (type == "object") and (.verdict == "pass" or .verdict == "hold") and (.summary | type == "string") and (.findings | type == "array") then . else error("no usable verdict") end
-            | .summary |= .[:4000]
-            | .findings |= map(.file |= .[:500] | .finding |= .[:4000])
-            | .omitted = 0
-            | until((tojson | utf8bytelength) <= 56000; .findings |= .[:-1] | .omitted += 1)
+            | {verdict, summary: .summary[:4000], findings: [.findings[] | {severity, file: (.file | if type == "string" then .[:500] else . end), line, finding: .finding[:4000]}], omitted: 0}
+            | until((tojson | utf8bytelength) <= 56000; if .findings == [] then error("verdict too long") else .findings |= .[:-1] | .omitted += 1 end)
           ' "$EXECUTION_FILE")
           if [ -z "$bounded" ]; then
             echo "::error::The review returned no result. Held for a human."
