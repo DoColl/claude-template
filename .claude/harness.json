@@ -236,7 +236,7 @@
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "89ba5af98706e104f8e81c260f4d62985bc213363e6a0681a2d9c3f16efb1065"
+      "sha256": "76dd801fc03ede42488d4b35f2794cb7495a3ac3497099705fdca4024bdaac88"
     },
     ".claude/rules/openspec.md": {
       "module": "openspec",

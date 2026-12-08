@@ -419,14 +419,14 @@ test('dependency freezes: the lockfile, the registry document, the directory', (
 });
 
 // publish() against a stand-in API: what the weekly issue is, without the network.
-const fakeGh = ({ open = [], refuseAssignee = false } = {}) => {
+const fakeGh = ({ open = [], refuseAssignee = false, labelError = 422 } = {}) => {
   const calls = [];
   return {
     calls,
-    all: async (path, pick) => { calls.push(['GET', path.split('?')[0]]); return pick(open); },
+    all: async (path, pick) => { calls.push(['GET', path]); return pick(/[?&]labels=weekly-digest(&|$)/.test(path) ? open : []); },
     call: async (method, path, body) => {
       calls.push([method, path, body]);
-      if (method === 'POST' && path === '/labels') throw new Error(`POST /labels → 422`);
+      if (method === 'POST' && path === '/labels') throw new Error(`POST /labels → ${labelError}`);
       if (method === 'POST' && path === '/issues' && refuseAssignee && body.assignees) throw new Error('POST /issues → 422');
       return { data: method === 'POST' && path === '/issues' ? { number: 42 } : {} };
     },
@@ -464,4 +464,10 @@ test('publish: an owner that cannot be assigned still gets the digest, unassigne
   assert.equal(opened.length, 2, 'tried assigned, then posted without the assignee');
   assert.equal(opened[1][2].assignees, undefined);
   assert.ok(out.some((l) => /^::warning::could not assign an-org/.test(l)), out.join('\n'));
+});
+
+test('publish: a label that cannot be created for another reason than its existence stops the run', async () => {
+  const gh = fakeGh({ labelError: 403 });
+  await assert.rejects(quiet(() => publish(gh, 'owner', { count: 1, markdown: 'b' }, now)), /403/);
+  assert.equal(gh.calls.filter(([m, p]) => m === 'POST' && p === '/issues').length, 0);
 });

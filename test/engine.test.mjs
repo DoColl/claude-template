@@ -884,7 +884,7 @@ test("bin/ and lib/ import only Node's own modules and each other, and package.j
   for (const dir of ["bin", "lib"])
     for (const rel of walk(path.join(KIT_ROOT, dir)).filter((r) => /\.[cm]?js$/.test(r))) {
       const src = read(KIT_ROOT, dir, rel);
-      const specs = [...src.matchAll(/^\s*import\s[^"'`]*?["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)|\brequire\(\s*["']([^"']+)["']\s*\)/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
+      const specs = [...src.matchAll(/^\s*(?:import\s[^"'`]*?|export\s+(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s*from\s*)["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)|\brequire\(\s*["']([^"']+)["']\s*\)/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
       for (const s of specs) if (!s.startsWith("node:") && !s.startsWith("./") && !s.startsWith("../")) foreign.push(`${dir}/${rel}: ${s}`);
     }
   assert.deepEqual(foreign, [], "a module the kit's commands import comes from Node (`node:…`) or from the kit itself");

@@ -1399,7 +1399,8 @@ test("git-hooks: pre-commit scans the staged changes with the repository's gitle
   const clean = commit({ PATH: `${bin}:${ENV.PATH}` });
   assert.equal(clean.status, 0, output(clean));
   const given = read(dir, "args").split("\n");
-  for (const a of ["git", "--staged", "--redact", "--config", ".gitleaks.toml"]) assert.ok(given.includes(a), `pre-commit passes ${a} to gitleaks: ${given.join(" ")}`);
+  assert.equal(given[given.indexOf("--config") + 1], ".gitleaks.toml", "the repository's own config, named");
+  for (const a of ["git", "--staged", "--redact"]) assert.ok(given.includes(a), `pre-commit passes ${a} to gitleaks: ${given.join(" ")}`);
   assert.equal(given[given.indexOf("--exit-code") + 1], "1", "a finding is gitleaks' exit 1");
   assert.equal(commit({ PATH: `${bin}:${ENV.PATH}`, GITLEAKS_EXIT: "1" }).status, 1, "a finding refuses the commit");
   const none = path.join(dir, "no-bin");

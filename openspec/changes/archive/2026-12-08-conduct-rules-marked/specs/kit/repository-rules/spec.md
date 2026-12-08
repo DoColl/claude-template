@@ -13,7 +13,7 @@ No file the kit tracks, outside its tests, SHALL refer to an issue or a pull req
 Enforced by: `test/engine.test.mjs` "no tracked file of the kit outside the tests refers to an issue or pull request by its number".
 
 #### Scenario: a reason given by number
-- **WHEN** a convention page says a rule exists because of `#123`
+- **WHEN** a convention page gives the number of the issue a rule came from as its reason
 - **THEN** the engine test fails
 
 ### Requirement: A public source is credited in two places
