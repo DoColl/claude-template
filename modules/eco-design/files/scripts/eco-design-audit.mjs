@@ -53,7 +53,7 @@ const nul = (out) => out.split("\0").filter((s) => s !== "");
 const extOf = (path) => { const b = basename(path); const i = b.lastIndexOf("."); return (i === -1 ? b : b.slice(i + 1)).toLowerCase(); };
 const isRegularFile = (path) => { try { return lstatSync(path).isFile(); } catch { return false; } };
 const rank = (impact) => RANK[String(impact).toLowerCase()] ?? RANK.high; // an impact this script does not know counts as high
-const lineOf = (f) => f.lines.map((l) => /^(\d+):/.exec(l)?.[1]).find(Boolean) ?? "";
+const lineOf = (f) => f.line || (f.lines.map((l) => /^(\d+):/.exec(l)?.[1]).find(Boolean) ?? "");
 const where = (f) => (lineOf(f) ? `${f.file}:${lineOf(f)}` : f.file);
 
 // Workflow commands: data escaped so that nothing a file holds can end the
@@ -133,12 +133,15 @@ function prepare(dir, work) {
   return { skill, dropped, notAudited, exts };
 }
 
-function parse(text) {
+// `known`: the paths audited. The audit may give a finding's file as
+// `path:line`; the line is split off only when what is left is one of them, so
+// that a file whose name ends in `:<digits>` keeps its name.
+function parse(text, known = new Set()) {
   const findings = [];
   let hidden = 0, cur = null;
   for (const line of text.split("\n")) {
     const head = /^\[([^\]]+)\] (\S+) — (.*)$/.exec(line);
-    if (head) { cur = { impact: head[1], id: head[2], title: head[3], file: "", lines: [], recommendation: "", note: "" }; findings.push(cur); continue; }
+    if (head) { cur = { impact: head[1], id: head[2], title: head[3], file: "", line: "", lines: [], recommendation: "", note: "" }; findings.push(cur); continue; }
     const h = /^(\d+) finding\(s\) hidden by decisions/.exec(line);
     if (h) { hidden += Number(h[1]); cur = null; continue; }
     if (!cur) continue;
@@ -146,7 +149,11 @@ function parse(text) {
     const field = /^ {2}([A-Za-z][A-Za-z ]*?) *: (.*)$/.exec(line);
     if (!field) continue; // the continuation of an example
     const [, key, value] = field;
-    if (key === "File") cur.file = value.replace(/^\.\//, "");
+    if (key === "File") {
+      const file = value.replace(/^\.\//, ""), at = /^(.*):(\d+)$/.exec(file);
+      if (at && !known.has(file) && known.has(at[1])) { cur.file = at[1]; cur.line = at[2]; }
+      else cur.file = file;
+    }
     else if (key === "Line") cur.lines.push(value);
     else if (key === "Recommendation") cur.recommendation = value;
     else if (key === "Note") cur.note = value;
@@ -176,7 +183,7 @@ function runAudit(skill, cwd, paths) {
     }
     if (r.error) throw new Stop(`eco-audit.sh could not start: ${r.error.message}`);
     if (r.status !== 0) throw new Stop(`eco-audit.sh exited with ${r.status ?? r.signal}${retried ? " after one retry on SIGPIPE" : ""}: ${(r.stderr || r.stdout).trim().split("\n").slice(-3).join(" / ")}`);
-    const part = parse(r.stdout);
+    const part = parse(r.stdout, new Set(chunk));
     out.findings.push(...part.findings);
     out.hidden += part.hidden;
   }

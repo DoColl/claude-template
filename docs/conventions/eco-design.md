@@ -7,7 +7,7 @@
 - `scripts/eco-design-audit.mjs` is unit-tested (ED-2), against a stand-in written in the output format of green-claude's audit: which files are audited, what a change is charged with, the detectors left out, the report and the exit code.
 - The workflow **ran live** on the kit's own repository, on the pull request that added it. Its first run stopped in the script, on the shape of the real rule catalogues; fixed, and the tests' stand-in now has that shape. Its second run fetched green-claude at the pinned commit, audited the 8 changed files of covered kinds, reported 12 new findings — 10 as annotations, all 12 in the log — named ECO-HEB-06 as not audited, and stayed green with `fail_on: none`. None of the 12 held in context (a nested iteration over a few small catalogues, a command-line tool's own output, small files read whole, an `exit` inside a string taken for dead code): candidates, as this page says. The log and the annotations were read; the job summary was not read back.
 - Not exercised: the manual inventory, a blocking `fail_on` on a real finding, a decision that silences one, a required check holding a merge, a pull request from a fork.
-- The reading, at the commit named under Sources: the audit script, its helpers, every detector and inspector, the skill file, the hook scripts, the plugin manifests and the licence files, in full. The rule catalogues were read as data: their patterns go to `grep`, their text to the report.
+- The reading, at the commit named under Sources: the audit script, its helpers, every detector and inspector, the skill file, the hook scripts, the plugin manifests and the licence files, in full. The rule catalogues were read as data: their patterns go to `grep`, their text to the report. The bump to the release under Sources read the diff from the commit before it: the audit script, its helpers, the detectors, the hook scripts, the plugin manifest, the licence and notice files, in full; the catalogues as data. On the kit, the inventory at the new commit found no rule-and-file pair the previous one did not.
 
 ## Why
 
@@ -100,6 +100,7 @@ If one of these does not hold, this page is wrong for the version in use: correc
 - A SIGPIPE that strikes twice on the same files still fails the check: re-run the job. Seen on a pull request at the commit pinned; the retry is unit-tested only.
 - The inventory runs every rule on every file: on a repository with thousands of files of covered kinds it can reach the job's 30-minute limit.
 - The rules cover the web and the common back-end languages; a file in another language is not audited.
+- From release 1.7.0 the audit gives a finding's file as `path:line`; the script splits the line off when what is left is a file it audited, so a finding that moved down a file is still the one it had. An older pin gives the line apart; both forms are read.
 - The commit identifies what runs, on the repository named next to it. A commit of a fork of that repository may be reachable through it by the same identifier, as for actions pinned by commit: read the commit on the repository itself.
 
 ## Checks
@@ -115,7 +116,7 @@ Nothing checks that a finding was read, or who wrote a line of `.green-claude/de
 
 ## Sources
 
-- [Institut-du-Numerique-Responsable/green-claude](https://github.com/Institut-du-Numerique-Responsable/green-claude) — Apache-2.0 for code, CC BY 4.0 for rules and documentation — read at `bc2a1cf` (2026-11-13). Nothing is copied: the workflow fetches its audit at the pinned commit and runs it, and the job summary shows the titles and recommendations of its rules, with the credit line their licence asks for. This page restates the format of its decisions and ignore files, and what its hooks and its broken-links detector do.
+- [Institut-du-Numerique-Responsable/green-claude](https://github.com/Institut-du-Numerique-Responsable/green-claude) — Apache-2.0 for code, CC BY 4.0 for rules and documentation — read at `bc2a1cf` (2026-11-13), then at `dcf784f`, release 1.7.0 (2026-12-08). Its `references/rgesn-2024.md` is under CC BY-SA 4.0; the kit neither copies nor shows it. Nothing is copied: the workflow fetches its audit at the pinned commit and runs it, and the job summary shows the titles and recommendations of its rules, with the credit line their licence asks for. This page restates the format of its decisions and ignore files, and what its hooks and its broken-links detector do.
 
 ## History
 
@@ -123,3 +124,4 @@ Nothing checks that a finding was read, or who wrote a line of `.green-claude/de
 - 0.9.0 — the audit runs in CI on every pull request; the plugin is no longer needed for it; the detector that runs a command is left out. First live run on the kit's own pull request.
 - The audit job, its timeout down from 30 to 15 minutes, that runner's limit, runs on the runner the installation value `LIGHT_RUNNER` names, `ubuntu-slim` by default (`README.md` of the kit, § Actions minutes): every job is billed rounded up to the minute, and that one-CPU runner costs less. Not run live on that runner.
 - The hold follows the CI contract: a held run takes a group of its own instead of the audit's, and only a draft labelled `session-active` is held. Taking another label off a ready pull request used to skip the audit, leaving a skipped check on the head next to the audit's. A test evaluates the hold and the group on a table of events. Unit-tested only.
+- The pin moves to green-claude 1.7.0; the script reads the `path:line` form of a finding's file that release brings. Unit-tested on the form, and the inventory of the kit was run at the new commit by hand.
