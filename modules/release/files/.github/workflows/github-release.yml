@@ -1,0 +1,59 @@
+name: GitHub Release
+
+# Publishes the GitHub Release of a v* tag, with the notes GitHub generates
+# from the pull requests merged since the previous tag (docs/conventions/release.md).
+# The tag is the release: once the owner has pushed it on a deployed green
+# commit, nothing is left to do by hand.
+#
+# No checkout and no action, no secret: the release is one API call with the
+# job's own token, which can write the repository's contents and nothing else.
+# A published release of the tag is left as it is (a draft is not seen). A tag
+# that no longer exists gets no release: creating one would put the tag back,
+# on the default branch's head. A tag that is not v<x.y.z>, with an optional
+# pre-release or build suffix, fails the job and publishes nothing. A
+# pre-release suffix (-rc.1) publishes a pre-release; "Latest" goes to the
+# highest version, not to the last tag pushed (a backport stays below it).
+# A tag pushed with the job token of another workflow starts no workflow, this
+# one included: such a workflow publishes its release itself.
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: github-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish the release of this tag
+    runs-on: __HARNESS_LIGHT_RUNNER__
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the release of this tag; nothing else is written
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Create the release of this tag, once
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::the tag is not v<x.y.z>: no release published"
+            exit 1
+          fi
+          if ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::warning::$TAG no longer exists: no release published"
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" >/dev/null 2>&1; then
+            echo "the release of $TAG already exists: left as it is"
+            exit 0
+          fi
+          prerelease=false
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+- ]]; then prerelease=true; fi
+          gh api "repos/$GH_REPO/releases" -f tag_name="$TAG" -f name="$TAG" -F generate_release_notes=true \
+            -F prerelease="$prerelease" -f make_latest=legacy >/dev/null
+          echo "release $TAG published"

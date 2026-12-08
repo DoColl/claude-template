@@ -28,7 +28,7 @@ The tag starts the release workflows, which read their secrets in the release en
 
 ## 4. The release and its rollback commit
 
-The GitHub Release carries the notes GitHub generates at the tag, and names the commit deployed before this one: the rollback target.
+`.github/workflows/github-release.yml` publishes the GitHub Release of the tag, with the notes GitHub generates. Check that its run is green, then edit the release to name the commit deployed before this one: the rollback target.
 
 <!-- TODO(harness): how to roll back to that commit (a redeploy of it, a revert pull request) and what cannot be undone (a binary a store has published). -->
 

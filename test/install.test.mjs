@@ -1411,45 +1411,126 @@ test("git-hooks: pre-commit scans the staged changes with the repository's gitle
 });
 
 // The kit's own release workflow, not a module's: its one step is run as written, with a stand-in `gh`.
-test("release.yml tags the version of kit.json once, leaves an existing tag where it is, and refuses a version that is not semver", (t) => {
+test("release.yml tags the version of kit.json once, publishes its release with its changelog entry, and moves nothing", (t) => {
   const yml = read(KIT_ROOT, ".github/workflows/release.yml");
   const m = /^ {8}run: \|\n((?: {10}.*\n|\n)+)/m.exec(yml);
   assert.ok(m, "release.yml has one run: | step");
   const script = m[1].split("\n").map((l) => l.slice(10)).join("\n");
   const bash = run(os.tmpdir(), "bash", ["-c", "type -P bash"]).stdout.trim();
-  for (const tool of ["jq", "base64"]) if (!run(os.tmpdir(), "bash", ["-c", `type -P ${tool}`]).stdout.trim()) {
+  for (const tool of ["jq", "base64", "awk"]) if (!run(os.tmpdir(), "bash", ["-c", `type -P ${tool}`]).stdout.trim()) {
     if (process.env.CI) assert.fail(`${tool} is missing on this runner`);
     return t.skip(`${tool} is not installed here`);
   }
   const dir = tmp();
-  // gh api <path> [--jq …] [-f k=v…]: kit.json's content (base64), a tag that exists or not, the creation logged.
+  // gh api <path> [--jq …] [-f k=v…] [-F body=@file]: kit.json and CHANGELOG.md (base64), a tag that exists or not
+  // and the commit it names, a release that exists or not; the calls logged, the notes sent kept.
+  write(dir, "bin/gh", [
+    "#!/usr/bin/env bash",
+    'echo "$*" >> "$GH_LOG"',
+    'for a in "$@"; do case "$a" in body=@*) cat "${a#body=@}" > "$GH_NOTES" ;; esac; done',
+    'case "$2" in',
+    '  */contents/kit.json\\?ref=*) printf "%s" "$KIT_JSON" | base64 ;;',
+    '  */contents/CHANGELOG.md\\?ref=*) if [ -n "${CHANGELOG_FILE:-}" ]; then base64 < "$CHANGELOG_FILE"; else printf "%s" "$CHANGELOG" | base64; fi ;;',
+    '  */git/ref/tags/*) [ "${2##*/}" = "$EXISTING" ] && echo "${TAG_TYPE:-commit} $TAG_AT" ;;',
+    '  */git/tags/*) echo "$TAG_COMMIT" ;;',
+    '  */git/refs) echo "{}" ;;',
+    '  */releases/tags/*) [ "${2##*/}" = "$RELEASED" ] ;;',
+    '  */releases) echo "{}" ;;',
+    "  *) exit 9 ;;",
+    "esac",
+    "",
+  ].join("\n"), 0o755);
+  const log = path.join(dir, "log"), notes = path.join(dir, "notes");
+  const SHA = "a".repeat(40);
+  const CHANGELOG = "# Changelog\n\n## 1.2.3\n\n- **Fix**: one.\n\nBy hand: nothing.\n\n## 1.2.2\n\n- older\n";
+  const step = (kitJson, { existing = "", at = SHA, type = "commit", commit = "", released = "", changelog = CHANGELOG, changelogFile = "" } = {}) => {
+    fs.writeFileSync(log, ""); fs.writeFileSync(notes, "");
+    const env = { ...ENV, PATH: `${path.join(dir, "bin")}:${ENV.PATH}`, GH_LOG: log, GH_NOTES: notes, KIT_JSON: kitJson, CHANGELOG: changelog, EXISTING: existing, TAG_AT: at, TAG_TYPE: type, TAG_COMMIT: commit, CHANGELOG_FILE: changelogFile, RELEASED: released, GH_REPO: "o/r", SHA };
+    return { ...run(dir, bash, ["-c", script], { env }), calls: read(dir, "log"), notes: read(dir, "notes") };
+  };
+  const created = step('{"version": "1.2.3"}');
+  assert.equal(created.status, 0, output(created));
+  assert.match(created.calls, /^api repos\/o\/r\/git\/refs -f ref=refs\/tags\/v1\.2\.3 -f sha=a{40}$/m, "the tag is created on the pushed commit");
+  assert.match(created.calls, /^api repos\/o\/r\/releases -f tag_name=v1\.2\.3 -f name=v1\.2\.3 -F body=@\S+$/m, "then its release");
+  assert.equal(created.notes.trim(), "- **Fix**: one.\n\nBy hand: nothing.", "the notes are the version's entry, heading and older entries left out");
+  const kept = step('{"version": "1.2.3"}', { existing: "v1.2.3" });
+  assert.equal(kept.status, 0, output(kept));
+  assert.match(kept.stdout, /v1\.2\.3 already exists: left where it is/);
+  assert.doesNotMatch(kept.calls, /git\/refs /, "an existing tag is never moved");
+  assert.match(kept.calls, /^api repos\/o\/r\/releases -f/m, "a tag on this commit with no release gets it");
+  const elsewhere = step('{"version": "1.2.3"}', { existing: "v1.2.3", at: "b".repeat(40) });
+  assert.equal(elsewhere.status, 0, output(elsewhere));
+  assert.match(elsewhere.stdout, /names another commit/);
+  assert.doesNotMatch(elsewhere.calls, /releases/, "a tag on another commit gets no release from this run");
+  const annotated = step('{"version": "1.2.3"}', { existing: "v1.2.3", at: "c".repeat(40), type: "tag", commit: SHA });
+  assert.equal(annotated.status, 0, output(annotated));
+  assert.match(annotated.calls, /^api repos\/o\/r\/git\/tags\/c{40} /m, "an annotated tag is followed to its commit");
+  assert.match(annotated.calls, /^api repos\/o\/r\/releases -f/m, "and, on this commit, gets its release");
+  const annotatedElsewhere = step('{"version": "1.2.3"}', { existing: "v1.2.3", at: "c".repeat(40), type: "tag", commit: "b".repeat(40) });
+  assert.doesNotMatch(annotatedElsewhere.calls, /^api repos\/o\/r\/releases/m, "an annotated tag on another commit gets none");
+  // A changelog far past a pipe's buffer after the entry: awk reads it to its end, the job does not die of SIGPIPE.
+  write(dir, "long-changelog.md", CHANGELOG + "- filler line of an older entry\n".repeat(30000));
+  const long = step('{"version": "1.2.3"}', { changelogFile: path.join(dir, "long-changelog.md") });
+  assert.equal(long.status, 0, output(long));
+  assert.equal(long.notes.trim(), "- **Fix**: one.\n\nBy hand: nothing.", "a long changelog: the entry alone");
+  const released = step('{"version": "1.2.3"}', { existing: "v1.2.3", released: "v1.2.3" });
+  assert.equal(released.status, 0, output(released));
+  assert.doesNotMatch(released.calls, /^api repos\/o\/r\/releases -f/m, "an existing release is left as it is");
+  const noEntry = step('{"version": "1.2.4"}');
+  assert.equal(noEntry.status, 1, "a version with no changelog entry fails the job");
+  assert.match(noEntry.stdout, /no entry for 1\.2\.4/);
+  assert.doesNotMatch(noEntry.calls, /^api repos\/o\/r\/releases -f/m, "and publishes nothing");
+  const bad = step('{"version": "1.2"}');
+  assert.equal(bad.status, 1, "a version that is not x.y.z fails the job");
+  assert.doesNotMatch(bad.calls, /git\/refs |releases/, "and creates nothing");
+});
+
+// The release module's GitHub Release workflow, rendered, its one step run as written with a stand-in `gh`.
+test("release: github-release.yml publishes the release of a v* tag once, with GitHub's notes, and nothing else", () => {
+  const dir = tmp();
+  install(dir, ["release"], { given: { PROJECT_NAME: "demo-app" } });
+  const yml = read(dir, ".github/workflows/github-release.yml");
+  assert.match(yml, /^on:\n  push:\n    tags: \['v\*'\]\n\npermissions: \{\}\n/m, "started by a v* tag only, no permission at the top");
+  assert.match(yml, /^ {6}contents: write # /m, "the job writes contents, and nothing else");
+  assert.doesNotMatch(yml.replace(/^\s*#.*$/gm, ""), /secrets|uses:|checkout/i, "no secret, no action, no checkout");
+  const m = /^ {8}run: \|\n((?: {10}.*\n|\n)+)/m.exec(yml);
+  assert.ok(m, "github-release.yml has one run: | step");
+  const script = m[1].split("\n").map((l) => l.slice(10)).join("\n");
   write(dir, "bin/gh", [
     "#!/usr/bin/env bash",
     'echo "$*" >> "$GH_LOG"',
     'case "$2" in',
-    '  */contents/kit.json\\?ref=*) printf "%s" "$KIT_JSON" | base64 ;;',
-    '  */git/ref/tags/*) [ "${2##*/}" = "$EXISTING" ] ;;',
-    '  */git/refs) echo "{}" ;;',
+    '  */git/ref/tags/*) [ "${2##*/}" != "$GONE" ] ;;',
+    '  */releases/tags/*) [ "${2##*/}" = "$RELEASED" ] ;;',
+    '  */releases) echo "{}" ;;',
     "  *) exit 9 ;;",
     "esac",
     "",
   ].join("\n"), 0o755);
   const log = path.join(dir, "log");
-  const step = (kitJson, existing) => {
+  const step = (tag, released = "", gone = "") => {
     fs.writeFileSync(log, "");
-    const env = { ...ENV, PATH: `${path.join(dir, "bin")}:${ENV.PATH}`, GH_LOG: log, KIT_JSON: kitJson, EXISTING: existing, GH_REPO: "o/r", SHA: "a".repeat(40) };
-    return { ...run(dir, bash, ["-c", script], { env }), calls: read(dir, "log") };
+    const env = { ...ENV, PATH: `${path.join(dir, "bin")}:${ENV.PATH}`, GH_LOG: log, RELEASED: released, GONE: gone, GH_REPO: "o/r", TAG: tag };
+    return { ...run(dir, "bash", ["-c", script], { env }), calls: read(dir, "log") };
   };
-  const created = step('{"version": "1.2.3"}', "");
-  assert.equal(created.status, 0, output(created));
-  assert.match(created.calls, /^api repos\/o\/r\/git\/refs -f ref=refs\/tags\/v1\.2\.3 -f sha=a{40}$/m, "the tag is created on the pushed commit");
-  const kept = step('{"version": "1.2.3"}', "v1.2.3");
-  assert.equal(kept.status, 0, output(kept));
-  assert.match(kept.stdout, /v1\.2\.3 already exists: left where it is/);
-  assert.doesNotMatch(kept.calls, /git\/refs /, "an existing tag is never moved");
-  const bad = step('{"version": "1.2"}', "");
-  assert.equal(bad.status, 1, "a version that is not x.y.z fails the job");
-  assert.doesNotMatch(bad.calls, /git\/refs /, "and creates nothing");
+  for (const [tag, pre] of [["v1.2.3", false], ["v2.0.0-rc.1", true], ["v1.0.0+build.5", false]]) {
+    const r = step(tag);
+    assert.equal(r.status, 0, output(r));
+    assert.equal(r.calls, `api repos/o/r/git/ref/tags/${tag}\napi repos/o/r/releases/tags/${tag}\napi repos/o/r/releases -f tag_name=${tag} -f name=${tag} -F generate_release_notes=true -F prerelease=${pre} -f make_latest=legacy\n`, `${tag}: looked up, then published with GitHub's notes, a pre-release only with a - suffix`);
+  }
+  const gone = step("v1.2.3", "", "v1.2.3");
+  assert.equal(gone.status, 0, output(gone));
+  assert.match(gone.stdout, /no longer exists/);
+  assert.doesNotMatch(gone.calls, /releases/, "a deleted tag gets no release, which would put the tag back");
+  const again = step("v1.2.3", "v1.2.3");
+  assert.equal(again.status, 0, output(again));
+  assert.match(again.stdout, /already exists: left as it is/);
+  assert.doesNotMatch(again.calls, /-f tag_name/, "an existing release is left as it is");
+  for (const tag of ["v1.2", "1.2.3", "vnext", "v1.2.3;id", "v1.2.3-", "v1.2.3\nv2"]) {
+    const r = step(tag);
+    assert.equal(r.status, 1, `${JSON.stringify(tag)} is not v<x.y.z>`);
+    assert.equal(r.calls, "", `${JSON.stringify(tag)}: nothing is called`);
+  }
 });
 
 // Git exports GIT_DIR to a hook run from a linked worktree, and a `!` alias or `rebase -x` does the same. Inherited by
@@ -2672,7 +2753,7 @@ test("release: a tag job reads its secrets in the release environment, never pro
     [tagJob("    environment:\n      name: staging\n"), 1, /RL-2: .*does not match/, "another environment"],
     [tagJob("    environment: production\n"), 1, /RL-3: .*the production environment/, "production"],
     [tagJob("    environment: release\n").replace("STORE_KEY", "PROD_DEPLOY"), 1, /RL-3: .*production secret\(s\) PROD_DEPLOY/, "a production secret"],
-    [tagJob("").replace("tags: ['v*']", "branches: [main]"), 0, /0 a tag can start/, "a branch filter keeps tags out"],
+    [tagJob("").replace("tags: ['v*']", "branches: [main]"), 0, /2 workflow\(s\), 1 a tag can start/, "a branch filter keeps tags out (the one a tag starts is github-release.yml)"],
     [tagJob("").replace("  push:\n    tags: ['v*']", "  release:\n    types: [published]"), 1, /RL-2: .*\(a tag starts it: release\)/, "a release starts it"],
     ["on: {push: {}}\njobs: {}\n", 1, /RL-2: .*cannot tell whether a tag starts it/, "a workflow the reader refuses"],
   ];

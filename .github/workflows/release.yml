@@ -1,14 +1,17 @@
 name: Release tag
 
-# Puts the tag v<version> on the commit of main that changes kit.json, so that
-# a release needs no hand step after the merge: the version is decided in the
-# pull request (kit.json, package.json and CHANGELOG.md, held together by a
-# test) and reviewed there.
+# Puts the tag v<version> on the commit of main that changes kit.json, then
+# publishes the GitHub Release of that tag with the CHANGELOG.md entry of the
+# version as its notes, so that a release needs no hand step after the merge:
+# the version and its entry are decided in the pull request (kit.json,
+# package.json and CHANGELOG.md, held together by a test) and reviewed there.
 #
-# No checkout and no action: kit.json is read through the API at the pushed
-# commit, and the tag is one API call. An existing tag is never moved — the
-# job ends there. Only a push to main starts it, and only a merged pull
-# request reaches main.
+# No checkout and no action: kit.json and CHANGELOG.md are read through the
+# API at the pushed commit, the tag and the release are one API call each. An
+# existing tag is never moved; a tag that names another commit ends the job
+# with no release. A published release of the tag is left as it is (a draft
+# is not seen: publish or delete it by hand). Only a push to main
+# starts it, and only a merged pull request reaches main.
 on:
   push:
     branches: [main]
@@ -23,17 +26,17 @@ concurrency:
 
 jobs:
   tag:
-    name: Tag the version of kit.json
+    name: Tag and publish the version of kit.json
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
-      contents: write # create the tag ref; nothing else is written
+      contents: write # create the tag ref and the release; nothing else is written
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       SHA: ${{ github.sha }}
     steps:
-      - name: Create v<version> on this commit, once
+      - name: Create v<version> on this commit and its release, once
         run: |
           set -euo pipefail
           version=$(gh api "repos/$GH_REPO/contents/kit.json?ref=$SHA" --jq '.content' | base64 -d | jq -r '.version')
@@ -42,9 +45,33 @@ jobs:
             exit 1
           fi
           tag="v$version"
-          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+          if ref=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.type + " " + .object.sha' 2>/dev/null); then
             echo "$tag already exists: left where it is"
+            at=${ref#* }
+            # An annotated tag names a tag object: the commit is the one it points to.
+            if [ "${ref%% *}" = tag ]; then at=$(gh api "repos/$GH_REPO/git/tags/$at" --jq '.object.sha'); fi
+            if [ "$at" != "$SHA" ]; then
+              echo "::warning::$tag names another commit than $SHA: no release from this run"
+              exit 0
+            fi
+          else
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" >/dev/null
+            echo "$tag → $SHA"
+          fi
+          if gh api "repos/$GH_REPO/releases/tags/$tag" >/dev/null 2>&1; then
+            echo "the release of $tag already exists: left as it is"
             exit 0
           fi
-          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" >/dev/null
-          echo "$tag → $SHA"
+          # The notes: the entry of this version in CHANGELOG.md at this commit,
+          # from its heading to the next one, heading excluded.
+          # Decoded to a file first, read to its end: an awk that stopped early
+          # would cut the pipe, and pipefail would fail the job.
+          changelog=$(mktemp) notes=$(mktemp)
+          gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$SHA" --jq '.content' | base64 -d > "$changelog"
+          awk -v h="## $version" '$0 == h && !d { f = 1; next } f && /^## / { f = 0; d = 1 } f' "$changelog" > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::CHANGELOG.md at $SHA has no entry for $version: the release is not published"
+            exit 1
+          fi
+          gh api "repos/$GH_REPO/releases" -f tag_name="$tag" -f name="$tag" -F body=@"$notes" >/dev/null
+          echo "release $tag published"
