@@ -203,6 +203,8 @@ export function majorRelease(name, paths, majors, ecosystem) {
   if (!majors || majors.error || !Array.isArray(majors.derogations) || !parseDay(majors.today)) return { ok: false, why: `${MAJORS} could not be read${majors?.error ? `: ${majors.error}` : ''}` };
   if (!paths.length) return { ok: false, why: 'no changed path to judge by' };
   if (paths.some((p) => p.startsWith('.github/'))) return { ok: false, why: 'a path under .github/' };
+  // A composite action outside .github/ runs with the workflow's token too, whatever the branch calls the update.
+  if (paths.some((p) => /(^|\/)action\.ya?ml$/i.test(p))) return { ok: false, why: 'an action.yml, which runs with the workflow\'s token' };
   if (!ecosystem) return { ok: false, why: 'the branch names no ecosystem (dependabot/<ecosystem>/…)' };
   if (ecosystem === 'github_actions') return { ok: false, why: 'an Action, which runs with the workflow\'s token' };
   const named = majors.derogations.filter((d) => d.dependency === name && d.ecosystem === ecosystem);

@@ -463,7 +463,9 @@ test('a derogation releases the majors of its package, in its directory, until i
   assert.equal(v(majorsOf([dero('lib-a', { ecosystem: 'docker' })]), ['Dockerfile'], direct, 'docker'), 'merge', 'its own ecosystem');
   // An Action's major outside .github/ (a composite action.yml elsewhere) holds, even with a derogation slipped past PL-7.
   const forged = { derogations: [{ ecosystem: 'github_actions', dependency: 'lib-a', prefix: '', directory: '/', review_by: '2027-03-01' }], today: TODAY };
-  assert.match(v(forged, ['actions/build/action.yml'], direct, 'github_actions'), /an Action/, 'github_actions never released');
+  assert.match(v(forged, ['actions/build/index.js'], direct, 'github_actions'), /an Action,/, 'github_actions never released');
+  assert.match(v(majorsOf([dero('lib-a')]), ['actions/build/Action.YAML'], direct, 'group-name'), /an action\.yml/, 'an action.yml under a group named in place of the ecosystem');
+  assert.equal(v(majorsOf([dero('lib-a')]), ['docs/action.yml.md']), 'merge', 'a file that only begins with action.yml');
   assert.match(v(majorsOf([dero('lib-a', { directory: '/api' })]), ['api/package.json', 'package-lock.json']), /\/api, and package-lock\.json is outside it/, 'the path outside is named (a workspace lockfile at the root)');
   assert.deepEqual(['dependabot/npm_and_yarn/api/lib-a-18.0.9', 'dependabot/docker/redis-7', 'dependabot-npm_and_yarn-x', 'feature/x', undefined, 'dependabot/NPM/x'].map(ecosystemOf), [NPM, 'docker', null, null, null, null]);
   // Two derogations for one package: the one covering the paths and still live releases.
