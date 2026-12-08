@@ -12,7 +12,7 @@ import config from './pr-lifecycle.config.mjs';
 import {
   checkConfig, checkEnv, globToRegExp, signalApplies, runIsFor, judgeSignal, approvalOf, decide, WRITES,
   bumpLevel, dependabotVerdict, laneOf, checkWritten, heldPaths, GATE_RE,
-  checkMajors, loadMajors, majorRelease, majorsReport, parseDay, MAJORS,
+  checkMajors, loadMajors, majorRelease, majorsReport, parseDay, ecosystemOf, latestReview, MAJORS,
   findPull, passOn, onMain, dispatchAfterMerge, checkRepository, triggersOf, workflowName, listenedNames,
 } from './pr-lifecycle.mjs';
 
@@ -415,16 +415,17 @@ const AM5 = [
 
 const TODAY = '2026-12-08';
 const majorsOf = (derogations, today = TODAY) => ({ derogations: checkMajors({ derogations }, parseDay(today)), today });
-const dero = (dependency, over = {}) => ({ dependency, reason: 'the only fix of an advisory', review_by: '2027-03-01', ...over });
+const NPM = 'npm_and_yarn';
+const dero = (dependency, over = {}) => ({ ecosystem: NPM, dependency, reason: 'the only fix of an advisory', review_by: '2027-03-01', ...over });
 const MAJORS_NONE = majorsOf([]);
 const MAJORS_SET = majorsOf([dero('lib-b', { directory: '/api' }), dero('x')]);
 
 test('Dependabot: patch and minor merge, a major only where a dated derogation releases it, the rest holds', () => {
   for (const [want, label, path, body] of AM5) {
-    const got = dependabotVerdict(body, [path], MAJORS_SET);
+    const got = dependabotVerdict(body, [path], MAJORS_SET, NPM);
     assert.equal(got === 'merge' ? 'merge' : 'hold', want, `${label}: ${got}`);
     // With no derogation, only what holds no major merges: every merge of the table above that is not a major's.
-    const none = dependabotVerdict(body, [path], MAJORS_NONE);
+    const none = dependabotVerdict(body, [path], MAJORS_NONE, NPM);
     if (/major|rated major/.test(label)) assert.match(none, /^hold/, `${label}, no derogation: ${none}`);
   }
   assert.match(dependabotVerdict('Bumps [x](u) from 1.0.0 to 1.0.1.', ['api/package.json'], MAJORS_SET), /^hold/, 'no trailer');
@@ -434,7 +435,7 @@ test('Dependabot: patch and minor merge, a major only where a dated derogation r
 
 test('a derogation releases the majors of its package, in its directory, until its review date', () => {
   const direct = 'Bumps [lib-a](https://github.com/example/lib-a) from 17.4.2 to 18.0.9.\n---\nupdated-dependencies:\n- dependency-name: lib-a\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...';
-  const v = (majors, paths = ['api/package.json'], body = direct) => { const got = dependabotVerdict(body, paths, majors); return got === 'merge' ? 'merge' : got; };
+  const v = (majors, paths = ['api/package.json'], body = direct, eco = NPM) => { const got = dependabotVerdict(body, paths, majors, eco); return got === 'merge' ? 'merge' : got; };
   assert.equal(v(majorsOf([dero('lib-a')])), 'merge', 'a direct major, released (the owner allowed direct majors too)');
   assert.equal(v(majorsOf([dero('lib-a', { directory: '/api' })]), ['api/package.json', 'api/package-lock.json']), 'merge', 'every path under its directory');
   assert.equal(v(majorsOf([dero('lib-a', { directory: 'api/' })])), 'merge', 'the directory written without its leading slash');
@@ -456,6 +457,12 @@ test('a derogation releases the majors of its package, in its directory, until i
     [{ derogations: [{ dependency: 'lib-a', prefix: '', directory: '/', review_by: '2027-03-01' }], today: 'soon' }, undefined, 'no date to judge by'],
     [null, undefined, 'none passed'],
   ]) assert.match(v(majors, paths), /^hold/, label);
+  // The name alone never releases: the Docker image or the pip package of that name stays held.
+  assert.match(v(majorsOf([dero('lib-a')]), undefined, direct, 'docker'), /no derogation for docker/, 'another ecosystem');
+  assert.match(v(majorsOf([dero('lib-a')]), undefined, direct, null), /names no ecosystem/, 'a branch with another separator');
+  assert.equal(v(majorsOf([dero('lib-a', { ecosystem: 'docker' })]), ['Dockerfile'], direct, 'docker'), 'merge', 'its own ecosystem');
+  assert.match(v(majorsOf([dero('lib-a', { directory: '/api' })]), ['api/package.json', 'package-lock.json']), /\/api, and package-lock\.json is outside it/, 'the path outside is named (a workspace lockfile at the root)');
+  assert.deepEqual(['dependabot/npm_and_yarn/api/lib-a-18.0.9', 'dependabot/docker/redis-7', 'dependabot-npm_and_yarn-x', 'feature/x', undefined, 'dependabot/NPM/x'].map(ecosystemOf), [NPM, 'docker', null, null, null, null]);
   // Two derogations for one package: the one covering the paths and still live releases.
   assert.equal(v(majorsOf([dero('lib-a', { directory: '/web' }), dero('lib-a', { directory: '/api' })])), 'merge', 'the one for this directory');
   assert.match(v(majorsOf([dero('lib-a', { directory: '/api', review_by: '2026-01-01' }), dero('lib-a', { directory: '/web' })])), /due for review on 2026-01-01/, 'the one for this directory has lapsed');
@@ -466,14 +473,16 @@ test('a derogation releases the majors of its package, in its directory, until i
   // A derogation releases a major, nothing else: a pre-release, a bad version and an Action's minor still hold.
   assert.match(v(majorsOf([dero('lib-a')]), undefined, direct.replace('18.0.9', '18.0.0-rc.1')), /^hold: prerelease/);
   assert.match(v(majorsOf([dero('lib-a')]), undefined, direct.replace('18.0.9', 'abc1234')), /^hold: bad/);
-  assert.equal(majorRelease('lib-a', ['api/package.json'], majorsOf([dero('lib-a')])).ok, true);
+  assert.equal(majorRelease('lib-a', ['api/package.json'], majorsOf([dero('lib-a')]), NPM).ok, true);
 });
 
 test('PL-7: the derogations file is read whole, its dates bounded', () => {
   const today = parseDay(TODAY);
   assert.deepEqual(checkMajors({ derogations: [] }, today), []);
   assert.doesNotThrow(() => checkMajors({ derogations: [dero('@scope/pkg'), dero('org.example:lib'), dero('github.com/a/b'), dero('library/node', { directory: '/docker/app' })] }, today));
-  assert.doesNotThrow(() => checkMajors({ derogations: [dero('x', { review_by: '2027-12-09' })] }, today), '366 days ahead');
+  assert.doesNotThrow(() => checkMajors({ derogations: [dero('x', { review_by: '2027-12-08' })] }, today), 'a year ahead, to the day');
+  assert.equal(latestReview(parseDay('2028-02-29')).toISOString().slice(0, 10), '2029-03-01', 'a 29 February');
+  assert.doesNotThrow(() => checkMajors({ derogations: [dero('x'), dero('x', { ecosystem: 'pip' })] }, today), 'one name in two ecosystems');
   for (const [data, re, label] of [
     [null, /an object/, 'null'], [[], /an object/, 'a list'], [{}, /is a list/, 'no list'], [{ derogations: {} }, /is a list/, 'not a list'],
     [{ derogations: [], extra: 1 }, /unknown key extra/, 'an unknown top key'],
@@ -481,7 +490,7 @@ test('PL-7: the derogations file is read whole, its dates bounded', () => {
     [{ derogations: [dero('x', { until: '2027-01-01' })] }, /unknown key until/, 'an unknown key'],
     [{ derogations: [dero('')] }, /dependency/, 'an empty name'], [{ derogations: [dero('a b')] }, /dependency/, 'a space'],
     [{ derogations: [dero('"x"')] }, /dependency/, 'a quote'], [{ derogations: [dero('*')] }, /dependency/, 'a wildcard'],
-    [{ derogations: [{ reason: 'r', review_by: '2027-01-01' }] }, /dependency/, 'no name'],
+    [{ derogations: [{ ecosystem: NPM, reason: 'r', review_by: '2027-01-01' }] }, /dependency/, 'no name'],
     [{ derogations: [dero('x', { directory: '../app' })] }, /directory/, 'a .. segment'],
     [{ derogations: [dero('x', { directory: 'app/./b' })] }, /directory/, 'a . segment'],
     [{ derogations: [dero('x', { directory: 'a b' })] }, /directory/, 'a space in the directory'],
@@ -492,14 +501,17 @@ test('PL-7: the derogations file is read whole, its dates bounded', () => {
     [{ derogations: [dero('x', { review_by: undefined })] }, /review_by/, 'no date'],
     [{ derogations: [dero('x', { review_by: '2027-02-30' })] }, /not a YYYY-MM-DD date/, 'a day that does not exist'],
     [{ derogations: [dero('x', { review_by: '27-01-01' })] }, /not a YYYY-MM-DD date/, 'a short year'],
-    [{ derogations: [dero('x', { review_by: '2027-12-10' })] }, /more than 366 days ahead/, 'past the bound'],
+    [{ derogations: [dero('x', { review_by: '2027-12-09' })] }, /more than a year ahead \(2027-12-08 at the latest\)/, 'a day past the bound'],
+    [{ derogations: [dero('x', { ecosystem: undefined })] }, /ecosystem/, 'no ecosystem'],
+    [{ derogations: [dero('x', { ecosystem: 'NPM' })] }, /ecosystem/, 'an ecosystem in capitals'],
+    [{ derogations: [dero('x', { ecosystem: 'npm/yarn' })] }, /ecosystem/, 'a slash in the ecosystem'],
     [{ derogations: [dero('x'), dero('x', { directory: '/' })] }, /a second derogation/, 'the same package twice for the whole repository'],
     [{ derogations: [dero('x', { directory: '/api' }), dero('x', { directory: 'api/' })] }, /a second derogation/, 'one directory spelled two ways'],
   ]) assert.throws(() => checkMajors(data, today), re, label);
   // The report: a past date is a note, never a failure.
   const report = majorsReport(majorsOf([dero('x', { review_by: '2026-12-01' }), dero('y')]), today);
   assert.deepEqual(report.map((r) => r.level), ['ok', 'note']);
-  assert.match(report[1].text, /^PL-7: the derogation of x \(\/\) was due for review on 2026-12-01/);
+  assert.match(report[1].text, /^PL-7: the derogation of x \(npm_and_yarn, \/\) was due for review on 2026-12-01/);
   assert.deepEqual(majorsReport({ error: 'bad\n::error::x' }, today), [{ level: 'fail', text: 'PL-7: bad : :error: :x' }]);
   // The file: absent is none; malformed or not JSON is an error, never an exception.
   const dir = mkdtempSync(join(tmpdir(), 'majors-'));
@@ -508,7 +520,7 @@ test('PL-7: the derogations file is read whole, its dates bounded', () => {
   writeFileSync(join(dir, MAJORS), '{ "derogations": [ }');
   assert.match(loadMajors(dir, today).error, /not valid JSON/);
   writeFileSync(join(dir, MAJORS), JSON.stringify({ derogations: [dero('x', { review_by: '2030-01-01' })] }));
-  assert.match(loadMajors(dir, today).error, /more than 366 days/);
+  assert.match(loadMajors(dir, today).error, /more than a year ahead/);
   writeFileSync(join(dir, MAJORS), JSON.stringify({ derogations: [dero('x')] }));
   assert.equal(loadMajors(dir, today).derogations.length, 1);
   // The file as shipped holds none.
@@ -526,7 +538,7 @@ test('bumpLevel reads versions as the auto-merge gate reads them', () => {
 
 const LANE_ENV = { ...checkEnv({ MERGE_METHOD: 'squash', MANUAL_MERGE_RE: '^$', PROJECT_GATE_RE: '^infra/' }), majors: MAJORS_NONE };
 const PATCH = 'Bumps [x](u) from 1.0.0 to 1.0.1.\n---\nupdated-dependencies:\n- dependency-name: x\n  update-type: version-update:semver-patch\n...';
-const bot = { user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm/x-1.0.1' }, changed_files: 1 };
+const bot = { user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm_and_yarn/x-1.0.1' }, changed_files: 1 };
 const signed = (login = 'dependabot[bot]', over = {}) => ({ author: { login }, committer: { login: 'web-flow' }, commit: { message: PATCH, verification: { verified: true } }, ...over });
 const range = (files, commits = [signed()], over = {}) => ({ files: files.map((filename) => ({ filename })), commits, total: commits.length, mergeBase: OTHER, ...over });
 
@@ -750,7 +762,7 @@ test('decide: the lane merges with no approval, unless an admin asked for change
 });
 
 const DEPENDABOT_LANE = { ...BASE, unattended: { dependabot: true } };
-const botPull = () => pull({ draft: false, user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm/x', repo: { full_name: REPO } } });
+const botPull = () => pull({ draft: false, user: { login: 'dependabot[bot]' }, head: { sha: HEAD, ref: 'dependabot/npm_and_yarn/x', repo: { full_name: REPO } } });
 
 test('a pass merges a Dependabot patch with no approval, judged on the range from the tip, then checks what it wrote', async () => {
   const state = { pulls: { 7: botPull() }, runs: [run()], files: { 7: ['package.json'] }, commits: { 7: ['dependabot[bot]'] }, message: PATCH };

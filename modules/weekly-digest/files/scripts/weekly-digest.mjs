@@ -358,7 +358,7 @@ export function majorLines(file, now) {
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const lines = [];
   for (const d of file.derogations) {
-    const what = `${plain(d.dependency)} (${plain(d.directory ?? '/')})`;
+    const what = `${plain(d.dependency)} (${plain(d.ecosystem)}, ${plain(d.directory ?? '/')})`;
     const due = typeof d.review_by === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.review_by) ? new Date(`${d.review_by}T00:00:00Z`) : null;
     const real = due && !Number.isNaN(due.getTime()) && isoDay(due) === d.review_by;
     const days = real ? Math.round((due - today) / DAY) : null;

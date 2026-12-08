@@ -418,12 +418,12 @@ test('Dependabot major derogations: due, overdue, unreadable', () => inTmp((dir)
   assert.deepEqual(loadMajors(dir), { error: 'not valid JSON' });
   writeFileSync(join(dir, MAJORS), '{}');
   assert.deepEqual(loadMajors(dir), { error: 'no `derogations` list' });
-  const g = (o) => ({ dependency: 'lib-b', directory: '/api', reason: 'r', review_by: '2030-09-01', ...o });
+  const g = (o) => ({ ecosystem: 'npm_and_yarn', dependency: 'lib-b', directory: '/api', reason: 'r', review_by: '2030-09-01', ...o });
   writeFileSync(join(dir, MAJORS), JSON.stringify({ derogations: [g(), g({ dependency: 'x', directory: undefined })] }));
   assert.equal(loadMajors(dir).derogations.length, 2);
   assert.deepEqual(majorLines(loadMajors(dir), now), [], 'nothing due');
-  assert.match(majorLines({ derogations: [g({ review_by: '2030-02-28' })] }, now)[0], /derogation of lib-b \(\/api\): \*\*review overdue since 2030-02-28\*\*, its majors wait for an approval/);
-  assert.match(majorLines({ derogations: [g({ directory: undefined, review_by: '2030-03-31' })] }, now)[0], /derogation of lib-b \(\/\): review due 2030-03-31/);
+  assert.match(majorLines({ derogations: [g({ review_by: '2030-02-28' })] }, now)[0], /derogation of lib-b \(npm_and_yarn, \/api\): \*\*review overdue since 2030-02-28\*\*, its majors wait for an approval/);
+  assert.match(majorLines({ derogations: [g({ directory: undefined, review_by: '2030-03-31' })] }, now)[0], /derogation of lib-b \(npm_and_yarn, \/\): review due 2030-03-31/);
   assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-04-01' })] }, now), [], 'beyond 30 days');
   assert.match(majorLines({ derogations: [g({ review_by: '2030-02-30' })] }, now)[0], /no review date/, 'a date that does not exist');
   assert.match(majorLines({ error: 'not valid JSON' }, now)[0], /cannot be read \(not valid JSON\): every Dependabot major waits/);

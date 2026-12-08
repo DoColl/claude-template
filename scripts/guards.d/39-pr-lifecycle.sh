@@ -146,7 +146,7 @@ else
   # Comments stripped: an `allow` key in any spelling (quoted, flow, `? allow`), or an escape that could spell one.
   if [ -f .github/dependabot.yml ]; then
     config=$(sed 's/#.*$//' .github/dependabot.yml)
-    grep -qiE "(^|[^A-Za-z0-9_-])[\"']?allow[\"']?[[:space:]]*:|\?[[:space:]]*[\"']?allow([^A-Za-z0-9_-]|$)" <<< "$config" && bad="$bad .github/dependabot.yml sets 'allow', and the lane reads a 'dependency-type: indirect' entry as a security update;"
+    grep -qiE "(^|[^A-Za-z0-9_-])[\"']?allow[\"']?[[:space:]]*:|\?[[:space:]]*[\"']?allow([^A-Za-z0-9_-]|$)" <<< "$config" && bad="$bad .github/dependabot.yml sets 'allow', which lets version updates, and the lane with them, reach indirect dependencies;"
     grep -qE '\\[xuUN0-9]' <<< "$config" && bad="$bad .github/dependabot.yml holds an escape (\\x, \\u…), which could spell a key this check does not see;"
     updates=$(grep -cE '^[[:space:]]*(-[[:space:]]*)?package-ecosystem:' <<< "$config" || true)
     cooldowns=$(grep -cE '^[[:space:]]*cooldown:' <<< "$config" || true)

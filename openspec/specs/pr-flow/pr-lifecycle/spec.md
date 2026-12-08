@@ -91,7 +91,7 @@ Enforced by: `test/engine.test.mjs` "the merge gate and the rework hold every fi
 - **THEN** the engine test fails until the pattern holds it, or the test names it with a reason
 
 ### Requirement: A dated derogation releases a Dependabot major
-A derogation in `scripts/dependabot-majors.json` SHALL release its package's majors when every changed path is under its directory and none under `.github/`, until its `review_by` day, at most a year ahead; past it, nothing, noted only. A malformed file SHALL fail PL-7 and release nothing. The merge gate SHALL hold the file.
+A derogation in `scripts/dependabot-majors.json` SHALL release its package's majors in its ecosystem when every changed path is under its directory, none under `.github/`, until its `review_by` day, at most a year ahead; past it, nothing, noted only. A malformed file SHALL fail PL-7 and release nothing. The merge gate SHALL hold the file.
 Enforced by: PL-3 (self-test "a derogation releases…", "PL-7: the derogations…"); PL-7; engine "the merge gate and the rework hold…".
 
 #### Scenario: a lapsed derogation

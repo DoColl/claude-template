@@ -119,9 +119,8 @@ export function checkEnv(env) {
 // it never merges without an approval, and a pass reads it from the default branch.
 
 export const MAJORS = 'scripts/dependabot-majors.json';
-/** How far ahead a review may be set: a derogation is looked at again within a year. */
-export const MAX_REVIEW_DAYS = 366;
-const DAY = 24 * 3600 * 1000;
+// An ecosystem as Dependabot writes it in its branch names (npm_and_yarn, pip, docker, gomod…).
+const ECOSYSTEM = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 // A dependency as Dependabot names it (npm scopes, Maven coordinates, Go modules, images): no space, no quote.
 const DEP_NAME = /^[A-Za-z0-9@][A-Za-z0-9@\/._:+-]{0,213}$/;
 // A directory of the repository, `/` for its root; no `.` or `..` segment.
@@ -135,6 +134,16 @@ export function parseDay(s) {
   if (typeof s !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s)) return null;
   const d = new Date(`${s}T00:00:00Z`);
   return Number.isNaN(d.getTime()) || isoDay(d) !== s ? null : d;
+}
+
+/** The ecosystem of a Dependabot branch, `dependabot/<ecosystem>/…`, or null (another separator: nothing matches). */
+export function ecosystemOf(ref) {
+  return /^dependabot\/([a-z0-9][a-z0-9_-]{0,40})\//.exec(ref ?? '')?.[1] ?? null;
+}
+
+/** The last day a review may be set on: the same day a year later (a 29 February, on 1 March). */
+export function latestReview(today) {
+  return new Date(Date.UTC(today.getUTCFullYear() + 1, today.getUTCMonth(), today.getUTCDate()));
 }
 
 /** `/api/`, `api` → `api/`; `/` → `` (every path). */
@@ -153,23 +162,24 @@ export function checkMajors(data, today) {
   const extra = Object.keys(data).filter((k) => k !== 'derogations');
   if (extra.length) throw new Error(`${where}: unknown key ${plain(extra[0])} (only \`derogations\`)`);
   if (!Array.isArray(data.derogations)) throw new Error(`${where}: \`derogations\` is a list`);
-  const latest = new Date(today.getTime() + MAX_REVIEW_DAYS * DAY);
+  const latest = latestReview(today);
   const seen = new Set();
   return data.derogations.map((d, n) => {
     const at = `${where}: derogation #${n + 1}`;
     if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${at} is not an object`);
-    const unknown = Object.keys(d).filter((k) => !['dependency', 'directory', 'reason', 'review_by'].includes(k));
+    const unknown = Object.keys(d).filter((k) => !['ecosystem', 'dependency', 'directory', 'reason', 'review_by'].includes(k));
     if (unknown.length) throw new Error(`${at}: unknown key ${plain(unknown[0])}`);
+    if (typeof d.ecosystem !== 'string' || !ECOSYSTEM.test(d.ecosystem)) throw new Error(`${at}: \`ecosystem\` is the ecosystem as Dependabot names it in its branches (npm_and_yarn, pip, docker, gomod…): a name alone would release another ecosystem's package of that name`);
     if (typeof d.dependency !== 'string' || !DEP_NAME.test(d.dependency)) throw new Error(`${at}: \`dependency\` is a package name as Dependabot writes it (no space or quote)`);
     if (d.directory !== undefined && (typeof d.directory !== 'string' || !DIRECTORY.test(d.directory) || d.directory.split('/').some((s) => s === '.' || s === '..'))) throw new Error(`${at}: \`directory\` is a directory of the repository, such as /api (/ for the root)`);
     if (typeof d.reason !== 'string' || !d.reason.trim()) throw new Error(`${at}: \`reason\` says why this package's majors may merge with no approval`);
     const due = parseDay(d.review_by);
     if (!due) throw new Error(`${at}: \`review_by\` is not a YYYY-MM-DD date`);
-    if (due > latest) throw new Error(`${at}: \`review_by\` ${d.review_by} is more than ${MAX_REVIEW_DAYS} days ahead: a derogation is looked at again within a year`);
-    const key = `${d.dependency} ${dirPrefix(d.directory ?? '/')}`;
-    if (seen.has(key)) throw new Error(`${at}: a second derogation for ${plain(d.dependency)} in the same directory`);
+    if (due > latest) throw new Error(`${at}: \`review_by\` ${d.review_by} is more than a year ahead (${isoDay(latest)} at the latest): a derogation is looked at again within a year`);
+    const key = `${d.ecosystem} ${d.dependency} ${dirPrefix(d.directory ?? '/')}`;
+    if (seen.has(key)) throw new Error(`${at}: a second derogation for ${plain(d.dependency)} in the same ecosystem and directory`);
     seen.add(key);
-    return { dependency: d.dependency, prefix: dirPrefix(d.directory ?? '/'), directory: d.directory ?? '/', reason: d.reason, review_by: d.review_by };
+    return { ecosystem: d.ecosystem, dependency: d.dependency, prefix: dirPrefix(d.directory ?? '/'), directory: d.directory ?? '/', reason: d.reason, review_by: d.review_by };
   });
 }
 
@@ -182,18 +192,22 @@ export function loadMajors(root, today) {
 }
 
 /**
- * What a derogation does for this major: { ok: true, by } when one names the package, covers every changed path and
- * is not past its review date; { ok: false, why } otherwise. A path under .github/ is never released: an Action runs
- * with the workflow's token.
+ * What a derogation does for this major: { ok: true, by } when one names the package in the ecosystem of the
+ * Dependabot branch, covers every changed path and is not past its review date; { ok: false, why } otherwise. A path
+ * under .github/ is never released: an Action runs with the workflow's token.
  */
-export function majorRelease(name, paths, majors) {
+export function majorRelease(name, paths, majors, ecosystem) {
   if (!majors || majors.error || !Array.isArray(majors.derogations) || !parseDay(majors.today)) return { ok: false, why: `${MAJORS} could not be read${majors?.error ? `: ${majors.error}` : ''}` };
   if (!paths.length) return { ok: false, why: 'no changed path to judge by' };
   if (paths.some((p) => p.startsWith('.github/'))) return { ok: false, why: 'a path under .github/' };
-  const named = majors.derogations.filter((d) => d.dependency === name);
-  if (!named.length) return { ok: false, why: `no derogation in ${MAJORS}` };
+  if (!ecosystem) return { ok: false, why: 'the branch names no ecosystem (dependabot/<ecosystem>/…)' };
+  const named = majors.derogations.filter((d) => d.dependency === name && d.ecosystem === ecosystem);
+  if (!named.length) return { ok: false, why: `no derogation for ${ecosystem} in ${MAJORS}` };
   const covering = named.filter((d) => paths.every((p) => p.startsWith(d.prefix)));
-  if (!covering.length) return { ok: false, why: `its derogation is for ${named.map((d) => plain(d.directory)).join(', ')}, not every changed path` };
+  if (!covering.length) {
+    const outside = paths.find((p) => named.every((d) => !p.startsWith(d.prefix)));
+    return { ok: false, why: `its derogation is for ${named.map((d) => plain(d.directory)).join(', ')}, and ${plain(outside ?? paths[0])} is outside it` };
+  }
   const live = covering.find((d) => d.review_by >= majors.today);
   if (!live) return { ok: false, why: `its derogation was due for review on ${covering[0].review_by}` };
   return { ok: true, by: live };
@@ -202,8 +216,8 @@ export function majorRelease(name, paths, majors) {
 /** PL-7: the derogations, as `level<TAB>text` results. fail: malformed. note: a review that is due. */
 export function majorsReport(majors, today) {
   if (majors.error) return [{ level: 'fail', text: `PL-7: ${plain(majors.error)}` }];
-  const out = [{ level: 'ok', text: majors.derogations.length ? `PL-7: ${majors.derogations.length} Dependabot major derogation(s), each with its reason and a review date within a year` : `PL-7: no Dependabot major derogation: every major waits for an approval` }];
-  for (const d of majors.derogations) if (d.review_by < isoDay(today)) out.push({ level: 'note', text: `PL-7: the derogation of ${plain(d.dependency)} (${plain(d.directory)}) was due for review on ${d.review_by}: its majors wait for an approval until it is looked at again` });
+  const out = [{ level: 'ok', text: majors.derogations.length ? `PL-7: ${majors.derogations.length} Dependabot major derogation(s), each with its ecosystem, reason and a review date within a year` : `PL-7: no Dependabot major derogation: every major waits for an approval` }];
+  for (const d of majors.derogations) if (d.review_by < isoDay(today)) out.push({ level: 'note', text: `PL-7: the derogation of ${plain(d.dependency)} (${plain(d.ecosystem)}, ${plain(d.directory)}) was due for review on ${d.review_by}: its majors wait for an approval until it is looked at again` });
   return out;
 }
 
@@ -320,9 +334,10 @@ export function bumpLevel(from, to) {
  * 'merge', or 'hold: <reason>'. Each entry of the updated-dependencies trailer is paired, by name, with its
  * "from A to B" line; a move to a pre-release, an unreadable version, a GitHub Action minor (it runs with the
  * workflow's token) or an entry without its pair holds. A major (trailer or pair), direct or indirect, holds unless
- * a derogation of scripts/dependabot-majors.json releases it (majorRelease); majors: what loadMajors returned.
+ * a derogation of scripts/dependabot-majors.json releases it (majorRelease); majors: what loadMajors returned;
+ * ecosystem: that of the Dependabot branch (ecosystemOf).
  */
-export function dependabotVerdict(msgs, paths, majors) {
+export function dependabotVerdict(msgs, paths, majors, ecosystem) {
   const entries = [];
   let inTrailer = false; let cur = null;
   const flush = () => { if (cur && cur.name) entries.push(cur); cur = null; };
@@ -340,7 +355,7 @@ export function dependabotVerdict(msgs, paths, majors) {
   // A major, whether the trailer or the pair says so, needs its derogation.
   for (const e of entries) {
     if (e.update !== 'version-update:semver-major') continue;
-    const r = majorRelease(e.name, paths, majors);
+    const r = majorRelease(e.name, paths, majors, ecosystem);
     if (!r.ok) return `hold: the trailer says semver-major for ${e.name}: ${r.why}`;
   }
   const pairs = [];
@@ -363,7 +378,7 @@ export function dependabotVerdict(msgs, paths, majors) {
       continue;
     }
     if (level === 'major') {
-      const r = majorRelease(name, paths, majors);
+      const r = majorRelease(name, paths, majors, ecosystem);
       if (!r.ok) return `hold: major bump of ${name}: ${from} -> ${to}: ${r.why}`;
       continue;
     }
@@ -401,7 +416,7 @@ export function laneOf({ unattended, pr, range, env }) {
     // The author is read from an e-mail anyone can write. A commit Dependabot made is signed by GitHub, which also
     // commits it: anything else is someone writing in Dependabot's name.
     if (range.commits.some((c) => c.commit?.verification?.verified !== true || !COMMITTERS.includes(c.committer?.login))) return no('Dependabot: a commit not signed and committed by GitHub for Dependabot');
-    const verdict = dependabotVerdict(range.commits.map((c) => c.commit?.message ?? '').join('\n'), paths, env.majors);
+    const verdict = dependabotVerdict(range.commits.map((c) => c.commit?.message ?? '').join('\n'), paths, env.majors, ecosystemOf(pr.head?.ref));
     return verdict === 'merge' ? { ok: true, kind: 'dependabot', why: 'a Dependabot bump the lane takes' } : no(`Dependabot: ${verdict.replace(/^hold: /, '')}`);
   }
   if (!unattended.paths.length) return no('no unattended path is set');
@@ -878,16 +893,17 @@ export function readWorkflows(dir = join(ROOT, '.github/workflows')) {
 // ── Entry point ─────────────────────────────────────────────────────────────
 
 async function main(mode) {
-  const { default: raw } = await import('./pr-lifecycle.config.mjs');
-  const config = checkConfig(raw);
-  const log = (line) => console.log(line);
   const now = new Date();
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  // PL-7 reads the derogations alone: a settings file PL-3 refuses does not hide them.
   if (mode === 'majors') {
     const results = majorsReport(loadMajors(ROOT, today), today);
     for (const r of results) console.log(`${r.level}\t${r.text}`);
     process.exit(results.some((r) => r.level === 'fail') ? 1 : 0);
   }
+  const { default: raw } = await import('./pr-lifecycle.config.mjs');
+  const config = checkConfig(raw);
+  const log = (line) => console.log(line);
   if (mode === 'check') {
     const problems = checkRepository({ config, workflows: readWorkflows() });
     for (const p of problems) console.log(p);

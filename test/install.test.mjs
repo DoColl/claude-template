@@ -1737,9 +1737,9 @@ test("pr-lifecycle: broken copies of its workflows, settings the workflows contr
   assert.match(output(laneOn), /PL-6: \.github\/dependabot\.yml has 1 update entr\(ies\) and 0 cooldown/, "a missing cooldown is a note");
   const M = "scripts/dependabot-majors.json";
   assert.match(output(r0), /PL-7: no Dependabot major derogation/, "the derogations as shipped");
-  const lapsed = guard({ [M]: JSON.stringify({ derogations: [{ dependency: "lib-b", reason: "the only fix", review_by: "2020-01-01" }] }) });
+  const lapsed = guard({ [M]: JSON.stringify({ derogations: [{ ecosystem: "npm_and_yarn", dependency: "lib-b", reason: "the only fix", review_by: "2020-01-01" }] }) });
   assert.equal(lapsed.status, 0, `a lapsed derogation is a note, never a failure\n${output(lapsed)}`);
-  assert.match(output(lapsed), /PL-7: the derogation of lib-b \(\/\) was due for review on 2020-01-01/);
+  assert.match(output(lapsed), /PL-7: the derogation of lib-b \(npm_and_yarn, \/\) was due for review on 2020-01-01/);
   for (const [what, id, files] of [
     ["a pull_request_target trigger", "PL-1", { [W]: once(w, "  workflow_dispatch:\n", "  pull_request_target:\n  workflow_dispatch:\n") }],
     ["a wider permission", "PL-1", { [W]: once(w, "      actions: read         # the runs of each signal", "      actions: write") }],
@@ -1755,8 +1755,8 @@ test("pr-lifecycle: broken copies of its workflows, settings the workflows contr
     ["auto-merge beside it", "PL-5", { ".github/workflows/auto-merge.yml": "name: Auto-merge after CI\n" }],
     ["the Dependabot lane with version updates on indirect dependencies", "PL-6", { [C]: once(config, "    dependabot: false,", "    dependabot: true,"), ".github/dependabot.yml": "version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    schedule: { interval: weekly }\n    cooldown: { default-days: 7 }\n    allow:\n      - dependency-type: all\n" }],
     ["a derogation file that is not JSON", "PL-7", { "scripts/dependabot-majors.json": "{ derogations: [] }" }],
-    ["a derogation without a reason", "PL-7", { "scripts/dependabot-majors.json": JSON.stringify({ derogations: [{ dependency: "lib-b", review_by: "2020-01-01" }] }) }],
-    ["a derogation reviewed in ten years", "PL-7", { "scripts/dependabot-majors.json": JSON.stringify({ derogations: [{ dependency: "lib-b", reason: "r", review_by: "2099-01-01" }] }) }],
+    ["a derogation without a reason", "PL-7", { "scripts/dependabot-majors.json": JSON.stringify({ derogations: [{ ecosystem: "npm_and_yarn", dependency: "lib-b", review_by: "2020-01-01" }] }) }],
+    ["a derogation reviewed in ten years", "PL-7", { "scripts/dependabot-majors.json": JSON.stringify({ derogations: [{ ecosystem: "npm_and_yarn", dependency: "lib-b", reason: "r", review_by: "2099-01-01" }] }) }],
     ["the Dependabot lane beside a dependabot.yaml", "PL-6", { [C]: once(config, "    dependabot: false,", "    dependabot: true,"), ".github/dependabot.yaml": "version: 2\n" }],
   ]) {
     const r = guard(files);
