@@ -790,12 +790,12 @@ const citesTitle = (name, titles) => {
   const n = name.replace(/<[^<>\s]+>/g, HOLE);
   return n.endsWith("…") ? titles.some((t) => t.startsWith(n.slice(0, -1))) : titles.includes(n);
 };
-// What each `Enforced by:` line quotes, clause by clause (`;`): a quoted name follows the `test/<file>` the clause
+// What each `Enforced by:` line quotes, clause by clause (`;` outside quotes): a quoted name follows the `test/<file>` the clause
 // last named, else it may be any test of the kit (a module's self-test, "engine …").
 const citedTests = (text) => {
   const out = [];
   for (const line of text.split("\n").filter((l) => l.startsWith("Enforced by:")))
-    for (const clause of line.split(";")) {
+    for (const clause of line.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
       let file = null;
       for (const m of clause.matchAll(/`(test\/[\w.-]+\.test\.mjs)`|"([^"]+)"/g))
         if (m[1]) file = m[1];
@@ -814,6 +814,10 @@ test("citesTitle and citedTests read test names as the specs write them", () => 
     { file: "test/install.test.mjs", name: "y" },
     { file: null, name: "z" },
   ]);
+  assert.deepEqual(citedTests('Enforced by: `test/install.test.mjs` "a; b"; "c".'), [
+    { file: "test/install.test.mjs", name: "a; b" },
+    { file: null, name: "c" },
+  ], "a semicolon inside a quoted name does not end the clause");
 });
 
 test("every guard ID and test an `Enforced by:` line of openspec/specs/ names exists", () => {
@@ -839,6 +843,113 @@ test("every guard ID and test an `Enforced by:` line of openspec/specs/ names ex
   }
   assert.ok(defined.size >= 40 && every.length >= 200, `the scan found the kit's guards and tests (${defined.size} IDs, ${every.length} titles)`);
   assert.deepEqual(unknown, [], "name an ID a guard prints or defines, and a test by its title or a prefix of it ending in …; a template title's ${…} is written <word>");
+});
+
+// What no test checks says so, in one of two words: `convention` for a rule asked of a session or a person, read in
+// review; `untested` for a behaviour of the kit's machinery that no test reaches. Any other `Enforced by:` line names
+// a guard ID or a test, so that a requirement cannot pass for checked when nothing checks it.
+const UNCHECKED = /^Enforced by: (convention|untested) — \S/;
+test("every `Enforced by:` line of openspec/specs/ names a check, or says it is a convention or untested", () => {
+  const specs = path.join(KIT_ROOT, "openspec", "specs");
+  if (!fs.existsSync(specs)) return;
+  const bare = [];
+  let marked = 0;
+  for (const f of walk(specs).filter((p) => p.endsWith("spec.md")))
+    for (const line of read(specs, f).split("\n").filter((l) => l.startsWith("Enforced by:"))) {
+      if (UNCHECKED.test(line)) { marked++; continue; }
+      if (!enforcedIds(line).size && !citedTests(line).length) bare.push(`${f}: ${line.slice(0, 100)}`);
+    }
+  assert.ok(marked >= 5, "the scan found the requirements marked convention or untested");
+  assert.deepEqual(bare, [], "cite a guard ID or a test, or write `Enforced by: convention — <where the rule lives>` or `Enforced by: untested — <why>`");
+});
+
+// The sub-agents cost rule sends bulk work to lighter models: each agent says which model it runs on, and the
+// `agents` module, which does the bulk work, ships none on the heaviest one.
+test("every agent the kit ships names its model, and the bulk-work agents run on a lighter one than opus", () => {
+  let seen = 0;
+  for (const [id, mod] of kit.modules)
+    for (const rel of walk(path.join(mod.dir, "files")).filter((r) => /^\.claude\/agents\/[^/]+\.md$/.test(r))) {
+      seen++;
+      const fm = /^---\n([\s\S]*?)\n---\n/.exec(read(mod.dir, "files", rel))?.[1] ?? "";
+      const model = /^model: (\S+)$/m.exec(fm)?.[1];
+      assert.ok(["haiku", "sonnet", "opus"].includes(model), `${id}: ${rel} declares \`model: haiku|sonnet|opus\` in its front matter (found ${model ?? "none"})`);
+      if (id === "agents") assert.notEqual(model, "opus", `${id}: ${rel} does bulk work: a lighter model than opus`);
+    }
+  assert.ok(seen >= 5, "the scan found the kit's agents");
+});
+
+// The installer and the release command run with Node alone (CLAUDE.md § Rules).
+test("bin/ and lib/ import only Node's own modules and each other, and package.json declares no dependency", () => {
+  const foreign = [];
+  for (const dir of ["bin", "lib"])
+    for (const rel of walk(path.join(KIT_ROOT, dir)).filter((r) => /\.[cm]?js$/.test(r))) {
+      const src = read(KIT_ROOT, dir, rel);
+      const specs = [...src.matchAll(/^\s*(?:import\s[^"'`]*?|export\s+(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s*from\s*)["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)|\brequire\(\s*["']([^"']+)["']\s*\)/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
+      for (const s of specs) if (!s.startsWith("node:") && !s.startsWith("./") && !s.startsWith("../")) foreign.push(`${dir}/${rel}: ${s}`);
+    }
+  assert.deepEqual(foreign, [], "a module the kit's commands import comes from Node (`node:…`) or from the kit itself");
+  const pkg = JSON.parse(read(KIT_ROOT, "package.json"));
+  for (const key of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "bundledDependencies"])
+    assert.equal(pkg[key], undefined, `package.json declares no ${key}`);
+  assert.match(pkg.engines?.node ?? "", /^>=\s*20\b/, "package.json says which Node the kit needs");
+});
+
+// Strangers read the kit: what a reader cannot open (a private tracker's numbers) says nothing to them. The findings
+// catalogue's example row is the one `#<n>` the kit writes, as the shape a project's own row takes.
+test("no tracked file of the kit outside the tests refers to an issue or pull request by its number", (t) => {
+  const ls = spawnSync("git", ["ls-files", "-z"], { cwd: KIT_ROOT, encoding: "utf8" });
+  if (ls.status !== 0) return t.skip("not a git checkout");
+  const EXAMPLE = /^\| H1 \| high \| CSV export cells .* \| #12 \|/;
+  const found = [];
+  for (const rel of ls.stdout.split("\0").filter(Boolean)) {
+    if (/(^|\/)test\/|\.test\.mjs$|\.(png|jpe?g|gif|ico|gz|zip|pdf)$/.test(rel) || !fs.statSync(path.join(KIT_ROOT, rel), { throwIfNoEntry: false })?.isFile()) continue;
+    read(KIT_ROOT, rel).split("\n").forEach((line, i) => {
+      if (/(?<![\w&/$#{.-])#\d+\b/.test(line) && !(path.basename(rel) === "SECURITY_REVIEW.md" && EXAMPLE.test(line))) found.push(`${rel}:${i + 1}: ${line.trim().slice(0, 100)}`);
+    });
+  }
+  assert.deepEqual(found, [], "state the reason in general terms, without the number of an issue or a pull request");
+});
+
+// A piece drawn from a public source names it on its convention page (§ Sources) and in README.md § Sources and
+// credits: the two lists name the same pages.
+test("the convention pages with a § Sources are exactly those README.md § Sources and credits points to", () => {
+  const pages = new Set();
+  for (const mod of kit.modules.values())
+    for (const rel of walk(path.join(mod.dir, "files")).filter((r) => /^docs\/conventions\/[^/]+\.md$/.test(r)))
+      if (/^## Sources$/m.test(read(mod.dir, "files", rel))) pages.add(rel);
+  const section = /^## Sources and credits\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(read(KIT_ROOT, "README.md"))?.[1] ?? "";
+  const credited = new Set([...section.matchAll(/`(docs\/conventions\/[^`]+\.md)` § Sources/g)].map((m) => m[1]));
+  assert.ok(pages.size >= 5 && section, "the scan found the pages with sources and the README section");
+  assert.deepEqual([...pages].filter((p) => !credited.has(p)).sort(), [], "a page with a § Sources is credited in README.md § Sources and credits, as `docs/conventions/<page>.md` § Sources");
+  assert.deepEqual([...credited].filter((p) => !pages.has(p)).sort(), [], "README.md § Sources and credits points only to pages that have a § Sources");
+});
+
+// Jobs of a workflow, read by indentation as the kit writes them: name at two spaces, under `jobs:`.
+const jobsOf = (src) => {
+  const body = src.split(/^jobs:\n/m)[1] ?? "";
+  return new Map([...body.matchAll(/^ {2}([A-Za-z0-9_-]+):\n((?:(?: {4}.*)?\n)*)/gm)].map((m) => [m[1], m[2]]));
+};
+
+test("security.yml: the advisory tier runs only on its own, and a finding never fails it", () => {
+  if (!kit.modules.has("ci-security")) return;
+  const src = read(kit.modules.get("ci-security").dir, "files", ".github/workflows/security.yml");
+  const jobs = jobsOf(src);
+  const advisory = ["semgrep", "trivy", "sbom"];
+  assert.deepEqual([...jobs.keys()].sort(), ["enforcing", ...advisory].sort(), "the jobs of security.yml are the enforcing one and the three advisory ones");
+  for (const id of advisory) assert.match(jobs.get(id), /^ {4}if: github\.workflow == 'Security'$/m, `${id}: runs only when security.yml runs on its own, never when CI calls it`);
+  assert.doesNotMatch(jobs.get("enforcing"), /^ {4}(if|needs):/m, "the enforcing job runs on every call and waits for no advisory job");
+  const scan = /semgrep scan[\s\S]*?\|\| status=\$\?/.exec(jobs.get("semgrep"))?.[0];
+  assert.ok(scan, "semgrep: the scan's status is kept, never the step's");
+  assert.doesNotMatch(scan, /--error\b/, "semgrep: no --error");
+  assert.match(jobs.get("trivy"), /trivy" fs[\s\S]*?--exit-code 0[\s\S]*?\|\| status=\$\?/, "trivy: --exit-code 0, and the status kept");
+  assert.match(jobs.get("sbom"), /^ {4}continue-on-error: true$/m, "sbom: the job never turns the run red");
+});
+
+test("weekly-digest.yml does not run WD-1, so a red test never silences the digest", () => {
+  if (!kit.modules.has("weekly-digest")) return;
+  const src = read(kit.modules.get("weekly-digest").dir, "files", ".github/workflows/weekly-digest.yml");
+  assert.match(src, /node scripts\/weekly-digest\.mjs\b/, "the workflow runs the digest");
+  assert.doesNotMatch(src, /node --test|weekly-digest\.test\.mjs|security-checks\.sh|guards\.d/, "the workflow runs neither the digest's tests nor the gate");
 });
 
 // ── The workflow contract (docs/module-authoring.md § Workflows) ────────────
