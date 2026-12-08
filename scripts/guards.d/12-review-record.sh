@@ -168,6 +168,9 @@ heads=$(printf '%s\n' "$body" | unix_lines | awk "$STRIP_AWK"'
     prev = (h ~ /^#/) ? "" : h
     # State for the lines below: a comment left open, a fence, math, tags.
     # Code spans first: what they hold is shown as text.
+    # An escaped backtick opens no code span for the reader, and this reader
+    # does not follow escapes: above the record, it is refused.
+    if (!at && index(l, "\\`")) stray = 1
     t = l; gsub(/``[^`]*``/, " ", t); gsub(/`[^`]*`/, " ", t)
     # <!--> and <!---> are closed empty comments.
     gsub(/<!---?>/, " ", t)

@@ -2516,7 +2516,7 @@ test("RR-1..2: a pull request description without a current review record, or wi
   assert.equal(rr({ PR_BODY: "## Review record\n\nx\n", PR_HEAD_SHA: head, RR_SECTION: "print" }).stdout.includes("\nx\n"), false, "the mode is an argument, never read from the environment");
   let p = sec("Intro.\n\n## Review record\n\nDevice run: on abc1234 pass\n");
   assert.equal(p.status, 0, output(p)); assert.equal(p.stdout, "\nDevice run: on abc1234 pass\n", "the lines after the heading, nothing else");
-  for (const [body, why] of [["Intro\n\n<rp>\n\n## Review record\n\nx\n", "an rp left open above"], ["Intro\n\n<del>\n\n## Review record\n\nx\n", "a del left open above"], ["Intro <s>\n\n## Review record\n\nx\n", "an s left open on a line above"]]) {
+  for (const [body, why] of [["Intro\n\n<rp>\n\n## Review record\n\nx\n", "an rp left open above"], ["Intro\n\n<del>\n\n## Review record\n\nx\n", "a del left open above"], ["Intro <s>\n\n## Review record\n\nx\n", "an s left open on a line above"], ["Intro \\`<details>` text\n\n## Review record\n\nx\n", "an escaped backtick before a tag"], ["Intro `\\`<details>` text\n\n## Review record\n\nx\n", "a code span that holds a backslash, then a tag"]]) {
     p = sec(body); assert.notEqual(p.status, 0, why); assert.equal(p.stdout, "", `${why}: nothing printed`);
   }
   p = sec("Tests: 3 skipped.\n\n## Review record\n\nx\n");

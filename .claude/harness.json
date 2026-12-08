@@ -67,7 +67,7 @@
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",
-      "sha256": "4de5292ea29de88f24fc52c179a14e40739ffddded15a071f0ef6196da8d2ffd"
+      "sha256": "08347ebfd973208f10ac6d75ded32d0643d9b1100def09f4a84bb140127bc9d5"
     },
     "docs/conventions/session-cost.md": {
       "module": "core",
@@ -87,7 +87,7 @@
     },
     "scripts/guards.d/12-review-record.sh": {
       "module": "core",
-      "sha256": "72dac049ab729e2e295a5ee7fbbce7204391ef08dfdc17e622d4a5ca40bcb2a1"
+      "sha256": "8dda986f7d0d0b0cb53f63ba55cce5b943298f51eaa2fb1abd2e71db9ffd3557"
     },
     "scripts/guards.d/13-derogation-dates.sh": {
       "module": "core",
