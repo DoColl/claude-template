@@ -32,3 +32,11 @@ Enforced by: no test; `CLAUDE.md` § Delegation and the agents' instructions.
 #### Scenario: implementer's change
 - **WHEN** `implementer` reports a task done
 - **THEN** the main session reads its diff before committing
+
+### Requirement: A guarded agent cannot edit, even without its hook
+An agent with Bash and no editing tool SHALL declare the hook; a guarded agent SHALL list its tools on one line with no `Edit`, `Write` or `NotebookEdit`, and its declared hook line SHALL end with `|| exit 2`, so that it blocks when the hook file is missing.
+Enforced by: AG-1 (self-test "each read-only agent declares the hook and the declared line really blocks").
+
+#### Scenario: the hook file deleted
+- **WHEN** the declared hook line runs and `agent-bash-guard.mjs` is missing
+- **THEN** it exits 2 and the command is blocked

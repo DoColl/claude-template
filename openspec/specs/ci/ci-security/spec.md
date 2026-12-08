@@ -60,3 +60,11 @@ Enforced by: DF-1 (`node --test scripts/dependency-freezes.test.mjs`), DF-2 (`sc
 #### Scenario: a freeze past its date
 - **WHEN** a freeze's review date has passed
 - **THEN** the gate prints a note and stays green
+
+### Requirement: Scanners run only from a pinned archive
+gitleaks, Trivy and Syft SHALL be installed by `scripts/fetch-pinned-release.sh` from a release archive checked against a sha256 written in the step's `env:`, and the script SHALL refuse an archive that does not match.
+Enforced by: the script's refusal, with zizmor (`test/install.test.mjs` "ci-security: GA-2 runs zizmor only from an archive…"); the three steps are the workflow's structure, not tested.
+
+#### Scenario: a replaced archive
+- **WHEN** the downloaded archive does not match its pinned sha256
+- **THEN** the script fails and the scanner does not run

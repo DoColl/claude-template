@@ -6,7 +6,7 @@ How a pull request records what it changes for the kit's next release, without t
 ## Requirements
 
 ### Requirement: A fragment has one strict shape
-A fragment SHALL be `changes/<slug>.md` (slug in a-z, 0-9 and -), starting with `bump: patch|minor|major`, a blank line, the lines of the entry, and a last paragraph starting `By hand: ` and a sentence (`By hand: nothing.` when there is nothing to do); it SHALL hold no heading outside a code fence, and no `## <digit>` line even inside one and only one line starting with `By hand`.
+A fragment SHALL be `changes/<slug>.md` (slug in a-z, 0-9 and -), starting with `bump: patch|minor|major`, a blank line, the lines of the entry, and a last paragraph starting `By hand: ` and a sentence (`By hand: nothing.` when there is nothing to do); it SHALL hold no heading outside a code fence, no `## <digit>` line even inside one, and only one line starting with `By hand`.
 Enforced by: `test/engine.test.mjs` "parseFragment refuses…", "parseFragment reads…", "readFragments…".
 
 #### Scenario: no By hand part
@@ -46,9 +46,9 @@ Enforced by: `test/install.test.mjs` "CI: a pull request that changes modules/, 
 - **THEN** the step fails
 
 ### Requirement: The version is never edited by hand in a pull request
-A pull request other than a release SHALL leave `kit.json`, `package.json`, the version in `.claude/harness.json` and CHANGELOG.md alone; the version SHALL agree across the three files.
-Enforced by: `test/install.test.mjs` "the manifest names the commit of the kit's checkout, and versions agree across the kit" (agreement only; leaving them alone is a rule of `CLAUDE.md`, not checked).
+A pull request other than a release SHALL leave `kit.json`, `package.json`, the version in `.claude/harness.json` and CHANGELOG.md alone; that the three agree is `engine/install`'s.
+Enforced by: no test; a rule of `CLAUDE.md`, read in review.
 
-#### Scenario: version bumped in one file
-- **WHEN** `package.json` names another version than `kit.json`
-- **THEN** the kit's tests fail
+#### Scenario: a version bumped in a feature pull request
+- **WHEN** a pull request other than a release changes `kit.json`
+- **THEN** the review asks for a changelog fragment instead

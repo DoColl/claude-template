@@ -21,6 +21,14 @@ Enforced by: CC-2; CC-4.
 - **WHEN** a workflow passes `secrets: inherit`
 - **THEN** CC-2 fails
 
+### Requirement: Only a collaborator's @claude on a plain issue starts a session
+`claude.yml` SHALL run only on a new `issue_comment` that mentions `@claude`, on an issue that is not a pull request and not labelled `dependabot-alert` or `weekly-digest`, when both the issue's author and the commenter are an owner, a member or a collaborator (CC-3 pins the file).
+Enforced by: CC-3; CC-4 (mutants: pull requests let in, a refused label dropped); CC-3 also checks that the digest labels its issue `weekly-digest`.
+
+#### Scenario: a comment on a pull request
+- **WHEN** `claude.yml` stops refusing comments on pull requests
+- **THEN** CC-3 and CC-4 fail
+
 ### Requirement: The workflow is the reviewed file
 `claude.yml` SHALL be byte for byte the reviewed file, pins aside; a deliberate change SHALL update the digest in the guard in the same pull request (CC-3).
 Enforced by: CC-3; CC-4 (a pin bump stays green).

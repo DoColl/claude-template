@@ -63,11 +63,15 @@ Enforced by: PL-3 (self-test "the lane: what it takes…", "decide: the lane mer
 - **THEN** nothing merges without an approval
 
 ### Requirement: A Dependabot bump merges unattended only on its versions
-The lane SHALL take a Dependabot patch or minor, commits signed by GitHub, each trailer entry paired with its versions, and an indirect major outside `.github/` and `MAJOR_HOLD_RE`; a direct major, a pre-release, a bad version, an Action's minor or an unpaired entry SHALL hold. With the lane on, `dependabot.yml` SHALL set no `allow` (PL-6).
+The lane SHALL take a Dependabot patch or minor, commits signed by GitHub, each trailer entry paired with its versions, and an indirect major outside `.github/` and `MAJOR_HOLD_RE` (`.` by default: every major held); a direct major, a pre-release, a bad version, an Action's minor or an unpaired entry SHALL hold. With the lane on, `dependabot.yml` SHALL set no `allow` (PL-6).
 Enforced by: PL-3 (self-test "Dependabot: patch and minor merge…", "bumpLevel…"); PL-6.
 
 #### Scenario: a direct major
 - **WHEN** Dependabot bumps a direct dependency from 17.4.2 to 18.0.9
+- **THEN** it waits for an approval
+
+#### Scenario: an indirect major, default settings
+- **WHEN** Dependabot bumps an indirect dependency across a major and `MAJOR_HOLD_RE` is `.`
 - **THEN** it waits for an approval
 
 ### Requirement: What the lane merged is judged again
@@ -77,3 +81,11 @@ Enforced by: PL-3 (self-test "a merge by the lane that wrote a held path…", "t
 #### Scenario: a tip that moved
 - **WHEN** the range from the new tip holds `CLAUDE.md`
 - **THEN** nothing merges
+
+### Requirement: The gate pattern holds every file the kit ships to be run or read
+`GATE_RE` SHALL match every file a module ships, except pages under `docs/adr/` and `docs/runbook/` and the files the engine test names with a reason (workflows the lane holds by another rule), and every path of the self-test's held table (`GATE_HELD`).
+Enforced by: `test/engine.test.mjs` "the merge gate and the rework hold every file…".
+
+#### Scenario: a module ships a new script
+- **WHEN** a module ships a script that `GATE_RE` does not match
+- **THEN** the engine test fails until the pattern holds it, or the test names it with a reason

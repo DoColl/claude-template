@@ -8,8 +8,9 @@ schema: spec-driven
 context: |
   Repository: claude-template, a modular Claude Code harness. Specs live in
   openspec/specs/<area>/<capability>/spec.md. Areas: engine, release, gate,
-  ci, pr-flow, sessions. One capability per module (engine and release: one
-  per command or concern).
+  ci, pr-flow, sessions, and kit for the kit's own repository. One
+  capability per module (engine, release and kit: one per command or
+  concern).
   A requirement is a feature a person relies on, not a check. Each one ends
   with an "Enforced by:" line naming the guard IDs (RR-2, AM-7...) and the
   tests that prove it. Every guard ID a module documents belongs to a

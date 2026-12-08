@@ -76,3 +76,11 @@ Enforced by: `test/install.test.mjs` "the manifest names the commit of the kit's
 #### Scenario: version mismatch in the kit
 - **WHEN** `kit.json` and `package.json` name different versions
 - **THEN** the kit's tests fail
+
+### Requirement: The CLI answers through its exit code and in JSON
+`bin/harness.mjs` SHALL exit 0 on success, 1 on refused input (`init` outside a terminal included, without `--modules` or `--all`), 2 on conflicts, 3 when `update --check` finds the kit ahead; `list` and `status` SHALL print JSON with `--json`; a reader that closes early SHALL stop the report only.
+Enforced by: `test/install.test.mjs` "the CLI refuses bad input…", "an existing file is never overwritten…", "update --check exits 3…", "a reader that closes early…".
+
+#### Scenario: init in a script
+- **WHEN** `init` runs outside a terminal without `--modules` or `--all`
+- **THEN** it exits 1 and names both options

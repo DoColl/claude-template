@@ -1,7 +1,7 @@
 # local-gate Specification
 
 ## Purpose
-One command, `./scripts/security-checks.sh`, runs every check of a project the same way on a laptop and in CI. Module `core`.
+One command, `./scripts/security-checks.sh`, runs every check of a project the same way on a laptop and in CI. Module `core`. The drift note (HD-1) is specified with the update, in `engine/update`.
 
 ## Requirements
 
@@ -18,8 +18,8 @@ Enforced by: `test/install.test.mjs` "the gate: a failing guard fails it, a skip
 - **THEN** the gate fails with "checked nothing"
 
 ### Requirement: A missing tool skips locally and fails in CI
-A guard whose mandatory tool is missing SHALL skip on a laptop and fail when `CI` is set; with `--offline` a guard that needs the network SHALL skip.
-Enforced by: the guard contract in `docs/module-authoring.md` (no general test); tested for OS-1 only (`test/install.test.mjs` "openspec: on a runner OS-1…").
+OS-1 SHALL skip on a laptop and fail when `CI` is set when it cannot get its tool, as `docs/module-authoring.md` asks of every guard; with `--offline` a guard that needs the network SHALL skip. Not every guard does: HD-1 skips without `sha256sum` or `shasum`, in CI too.
+Enforced by: tested for OS-1 only (`test/install.test.mjs` "openspec: on a runner OS-1…"); no general test.
 
 #### Scenario: runner without the tool
 - **WHEN** OS-1 runs with `CI` set and cannot install the pinned CLI
@@ -48,11 +48,3 @@ Enforced by: CF-1; `test/install.test.mjs` "CF-1: a tracked file that holds a gi
 #### Scenario: a marker shown as an example
 - **WHEN** the marker is indented in a code block
 - **THEN** CF-1 passes
-
-### Requirement: Kit files that drifted are listed
-The gate SHALL list, as a note, the kit-owned files whose content no longer matches the hash in `.claude/harness.json` (HD-1), so that a review knows which kit files to read in the project. Specified with the update in `engine/update`.
-Enforced by: HD-1.
-
-#### Scenario: an edited guard
-- **WHEN** a kit-owned guard was edited in the project
-- **THEN** HD-1 names it and the gate stays green

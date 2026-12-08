@@ -44,3 +44,11 @@ Enforced by: RR-3; `test/install.test.mjs` "RR-3: a clone without origin/HEAD is
 #### Scenario: fresh container clone
 - **WHEN** a clone has `origin` but no `origin/HEAD`
 - **THEN** the gate prints a note and stays green, under `enforce` too
+
+### Requirement: A review pass a module adds names its tiers
+A review pass a module inserts into "Before pushing" SHALL name the tiers it applies to, and the slot SHALL keep the list of passes whole.
+Enforced by: `test/engine.test.mjs` "a review pass added to…".
+
+#### Scenario: a pass with no tier
+- **WHEN** a module's fragment adds a pass without naming its tiers
+- **THEN** the engine test fails

@@ -28,3 +28,11 @@ Enforced by: RW-2.
 #### Scenario: verdict artifact missing
 - **WHEN** `claude-review.yml` no longer uploads the verdict
 - **THEN** RW-2 fails
+
+### Requirement: The hold covers every file the kit ships to be run or read
+`REWORK_HOLD_RE` SHALL match every file a module ships, except pages under `docs/adr/` and `docs/runbook/` and the files the engine test names with a reason, and every path of `pr-lifecycle`'s held table (`GATE_HELD`), so that a rework never edits what runs.
+Enforced by: `test/engine.test.mjs` "the merge gate and the rework hold every file…".
+
+#### Scenario: a module ships a new hook
+- **WHEN** a module ships a hook that `REWORK_HOLD_RE` does not match
+- **THEN** the engine test fails until the pattern holds it, or the test names it with a reason
