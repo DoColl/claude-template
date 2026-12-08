@@ -20,8 +20,11 @@
 #         with a note: the gate does not turn red on a calendar date. A
 #         derogation with no date, or one further ahead, covers nothing. A line that
 #         says the run is pending, or that it failed (fail, red, KO), is not
-#         a run either, whatever commit it names. Lines inside a code fence
-#         are examples, not records. A derogation for the device run may not
+#         a run either, whatever commit it names. The record is read as RR-1
+#         and RR-2 read it, and only when it reads as the owner sees it: one
+#         `## Review record` heading, nothing left open above it, plain text
+#         to the end of the description. Otherwise AV-1 fails: a line a
+#         comment or a folded block hides is never a run. A derogation for the device run may not
 #         be the one that balances RR-2's count of skipped review passes.
 #         Only the owner grants one: until the owner runs the app or writes
 #         it, the pull request stays red. An open point that passed would be
@@ -113,14 +116,17 @@ if [ "$touched" -eq 0 ]; then
   finish
 fi
 
-# The section, as RR-1 reads it, less what sits inside a ``` or ~~~ fence: an
-# example line shown there is not a record.
-section=$(printf '%s\n' "$body" | tr -d '\r' | awk '
-  /^##[[:space:]]+[Rr]eview [Rr]ecord[[:space:]]*$/ { on = 1; next }
-  on && /^##?[[:space:]]/ { exit }
-  on && /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
-  on && !fence { print }' | tr 'A-Z' 'a-z')
-# A line, a bullet, a numbered item or a table cell; bold allowed.
+# The record as RR-1 and RR-2 read it (12-review-record.sh, RR_SECTION=print):
+# only a record the owner sees as written, one heading with nothing left open
+# above it and plain text to the end of the description. A line hidden from
+# the owner (a comment, a folded block, a heading in a comment above the
+# visible one) is never read as a run.
+if ! section=$(RR_SECTION=print PR_BODY_FILE= PR_BODY="$body" PR_HEAD_SHA="$head" bash "$(dirname "$0")/12-review-record.sh" 2>/dev/null); then
+  report AV-1 "the pull request changes $touched path(s) of the client app and its review record is not one the owner sees as written: one \`## Review record\` heading, nothing left open above it, the record in plain text to the end of the description (RR-1, RR-2)"
+  finish
+fi
+section=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z')
+# A line, a bullet or a numbered item (the record is plain text: no table, no bold).
 lead='^[[:space:]]*([-*+][[:space:]]+|[0-9]+\.[[:space:]]+|\|[[:space:]]*)?(\*\*)?'
 runs=$(printf '%s\n' "$section" | grep -E "${lead}device run(\*\*)?:" || true)
 if [ -z "$runs" ]; then

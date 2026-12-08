@@ -25,7 +25,9 @@
 #         each a block of its own (a list item, or a line after a blank
 #         line); a derogation is one line, and its pass name holds no skip
 #         words. Any other text with the skip words (not run, skipped,
-#         omitted...) counts as a skipped pass no derogation can cover. The
+#         omitted...), and a list item whose status only says no
+#         (`- <pass>: no`, none, n/a, -...), counts as a skipped pass no
+#         derogation can cover. The
 #         date is a day that exists, at most a year ahead; one already past
 #         is a note, never a failure (a gate does not turn red on a calendar
 #         date). Which passes a tier asks for is the project's chain, not
@@ -52,11 +54,19 @@
 # a run on a push or on a schedule sets neither and is skipped.
 # Advisory: a finding is a note and, on a runner, a warning annotation. Set
 # REVIEW_RECORD=enforce to turn it into a failure.
+# RR_SECTION=print: for another guard that reads the record (AV-1..2). It
+# prints the record, the lines after its heading, and exits 0 only when RR-1
+# and RR-2 read the description as the owner sees it: one heading, nothing
+# left open above it, no skip words above it, the record in plain text.
+# Otherwise it exits non-zero and prints nothing on standard output. The head
+# is not compared: the caller checks the commits it reads.
 . "$(dirname "$0")/_lib.sh"
 export LC_ALL=C # byte-wise matching in every awk: gawk under a UTF-8 locale refuses byte ranges
+section_only=""
+[ "${RR_SECTION:-}" = print ] && section_only=1
 
 # RR-3 runs first: on a laptop the rest is skipped.
-if [ -z "${GITHUB_ACTIONS:-}" ] && in_git && git remote get-url origin >/dev/null 2>&1; then
+if [ -z "$section_only" ] && [ -z "${GITHUB_ACTIONS:-}" ] && in_git && git remote get-url origin >/dev/null 2>&1; then
   if git rev-parse -q --verify refs/remotes/origin/HEAD >/dev/null 2>&1; then
     ok "RR-3: origin/HEAD is set"
   else
@@ -73,13 +83,15 @@ else
   skip "RR-1: not a pull request run (no PR_BODY_FILE, no PR_HEAD_SHA)"
 fi
 
-head=${PR_HEAD_SHA:-}
-if [ -z "$head" ]; then
-  in_git || skip "RR-1: no head commit to compare with"
-  head=$(git rev-parse HEAD 2>/dev/null) || skip "RR-1: no head commit to compare with"
+if [ -z "$section_only" ]; then
+  head=${PR_HEAD_SHA:-}
+  if [ -z "$head" ]; then
+    in_git || skip "RR-1: no head commit to compare with"
+    head=$(git rev-parse HEAD 2>/dev/null) || skip "RR-1: no head commit to compare with"
+  fi
+  head=$(printf '%s' "$head" | tr 'A-F' 'a-f')
+  case "$head" in *[!0-9a-f]* | "") fail "RR-1: PR_HEAD_SHA is not a commit hash"; finish ;; esac
 fi
-head=$(printf '%s' "$head" | tr 'A-F' 'a-f')
-case "$head" in *[!0-9a-f]* | "") fail "RR-1: PR_HEAD_SHA is not a commit hash"; finish ;; esac
 
 # The section: from the heading to the next level-1 or level-2 heading, with
 # carriage returns made line ends (a description edited on the web has CRLF;
@@ -115,6 +127,14 @@ function strip(s,   r, p, o) {
   gsub(/\]\([^)]*\)/, "", s); gsub(/[][()*_~`\\]/, "", s)
   gsub(/[ \t]+/, " ", s)
   return s
+}
+# Plain: from column 0, no heading, rule, quote or table, and only ASCII
+# letters, digits, spaces, punctuation that hides nothing and the dash.
+# Lowercase input; a blank line is plain.
+function plainline(l,   t) {
+  if (l ~ /^[ \t]*$/) return 1
+  t = l; gsub(/—|–/, "", t)
+  return !(l ~ /^[ \t#>|=]/ || l ~ /^[-+*][-+* \t]*$/ || t ~ /[^a-z0-9 .,:;!?\047"()\/+=%@#-]/)
 }'
 # One pass over the description, outside fences and comments as a reader
 # sees them: the exact headings shown, the headings that read as one once
@@ -183,6 +203,14 @@ case "${found:-x}${loose:-x}${at:-x}${before:-x}${above:-x}" in *[!0-9]*) fail "
 section=""
 [ "$at" -gt 0 ] && section=$(printf '%s\n' "$body" | unix_lines | awk -v at="$at" 'NR > at')
 
+if [ -n "$section_only" ]; then
+  { [ "$found" -eq 1 ] && [ "$loose" -eq 1 ] && [ "$above" -eq 0 ] && [ "$before" -eq 0 ]; } || exit 3
+  plain=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk "$STRIP_AWK"'{ if (!plainline($0)) bad = 1 } END { print bad ? 0 : 1 }') || exit 3
+  [ "$plain" = 1 ] || exit 3
+  printf '%s\n' "$section"
+  exit 0
+fi
+
 report() { # report <id> <problem>: a note, or a failure under enforce
   if [ "${REVIEW_RECORD:-}" = enforce ]; then
     fail "$1: $2"
@@ -238,11 +266,9 @@ if [ "$found" -gt 0 ]; then
     {
       l = $0
       if (l ~ /^[ \t]*$/) { cur = 0; next }
-      # Plain: from column 0, no heading, rule, quote or table, and only
-      # ASCII letters, digits, spaces, punctuation that hides nothing and
-      # the dash. Anything else fails: there is no markup to interpret.
-      t = l; gsub(/—|–/, "", t)
-      if (l ~ /^[ \t#>|=]/ || l ~ /^[-+*][-+* \t]*$/ || t ~ /[^a-z0-9 .,:;!?\047"()\/+=%@#-]/) plain = 0
+      # Plain (plainline above). Anything else fails: there is no markup
+      # to interpret.
+      if (!plainline(l)) plain = 0
       # Blocks: a blank line ends one; any other line goes on with the block
       # above, as it does for the reader.
       # Any list marker starts a block, as it does for the reader.
@@ -271,6 +297,8 @@ if [ "$found" -gt 0 ]; then
         }
         extra = (m > n) ? m - n : 0
         while (extra-- > 0) { s++; sname[s] = "" }
+        # A status that only says no is a skipped pass too.
+        if (!n && x ~ ("^- " pass ": (no|none|n/a|na|nil|skip|todo|tbd|-|—)$")) { s++; sname[s] = ""; continue }
         if (!n) continue
         if (n == 1 && x ~ ("^- " pass ": not run$")) { s++; sname[s] = substr(x, 3, length(x) - 11); continue }
         if (plain && x ~ ("^- " pass ": not run — not required: ")) n--

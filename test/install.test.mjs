@@ -2383,6 +2383,9 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- /security-review: not run"), false, "an ogham space"],
     [rec("- Passes skipped: none"), false, "skipped: none is still the words: write that every pass ran"],
     [rec("- Tests: 120 passed, 2 skipped"), false, "a count with the words: write it otherwise"],
+    [rec("- /security-review: no"), false, "a status that only says no is a skipped pass"],
+    [rec("- code-review: n/a"), false, "n/a is a skipped pass too"],
+    [rec("- /security-review: no findings"), true, "no findings is a pass that ran"],
     [rec("- the security pass is not running twice: done once"), true, "not running is not not run"],
     // "not required": the strict form only, in a plain record.
     [rec("- /security-review: not run, not required"), false, "not required without the strict form"],
@@ -2499,6 +2502,13 @@ test("RR-1..2: a pull request description without a current review record, or wi
   assert.equal(rr({ PR_HEAD_SHA: head, REVIEW_RECORD: "enforce" }).status, 1, "a pull request with an empty description has no record");
   assert.equal(rr({ PR_BODY_FILE: path.join(dir, "missing.md") }).status, 1, "a named file that does not exist is an error");
   assert.equal(rr({ PR_HEAD_SHA: "zz", PR_BODY: good }).status, 1, "a head that is not a hash is an error");
+  // RR_SECTION=print: the record for another guard, only when it reads as the owner sees it; nothing printed otherwise.
+  const sec = (body) => rr({ PR_BODY: body, PR_HEAD_SHA: head, RR_SECTION: "print" });
+  let p = sec("Intro.\n\n## Review record\n\nDevice run: on abc1234 pass\n");
+  assert.equal(p.status, 0, output(p)); assert.equal(p.stdout, "\nDevice run: on abc1234 pass\n", "the lines after the heading, nothing else");
+  for (const [body, why] of [["## Review record\n\n<!-- Device run: on abc1234 pass -->\n", "a comment in the record"], ["<details>\n\n## Review record\n\nx\n", "a folded block open above"], ["## Review record\n\nx\n\n## Review record\n\ny\n", "two headings"], ["Intro.\n", "no record"]]) {
+    p = sec(body); assert.notEqual(p.status, 0, why); assert.equal(p.stdout, "", `${why}: nothing printed`);
+  }
 });
 
 // RR-3: outside GitHub Actions, a clone with an origin remote and no usable origin/HEAD gets a note: /security-review
@@ -2545,12 +2555,19 @@ test("AV-1..2: a change to the client app needs a current device run or a deroga
   const app1 = commit("app/screen.js", "1\n");
   const doc = commit("README.md", "doc\n");
   const av = (env) => run(dir, "bash", ["scripts/guards.d/43-app-verification.sh"], { env: { ...ENV, CI: "", GITHUB_ACTIONS: "", PR_BODY_FILE: "", PR_BODY: "", PR_HEAD_SHA: "", PR_BASE_SHA: "", REVIEW_RECORD: "", HARNESS_TODAY: "2026-12-08", ...env } });
-  const rec = (...lines) => `## Summary\n\nx\n\n## Review record\r\n\r\nTier 1 on ${doc.slice(0, 9)}.\r\n${lines.join("\r\n")}\r\n\r\n## Notes\nDevice run: on ${doc} pass\n`;
+  // The record is the last section (RR-2); a line above it is not part of it.
+  const rec = (...lines) => `## Summary\n\nDevice run: on ${doc} pass\n\n## Review record\r\n\r\nTier 1 on ${doc.slice(0, 9)}.\r\n${lines.join("\r\n")}\r\n`;
+  const unseen = /AV-1: .*review record is not one the owner sees as written/;
   assert.equal(av({}).status, 77, "no pull request: skipped");
   const cases = [
-    [rec(), false, /AV-1: .*no `Device run:` line/, "no line (one after the section does not count)"],
+    [rec(), false, /AV-1: .*no `Device run:` line/, "no line (one above the record does not count)"],
     [rec(`- Device run: web, Android — npm run e2e — on ${app1.slice(0, 9)} — pass`), true, /AV-2: 1 current run/, "a run on the last commit that changed the app"],
-    [rec(`| **Device run:** | on ${doc.toUpperCase().slice(0, 12)} | pass |`), true, /AV-2: 1 current run/, "a table cell, bold, upper-case hash"],
+    [rec(`- Device run: on ${doc.toUpperCase().slice(0, 12)} pass`), true, /AV-2: 1 current run/, "an upper-case hash"],
+    [rec(`| **Device run:** | on ${doc.slice(0, 12)} | pass |`), false, unseen, "a table cell in bold: the record is not plain"],
+    [rec(`<!-- Device run: on ${doc.slice(0, 9)} pass -->`), false, unseen, "a line inside a comment"],
+    [rec("<details>", "", `Device run: on ${doc.slice(0, 9)} pass`, "", "</details>"), false, unseen, "a line inside a folded block"],
+    [`<!--\n## Review record\n\nDevice run: on ${doc.slice(0, 9)} pass\n-->\n\n` + rec(), false, /AV-1: .*no `Device run:` line/, "a record inside a comment above the one shown"],
+    [rec(`- Device run: on ${doc.slice(0, 9)} pass`, "", "## Notes", "x"), false, unseen, "a section after the record"],
     [rec("- Device run: open point — no emulator in this session"), false, /AV-2: 1 line/, "an open point alone"],
     [rec("- Device run: open point — no emulator", "- Derogation: device run — the owner's reason — review by 2027-03-01"), true, /covered by a derogation/, "an open point with a derogation"],
     [rec("- Device run: not run", "- Derogation: device run: none"), false, /AV-2/, "a placeholder derogation"],
@@ -2558,11 +2575,12 @@ test("AV-1..2: a change to the client app needs a current device run or a deroga
     [rec("- Device run: android not run", "- Device run: ios open point", "- Derogation: device run — the owner's reason — review by 2027-03-01"), false, /AV-2: 2 line/, "two lines, one derogation"],
     [rec("- Device run: pass on deadbeef12"), false, /AV-2: 1 line/, "a commit this clone does not know"],
     [rec(`- Device run: pass on ${base.slice(0, 9)}`), false, /client app changed again/, "a run before the app changed"],
-    [rec(`- Device run: didn’t run on ${doc.slice(0, 9)} — no emulator`), false, /AV-2: 1 line/, "didn't run, curly apostrophe, with a commit"],
+    [rec(`- Device run: didn't run on ${doc.slice(0, 9)} — no emulator`), false, /AV-2: 1 line/, "didn't run, with a commit"],
+    [rec(`- Device run: didn’t run on ${doc.slice(0, 9)} — no emulator`), false, unseen, "a curly apostrophe is not plain"],
     [rec(`- Device run: pending on ${doc.slice(0, 9)}`), false, /AV-2: 1 line/, "pending, with a commit"],
     [rec(`- Device run: web on ${doc.slice(0, 9)} — FAIL`), false, /AV-2: 1 line/, "a failed run"],
     [rec(`- Device run: web on ${doc.slice(0, 9)} — FAIL`, "- Derogation: device run — the owner's reason — review by 2027-03-01"), true, /covered by a derogation/, "a failed run the owner accepts"],
-    [rec("```", `Device run: web on ${doc.slice(0, 9)} — pass`, "```"), false, /AV-1: .*no `Device run:` line/, "a line inside a fence is an example"],
+    [rec("```", `Device run: web on ${doc.slice(0, 9)} — pass`, "```"), false, unseen, "a fence is not plain"],
     [rec("- Device run: open point", "- Derogation: none — device run pending"), false, /AV-2/, "a derogation that does not start with the device run"],
     [rec("- Device run: open point", "- Derogation: device run — TODO(harness) — review by 2027-03-01"), false, /AV-2/, "a TODO for a reason"],
     [rec("- /security-review: not run", "- Device run: open point", "- Derogation: device run — the owner's reason — review by 2027-03-01"), false, /does not cover a skipped pass/, "one derogation, a skipped review pass and an open point"],
