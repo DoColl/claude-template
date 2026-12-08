@@ -58,7 +58,7 @@ fi
 
 # Advisory: security.yml gates pull requests only once a CI workflow calls it.
 if [ -f .github/workflows/security.yml ]; then
-  if ! grep -lE "uses:[[:space:]]*[\"']?(\./|[\$]/)\.github/workflows/security\.yml" .github/workflows/*.yml .github/workflows/*.yaml 2>/dev/null | grep -q .; then
+  if [ -z "$(grep -lE "uses:[[:space:]]*[\"']?(\./|[\$]/)\.github/workflows/security\.yml" .github/workflows/*.yml .github/workflows/*.yaml 2>/dev/null)" ]; then
     note "security.yml is not called by any workflow yet: its enforcing job does not run on pull requests (docs/conventions/security-workflow.md § Wiring)"
   fi
 fi

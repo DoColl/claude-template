@@ -203,7 +203,7 @@ state=$(git -c core.quotePath=false -c advice.sparseIndexExpanded=false ls-files
   ':(icase)CLAUDE.local.md' ':(icase)*/CLAUDE.local.md')
 if [ -n "$state" ]; then
   fail "HR-2: a file of one machine is tracked — git rm --cached it: $(printf '%s' "$state" | tr '\n' ' ')"
-elif ! tr -d '\r' < .gitignore 2>/dev/null | grep -qxF '.headroom/'; then
+elif ! grep -qxF '.headroom/' <<< "$(tr -d '\r' < .gitignore 2>/dev/null)"; then
   fail "HR-2: .gitignore no longer holds the claude-template:headroom block (.headroom/) — put it back"
 else
   ok "HR-2: no Headroom state, personal settings or CLAUDE.local.md is tracked"

@@ -53,7 +53,7 @@ if [ "$APP_PATHS_RE" = '^$' ]; then
   finish
 fi
 # grep exits 2 on a pattern it cannot compile, 1 on no match.
-printf 'x\n' | grep -q -E -- "$APP_PATHS_RE" 2>/dev/null
+grep -q -E -- "$APP_PATHS_RE" <<< 'x' 2>/dev/null
 [ $? -le 1 ] || { fail "AV-1: APP_PATHS_RE is not an extended regular expression grep reads"; finish; }
 
 if [ -n "${PR_BODY_FILE:-}" ]; then
@@ -141,7 +141,7 @@ notrun=0 stale=0 current=0
 while IFS= read -r line; do
   rest=$(printf '%s\n' "$line" | sed -E 's/.*device run(\*\*)?:(\*\*)?//')
   found=""
-  if ! printf '%s\n' "$rest" | grep -q -E "$notrun_re"; then
+  if ! grep -q -E "$notrun_re" <<< "$rest"; then
     for tok in $(printf '%s\n' "$rest" | grep -o -E '[0-9a-f]{7,64}' || true); do
       c=$(commit_of "$tok") || continue
       git merge-base --is-ancestor "$c" "$head_c" 2>/dev/null || continue

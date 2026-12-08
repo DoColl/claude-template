@@ -296,7 +296,12 @@ jobs:
             if [[ "$f" == *[[:cntrl:]]* ]] || grep -q -i -E -e "$REWORK_HOLD_RE" <<< "$f"; then HELD="${HELD}${f}"$'\n'; fi
           done < <(git -c core.quotePath=false diff --cached --name-only -z --no-renames)
           # No link, no submodule, no mode change: plain file contents only.
-          if git diff --cached --summary --no-renames | grep -q -E 'mode change|mode 120000|mode 160000'; then
+          # Read whole, matched in bash: under this step's pipefail a quiet
+          # grep that stops at its first match can fail the writer, and the if
+          # with it; a here-string can fail to be written. =~ does no I/O.
+          summary=$(git diff --cached --summary --no-renames)
+          linkish='mode change|mode 120000|mode 160000'
+          if [[ $summary =~ $linkish ]]; then
             HELD="${HELD}(a link, a submodule or a mode change)"$'\n'
           fi
           if [ -n "$HELD" ]; then

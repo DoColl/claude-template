@@ -1963,6 +1963,9 @@ test("ci-workflow: broken copies of ci.yml turn CW-1, CW-2, CW-3 or CW-4 red; th
     ["the security job waits for changes", "CW-2", once(shipped, securityUses, "    needs: [changes]\n" + securityUses)],
     ["the security job skipped on documentation", "CW-2", once(shipped, securityUses, "    if: needs.changes.outputs.code == 'true'\n" + securityUses)],
     ["the security job run on pushes only", "CW-2", once(shipped, securityUses, "    if: github.event_name == 'push'\n" + securityUses)],
+    // Past the pipe buffer (about 64 KB): a quiet grep at the end of a pipeline that stops at the first match can
+    // fail the writer under pipefail, and the if with it (the guard reads its input whole).
+    ["the security job run on pushes only, then 200 KB of inputs", "CW-2", once(shipped, securityUses, "    if: github.event_name == 'push'\n" + securityUses + "    with:\n" + Array.from({ length: 4000 }, (_, i) => `      input-${i}: ${"x".repeat(40)}\n`).join(""))],
     ["the diff step skipped", "CW-3", once(shipped, "        id: diff\n", "        id: diff\n        if: false\n")],
     ["the diff step allowed to fail", "CW-3", once(shipped, "        id: diff\n", "        id: diff\n        continue-on-error: true\n")],
     ["the changes job allowed to fail", "CW-3", once(shipped, "    timeout-minutes: 5\n", "    timeout-minutes: 5\n    continue-on-error: true\n")],
