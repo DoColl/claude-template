@@ -101,10 +101,16 @@ test('readWorkflow: fails closed on what it does not read', () => {
     [wf(' push', job('    environment:\n      name:\n        production\n')), /no value on its line/, 'a name: on the next line'],
     [wf(' push', '  call:\n    uses: ./.github/workflows/r.yml\n    secrets:\n      inherit\n'), /value on the next line/, 'secrets: inherit on the next line'],
     [wf(' push\n  create', job('')), /goes on to the next line/, 'an on: value that goes on'],
+    [wf(' push', job('    steps:\n      - run:\n          |\n          # ${{ secrets.HIDDEN }}\n')), /block indicator alone/, 'a block indicator on the next line'],
+    [wf(' !!str push', job('')), /YAML tag/, 'a tag on on:'],
+    [wf(' [!!str push]', job('')), /YAML tag/, 'a tag in a flow list'],
+    [wf(' push', job('    environment: !!str production\n')), /YAML tag/, 'a tag on an environment'],
+    [wf(' push', job('    steps:\n      - run: !!str |\n          echo\n')), /YAML tag/, 'a tag on a block scalar'],
   ];
   for (const [text, re, why] of rows) assert.throws(() => readWorkflow(text, 'w.yml'), re, why);
   // An alias-looking word inside a value is plain text, not an alias.
   assert.doesNotThrow(() => readWorkflow(wf(' push', job('    env:\n      G: ls *.txt && rm -f a*b\n'))));
+  assert.doesNotThrow(() => readWorkflow(wf(' push', job("    if: ${{ !cancelled() && !contains(x, '*y') }}\n"))), 'a ! or a * inside an expression');
 });
 
 test('checkWorkflows: RL-2 and RL-3 on a scratch repository', (t) => {

@@ -109,10 +109,15 @@ function linesOf(yml, name) {
     }
     // An anchor or an alias starts a value: at the start, after a key, a dash, or inside a flow
     // collection. Quoted text aside; a plain scalar that holds `: *x` is refused too (fail closed).
-    const bare = text.trim().replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '""');
+    // An expression `${{ … }}` is text inside a plain scalar: its `!`, `*` or `{` are not YAML's.
+    const bare = text.trim().replace(/\$\{\{[\s\S]*?\}\}/g, 'x').replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '""');
     if (/(^|[[{,]\s*|:\s+|^-\s+)[&*][\w-]/.test(bare) || /(^|[\s{,])<<\s*:/.test(bare)) {
       throw new Error(`${name}:${i + 1}: an anchor, an alias or a merge key, which this reader does not read`);
     }
+    // A tag (`!!str push`) changes how a value reads; a block indicator alone on its line opens a
+    // block scalar this reader would read as YAML (and cut at ` #`). Both refused.
+    if (/(^|[[{,]\s*|:\s+|^-\s+)!/.test(bare)) throw new Error(`${name}:${i + 1}: a YAML tag, which this reader does not read`);
+    if (/^(-\s+)?[|>][-+0-9]*$/.test(bare) && !/^-\s/.test(bare)) throw new Error(`${name}:${i + 1}: a block indicator alone on its line, which this reader does not read`);
     out.push({ n: i + 1, indent: indentOf(text), text: text.trim(), raw: line, block: false });
     // `key: |`, `key: >-`, `- |`… opens a block scalar: deeper lines are its text.
     const t = text.trim();

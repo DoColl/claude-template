@@ -199,7 +199,7 @@
     },
     "docs/conventions/release.md": {
       "module": "release",
-      "sha256": "8c86e23d93f5ec6320231bdac697634e1c918fe27f937493f007054f2b0740f2"
+      "sha256": "148ef90df696dff10392732ef253ae6215ec14372e3b3b4f17e92585782dc2d0"
     },
     "docs/runbook/release.md": {
       "module": "release",
@@ -207,11 +207,11 @@
     },
     "scripts/guards.d/32-release/release-tags.mjs": {
       "module": "release",
-      "sha256": "19be654b23060e8d0d616acecd238262153c15ce5f55b6e7aab097b3fd148a61"
+      "sha256": "8585892bc113bfbe83266dce297428954ce096f9a4a5243ecaaaf11eb755cd0a"
     },
     "scripts/guards.d/32-release/release-tags.test.mjs": {
       "module": "release",
-      "sha256": "fecbb82be3e59e91daaa467e629a8407357e5196a06162362f70653d9a9fbc35"
+      "sha256": "85a43032e7761abdfe2f71c31eb2cfafdad84cea82fc304c9694812d695d65d8"
     },
     "scripts/guards.d/32-release.sh": {
       "module": "release",
