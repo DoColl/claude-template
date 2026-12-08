@@ -41,8 +41,9 @@ export default {
   // gate runs or reads, nor one PROJECT_GATE_RE names; an admin's request for
   // changes holds it; MERGE_ON_APPROVAL off or MANUAL_MERGE_RE hold it too.
   //   dependabot: true — a Dependabot patch or minor (an Action's minor held),
-  //     every commit Dependabot's; an indirect dependency's major (a security
-  //     update) outside MAJOR_HOLD_RE.
+  //     every commit Dependabot's; a major, direct or indirect, only when
+  //     scripts/dependabot-majors.json names its package, with a reason and
+  //     a review date not yet past.
   //   paths: ['docs/**'] — a pull request whose every file matches one of
   //     these (nothing under .github/; a branch a CI Claude session wrote is
   //     never taken).

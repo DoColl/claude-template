@@ -10,7 +10,7 @@ import {
   buildDigest, prReason, parseDeadline, safeText, hasSchedule,
   scheduledWorkflows, stuckLines, readLifecycle, loadRules, workflowName, ciWorkflowFile, checkConfig, readCiAlso, ciAlsoRe, loadCiAlso, readCiFilters,
   DEFAULT_GATE_RE, DEFAULT_DOCS_RE, MAX_AGE_DAYS, SELF, DEFAULT_BRANCH, CI_WORKFLOW,
-  loadFreezes, freezeLines, lockedMajor, latestMajor, freezeDir, FREEZES,
+  loadFreezes, freezeLines, lockedMajor, latestMajor, freezeDir, FREEZES, loadMajors, majorLines, MAJORS,
 } from './weekly-digest.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -407,6 +407,30 @@ test('dependency freezes: due, overdue, behind their bound, unreadable', () => i
   const d = buildDigest({ now, prs: [], alerts: [], deadlines: [], schedules: [], mainCi: null, ...res, freezes: { freezes: [f({ review_by: '2030-02-01' })] } });
   assert.equal(d.count, 1);
   assert.match(d.markdown, /### Dependency freezes \(1\)/);
+}));
+
+// Dependabot major derogations: listed when due for review or past it (a past one releases nothing); a file that
+// cannot be read is one line.
+test('Dependabot major derogations: due, overdue, unreadable', () => inTmp((dir) => {
+  assert.equal(loadMajors(dir), null, 'no file, no section');
+  mkdirSync(join(dir, 'scripts'));
+  writeFileSync(join(dir, MAJORS), '{ "derogations": [');
+  assert.deepEqual(loadMajors(dir), { error: 'not valid JSON' });
+  writeFileSync(join(dir, MAJORS), '{}');
+  assert.deepEqual(loadMajors(dir), { error: 'no `derogations` list' });
+  const g = (o) => ({ dependency: 'lib-b', directory: '/api', reason: 'r', review_by: '2030-09-01', ...o });
+  writeFileSync(join(dir, MAJORS), JSON.stringify({ derogations: [g(), g({ dependency: 'x', directory: undefined })] }));
+  assert.equal(loadMajors(dir).derogations.length, 2);
+  assert.deepEqual(majorLines(loadMajors(dir), now), [], 'nothing due');
+  assert.match(majorLines({ derogations: [g({ review_by: '2030-02-28' })] }, now)[0], /derogation of lib-b \(\/api\): \*\*review overdue since 2030-02-28\*\*, its majors wait for an approval/);
+  assert.match(majorLines({ derogations: [g({ directory: undefined, review_by: '2030-03-31' })] }, now)[0], /derogation of lib-b \(\/\): review due 2030-03-31/);
+  assert.deepEqual(majorLines({ derogations: [g({ review_by: '2030-04-01' })] }, now), [], 'beyond 30 days');
+  assert.match(majorLines({ derogations: [g({ review_by: '2030-02-30' })] }, now)[0], /no review date/, 'a date that does not exist');
+  assert.match(majorLines({ error: 'not valid JSON' }, now)[0], /cannot be read \(not valid JSON\): every Dependabot major waits/);
+  assert.doesNotMatch(majorLines({ derogations: [g({ dependency: '@scope/`x`', review_by: '2030-02-01' })] }, now)[0], /`x`|@scope/, 'no mention, no code span opened');
+  const d = buildDigest({ now, prs: [], alerts: [], deadlines: [], schedules: [], mainCi: null, ...res, majors: { derogations: [g({ review_by: '2030-02-01' })] } });
+  assert.equal(d.count, 1);
+  assert.match(d.markdown, /### Dependabot major derogations \(1\)/);
 }));
 
 test('dependency freezes: the lockfile, the registry document, the directory', () => {

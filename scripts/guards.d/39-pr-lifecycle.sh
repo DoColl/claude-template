@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PL-1..6 — pr-lifecycle, which lifts drafts and merges with a write token on
+# PL-1..7 — pr-lifecycle, which lifts drafts and merges with a write token on
 # runs a pull request started (docs/conventions/pr-lifecycle.md). What it can
 # do is pinned here; what scripts/pr-lifecycle.mjs decides is pinned by its
 # self-test.
@@ -26,8 +26,13 @@
 #         workflows lifting or merging the same pull requests.
 #   PL-6  with the Dependabot lane on (unattended.dependabot), version
 #         updates stay on direct dependencies: .github/dependabot.yml sets
-#         no `allow`, and no .github/dependabot.yaml stands beside it. The
-#         lane takes an indirect major as a security update.
+#         no `allow`, and no .github/dependabot.yaml stands beside it: the
+#         lane would otherwise reach every indirect dependency.
+#   PL-7  scripts/dependabot-majors.json, the derogations that let a
+#         Dependabot major merge with no approval, is well formed: a reason
+#         and a review date at most a year ahead for each package. A date
+#         past is a note: that derogation releases nothing any more, and the
+#         gate does not turn red on a calendar date.
 . "$(dirname "$0")/_lib.sh"
 
 W=.github/workflows/pr-lifecycle.yml
@@ -154,5 +159,21 @@ else
     fail "PL-6:$bad"
   fi
 fi
+
+# ─── PL-7 ───────────────────────────────────────────────────────────────
+# Each line is `level<TAB>text`; the script prints the file's values only
+# once they match its patterns.
+results=$(node scripts/pr-lifecycle.mjs majors 2>&1) || true
+[ -n "$results" ] || { fail "PL-7: node scripts/pr-lifecycle.mjs majors printed nothing"; finish; }
+while IFS="$(printf '\t')" read -r level text; do
+  case "$level" in
+    ok)   ok "$text" ;;
+    note) note "$text" ;;
+    fail) fail "$text" ;;
+    *)    fail "PL-7: node scripts/pr-lifecycle.mjs majors printed a line it should not: run it by hand" ;;
+  esac
+done <<RESULTS
+$results
+RESULTS
 
 finish

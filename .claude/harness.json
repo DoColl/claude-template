@@ -22,8 +22,7 @@
     "MERGE_ON_APPROVAL": "merge",
     "MANUAL_MERGE_RE": "^kit\\.json$",
     "EXTRA_SIGNAL_WORKFLOWS": "",
-    "PROJECT_GATE_RE": "^$",
-    "MAJOR_HOLD_RE": "."
+    "PROJECT_GATE_RE": "^$"
   },
   "files": {
     ".claude/skills/retro/SKILL.md": {
@@ -192,15 +191,19 @@
     },
     ".github/workflows/pr-lifecycle.yml": {
       "module": "pr-lifecycle",
-      "sha256": "4e8c4058ba47929145c28c1155a5a558d699ba5344ece2684bb82b2b529f946d"
+      "sha256": "271b98717fc1f67236c209918ee9fe2417c5b8ef018e8043bb90517265b3bcaf"
     },
     "docs/conventions/pr-lifecycle.md": {
       "module": "pr-lifecycle",
-      "sha256": "6cc6c8dfbecb56ee8c75f0270d639ba2d74bb240587840d38502ac0de2385fd5"
+      "sha256": "2ee0819ee7bf9b9d98d10cf6ce4443c5ce3ae46c5ac8c8f93ef1b98907163eca"
+    },
+    "scripts/dependabot-majors.json": {
+      "module": "pr-lifecycle",
+      "seed": true
     },
     "scripts/guards.d/39-pr-lifecycle.sh": {
       "module": "pr-lifecycle",
-      "sha256": "dac43501511bd4d09d3daeff3e1060ca9089fed7c2883ec9615974d2ab3b28cd"
+      "sha256": "83a7fec2d3b3028cd1d8a7074e83b2ab110a5ae4ee19e3f7c499e29152b5348d"
     },
     "scripts/pr-lifecycle.config.mjs": {
       "module": "pr-lifecycle",
@@ -208,11 +211,11 @@
     },
     "scripts/pr-lifecycle.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "3a9d7afc3e3459b8a4cafd809e3cc17b7ff3e8fbfd65dfdba7af400256efb462"
+      "sha256": "f20f3a74377c2fd97f58a6273bad938f0d9e558093c5e6f2187cdebba9364b81"
     },
     "scripts/pr-lifecycle.test.mjs": {
       "module": "pr-lifecycle",
-      "sha256": "e2d7920ea0f81db5f0b3605d8818cc181fe2ee2a21d0a2bec9cbc92e22865821"
+      "sha256": "3ee5d2c27acf3e3d7c70763dea91115b6b4c91a20f2d2346711be093b1b6b624"
     },
     ".github/workflows/weekly-digest.yml": {
       "module": "weekly-digest",
@@ -220,7 +223,7 @@
     },
     "docs/conventions/weekly-digest.md": {
       "module": "weekly-digest",
-      "sha256": "840aced7510c507b9127b862a19a525c0276fbb0b6c20a0b71ca15e2d072cd0d"
+      "sha256": "942d38e593932d7fb4df0eab57b22d5c7fc37d14b5e2743b6161b7c86a193284"
     },
     "scripts/guards.d/42-weekly-digest.sh": {
       "module": "weekly-digest",
@@ -232,11 +235,11 @@
     },
     "scripts/weekly-digest.mjs": {
       "module": "weekly-digest",
-      "sha256": "9df40b512112e779d8ee087fe0ff063269d7cfa34534bb45dba0094c672dad88"
+      "sha256": "4786221bf7aad6c0bec9f1a0940246bb0dd21313be62e16d84bc27cf89184ede"
     },
     "scripts/weekly-digest.test.mjs": {
       "module": "weekly-digest",
-      "sha256": "fd41ce4fdb0fd390a70f2c5f24b502824227e92aa8a8d8472bf4fd5a94c2894e"
+      "sha256": "2d338de8a483fc10db211d03258bf74bb504f90cc8b888f138d8380834c74a36"
     },
     ".claude/rules/openspec.md": {
       "module": "openspec",

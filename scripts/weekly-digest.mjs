@@ -92,7 +92,7 @@ export const SELF = 'weekly-digest.yml';
 // DEFAULT_DOCS_RE is the documentation set a CI
 // workflow that still filters its triggers skips (the kit's skeleton no longer
 // does: it runs on every pull request).
-export const DEFAULT_GATE_RE = '(^|/)\\.claude(/|$)|(^|/)\\.agents(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|dependency-freezes(\\.test)?\\.mjs|dependency-freezes\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json|pr-lifecycle(\\.test|\\.config)?\\.mjs)$|^security_review[^/]*\\.md$|^docs/conventions/';
+export const DEFAULT_GATE_RE = '(^|/)\\.claude(/|$)|(^|/)\\.agents(/|$)|(^|/)(claude(\\.local)?|agents)\\.md$|^\\.githooks(/|$)|(^|/)\\.mcp\\.json$|(^|/)\\.claude\\.json$|(^|/)\\.ripgreprc$|(^|/)\\.gitmodules$|(^|/)\\.husky(/|$)|^\\.github/workflows/(auto-merge|claude[^/]*)\\.ya?ml$|^(\\.github/)?zizmor\\.ya?ml$|^\\.gitleaks(\\.toml|\\.json|ignore)$|(^|/)\\.npmrc$|(^|/)openspec($|/config\\.ya?ml$|/schemas(/|$))|^scripts/guards\\.d/|^scripts/(security-checks\\.sh|fetch-pinned-release\\.sh|plugin-pins(\\.test)?\\.mjs|reviewed-plugins\\.json|auto-merge-paths\\.txt|weekly-digest(\\.test|\\.config)?\\.mjs|audit-gate(\\.test)?\\.mjs|audit-allowlist\\.json|dependency-freezes(\\.test)?\\.mjs|dependency-freezes\\.json|dependabot-majors\\.json|parallel-sessions\\.sh|eco-design-audit(\\.test)?\\.mjs|eco-design\\.config\\.json|pr-lifecycle(\\.test|\\.config)?\\.mjs)$|^security_review[^/]*\\.md$|^docs/conventions/';
 export const DEFAULT_DOCS_RE = '(\\.md$|^docs/|^LICENSE$|^\\.gitignore$)';
 
 /**
@@ -334,6 +334,41 @@ export function freezeLines(register, now, lags = new Map()) {
   return lines;
 }
 
+// ── Dependabot major derogations ─────────────────────────────────────────────
+// When the project keeps scripts/dependabot-majors.json (a derogation lets the
+// majors of one package merge with no approval: a reason and a review date),
+// the digest lists the derogations whose review is due or past. A past one
+// releases nothing any more; its gate checks the file's shape (PL-7).
+export const MAJORS = 'scripts/dependabot-majors.json';
+
+/** The derogations, null when the project has none, { error } when they cannot be read. */
+export function loadMajors(root = ROOT) {
+  const file = join(root, MAJORS);
+  if (!existsSync(file)) return null;
+  let data;
+  try { data = JSON.parse(readFileSync(file, 'utf8')); } catch { return { error: 'not valid JSON' }; }
+  if (!data || !Array.isArray(data.derogations)) return { error: 'no `derogations` list' };
+  return { derogations: data.derogations.filter((d) => d && typeof d === 'object') };
+}
+
+/** Pure: the digest lines for the derogations, one per derogation due within FREEZE_SOON_DAYS or past. */
+export function majorLines(file, now) {
+  if (!file) return [];
+  if (file.error) return [`- [ ] \`${MAJORS}\` cannot be read (${file.error}): every Dependabot major waits for an approval — run the gate`];
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const lines = [];
+  for (const d of file.derogations) {
+    const what = `${plain(d.dependency)} (${plain(d.directory ?? '/')})`;
+    const due = typeof d.review_by === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.review_by) ? new Date(`${d.review_by}T00:00:00Z`) : null;
+    const real = due && !Number.isNaN(due.getTime()) && isoDay(due) === d.review_by;
+    const days = real ? Math.round((due - today) / DAY) : null;
+    if (days === null) lines.push(`- [ ] derogation of ${what}: no review date this digest reads — run the gate (PL-7)`);
+    else if (days < 0) lines.push(`- [ ] derogation of ${what}: **review overdue since ${d.review_by}**, its majors wait for an approval — look at it again, then move the date or remove it`);
+    else if (days <= FREEZE_SOON_DAYS) lines.push(`- [ ] derogation of ${what}: review due ${d.review_by}`);
+  }
+  return lines;
+}
+
 /**
  * Why an open PR waits on the owner, or null when it is not (yet) the owner's move.
  * `lifecycle`: what pr-lifecycle.yml merges, null when it is not installed
@@ -409,7 +444,7 @@ export function stuckLines(runs, now, repo) {
 }
 
 /** Pure: data in, { count, markdown } out. */
-export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, gateRe, docsRe, ciAlso = null, lifecycle = null, hasCi = true, ciFilters = true, freezes = null, lags = new Map(), stuck = [], redIssues = [], repo = 'OWNER/REPO' }) {
+export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, gateRe, docsRe, ciAlso = null, lifecycle = null, hasCi = true, ciFilters = true, freezes = null, lags = new Map(), majors = null, stuck = [], redIssues = [], repo = 'OWNER/REPO' }) {
   const sections = [];
   let count = 0;
   const section = (title, lines) => {
@@ -463,6 +498,7 @@ export function buildDigest({ now, prs, alerts, deadlines, schedules, mainCi, ga
   }));
 
   section('Dependency freezes', freezeLines(freezes, now, lags));
+  section('Dependabot major derogations', majorLines(majors, now));
 
   const markdown = count
     ? [
@@ -659,6 +695,7 @@ async function collect(gh, repo, now) {
     now,
     freezes,
     lags: await collectLags(freezes),
+    majors: loadMajors(),
     prs,
     alerts: alertIssues.map((i) => ({ number: i.number, title: i.title, createdAt: i.created_at })),
     deadlines: deadlineIssues.map((i) => ({ number: i.number, title: i.title, body: i.body })),

@@ -60,3 +60,11 @@ Enforced by: `test/engine.test.mjs` "the weekly digest's built-in gate pattern i
 #### Scenario: the gate pattern grows
 - **WHEN** `GATE_RE` gains a path and `DEFAULT_GATE_RE` does not
 - **THEN** the engine test fails
+
+### Requirement: Lapsed Dependabot major derogations are listed
+Where the project keeps `scripts/dependabot-majors.json`, the digest SHALL list each derogation whose `review_by` is past, within 30 days, or unreadable, and a file it cannot read as one line, never a failed digest.
+Enforced by: WD-1 (self-test "Dependabot major derogations: due, overdue, unreadable").
+
+#### Scenario: a derogation past its review date
+- **WHEN** a derogation's `review_by` day has passed
+- **THEN** the digest lists it, saying its majors wait for an approval

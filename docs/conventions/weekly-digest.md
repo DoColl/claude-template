@@ -28,6 +28,7 @@ Once a week (cron `41 5 * * 5`, Friday morning UTC unless you change it — nomi
 | Dependabot alerts | an open issue labelled `dependabot-alert` that has been open for 7 days or more |
 | Deadlines | an open issue labelled `deadline` whose body has a `Due: YYYY-MM-DD` line that is past (the day itself is not overdue) or within 7 days, or that has the label and no such line |
 | Dependency freezes | only where the project keeps `scripts/dependency-freezes.json`: a freeze whose `review_by` is past or within 30 days, or has no date the digest reads; a freeze that tracks an npm package whose latest published major is further ahead of the major in the lockfile than its `max_majors_behind`; a lag that could not be read; a register that cannot be read (one line) |
+| Dependabot major derogations | only where the project keeps `scripts/dependabot-majors.json`: a derogation whose `review_by` is past (it releases nothing any more) or within 30 days, or has no date the digest reads; a file that cannot be read (one line) |
 
 Output: one issue labelled `weekly-digest`, **assigned to the repository owner** — the assignment is what makes GitHub notify; an owner that cannot be assigned (an organisation, a renamed login) gets the issue unassigned, with a warning in the run. Its title carries the count. The previous open digest is commented "Superseded by #N" and closed. With nothing to report, no issue is opened and the previous one is closed. The digest never comments on a pull request, never merges, never dispatches anything.
 
@@ -74,6 +75,9 @@ A dependency bot's `ignore` entry silences the only signal that a frozen depende
 - **Text from the register** (dependency names, directories, packages) goes through `safeText`, and backticks become quotes. The reasons are not copied.
 - Without the register, no section and no request to the registry.
 
+### Dependabot major derogations
+
+Where the project keeps `scripts/dependabot-majors.json`, each derogation lets the majors of one package merge with no approval, with a reason and a `review_by` date. The day after that date it releases nothing, and every major of that package waits for an approval again: the digest lists it, so that someone looks at it again, then moves the date or removes it. A derogation due within 30 days is listed too. Its own gate checks the file's shape and only notes a lapsed date.
 ### What feeds the alerts section
 
 GitHub does not open issues for Dependabot alerts. The section lists issues labelled `dependabot-alert`, which a separate workflow has to create by mirroring the alerts (it needs a credential allowed to read them). The kit does not ship that workflow: without one, the section stays empty and costs nothing.
@@ -91,5 +95,6 @@ GitHub does not open issues for Dependabot alerts. The section lists issues labe
 - Once the `auto-merge` module was retired, the digest no longer reads a gate, `TEST_HOLD_RE` or Dependabot reasons from its workflow, and keeps its own patterns. Unit-tested only.
 - Its job runs on the runner the installation value `LIGHT_RUNNER` names, `ubuntu-slim` by default (`README.md` of the kit, § Actions minutes): every job is billed rounded up to the minute, and that one-CPU runner costs less. Not run live on that runner.
 - Dependency freezes: where the project keeps `scripts/dependency-freezes.json`, the digest lists freezes due for review and tracked packages behind their bound. A frozen framework had fallen four majors behind, unnoticed, until an advisory with no fix on its line turned the audit gate red. Unit-tested only (dates, lag, unreadable register, mention-proof text); the lockfile and registry reads have not run live.
+- Dependabot major derogations: where the project keeps `scripts/dependabot-majors.json`, the digest lists derogations due for review or past it. Unit-tested only.
 - With the pull request lifecycle workflow: a stale green pull request is listed as a draft a signal holds or a ready one waiting for an approval, the `main-red` issues are listed, and so are runs not finished after 30 minutes, which nothing else reports and which hold a concurrency group back. Unit-tested only.
 - A scheduled workflow younger than its slack, with no scheduled run yet, is no longer listed as "no scheduled run found": a weekly workflow added two days before the digest's day had been reported as a fault. Unit-tested only; the read of the workflow's `created_at` has not run live.
