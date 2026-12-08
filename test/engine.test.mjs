@@ -840,3 +840,132 @@ test("every guard ID and test an `Enforced by:` line of openspec/specs/ names ex
   assert.ok(defined.size >= 40 && every.length >= 200, `the scan found the kit's guards and tests (${defined.size} IDs, ${every.length} titles)`);
   assert.deepEqual(unknown, [], "name an ID a guard prints or defines, and a test by its title or a prefix of it ending in …; a template title's ${…} is written <word>");
 });
+
+// ── The workflow contract (docs/module-authoring.md § Workflows) ────────────
+// Read by indentation, in the shape the kit writes its workflows: jobs at two spaces, their keys at four, steps at
+// six. What only a reader can judge (the runner a job deserves, a tool installed from a pinned release) stays with
+// zizmor (GA-2) and review.
+const workflowBreaches = (src) => {
+  const out = [];
+  const lines = src.split("\n");
+  if (!lines.includes("permissions: {}")) out.push("no top-level `permissions: {}`");
+  const top = lines.indexOf("jobs:");
+  if (top < 0) return [...out, "no jobs:"];
+  const jobs = [];
+  for (let i = top + 1; i < lines.length; i++) {
+    const m = /^  ([A-Za-z0-9_-]+):\s*(#.*)?$/.exec(lines[i]);
+    if (m) jobs.push([m[1], i]);
+    else if (/^[^\s#]/.test(lines[i])) break; // a comment at column 0 does not end jobs:
+  }
+  for (const [k, [name, start]] of jobs.entries()) {
+    const job = lines.slice(start + 1, jobs[k + 1]?.[1] ?? lines.length);
+    if (job.some((l) => /^    runs-on:/.test(l)) && !job.some((l) => /^    timeout-minutes: \d+\s*(#.*)?$/.test(l))) out.push(`${name}: runs-on without timeout-minutes`);
+    const pushes = job.some((l) => /^      contents: write\b/.test(l));
+    const starts = job.flatMap((l, i) => (/^      - /.test(l) ? [i] : []));
+    for (const [s, at] of starts.entries()) {
+      const step = job.slice(at, starts[s + 1] ?? job.length);
+      if (step.some((l) => /^ {6}(- | {2})uses: actions\/checkout@/.test(l))) {
+        const dropped = step.some((l) => /^ {10}persist-credentials: false\b/.test(l));
+        // A job that pushes keeps its token, and its checkout says so where zizmor would flag it.
+        const kept = /# zizmor: ignore\[artipacked\]/.test(step[0]) && pushes;
+        if (!dropped && !kept) out.push(`${name}: a checkout keeps its credential`);
+      }
+      for (const [i, l] of step.entries()) {
+        const m = /^ {6}(?:- | {2})run:\s*(.*)$/.exec(l);
+        if (!m) continue;
+        const body = [m[1]];
+        if (/^[|>]/.test(m[1])) for (let j = i + 1; j < step.length && (step[j] === "" || /^ {10}/.test(step[j])); j++) body.push(step[j]);
+        if (body.some((b) => !/^\s*#/.test(b) && b.includes("${{"))) out.push(`${name}: \${{ }} inside run:`);
+      }
+    }
+  }
+  return out;
+};
+
+test("workflowBreaches reads the workflow contract", () => {
+  const ok = "on: push\npermissions: {}\njobs:\n  a:\n    runs-on: x\n    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@1 # v1\n        with:\n          persist-credentials: false\n      - run: echo \"$X\"\n        env:\n          X: ${{ github.ref }}\n";
+  assert.deepEqual(workflowBreaches(ok), []);
+  const swap = (a, b) => { assert.ok(ok.includes(a)); return workflowBreaches(ok.replace(a, b)); };
+  assert.deepEqual(swap("permissions: {}\n", "permissions: read-all\n"), ["no top-level `permissions: {}`"]);
+  assert.deepEqual(swap("    timeout-minutes: 5\n", ""), ["a: runs-on without timeout-minutes"]);
+  assert.deepEqual(swap("          persist-credentials: false\n", "          fetch-depth: 1\n"), ["a: a checkout keeps its credential"]);
+  assert.deepEqual(swap("      - uses: actions/checkout@1 # v1\n", "      - name: x # zizmor: ignore[artipacked]\n        uses: actions/checkout@1 # v1\n").length, 0, "a named step is read too");
+  assert.deepEqual(swap("      - run: echo \"$X\"\n", "      - run: echo ${{ github.ref }}\n"), ["a: ${{ }} inside run:"]);
+  assert.deepEqual(swap("      - run: echo \"$X\"\n", "      - name: y\n        run: |\n          echo hi\n          echo ${{ github.ref }}\n"), ["a: ${{ }} inside run:"]);
+  const keep = ok.replace("          persist-credentials: false\n", "").replace("      - uses: actions/checkout@1 # v1\n", "      - name: c # zizmor: ignore[artipacked]\n        uses: actions/checkout@1 # v1\n");
+  assert.deepEqual(workflowBreaches(keep), ["a: a checkout keeps its credential"], "a kept token needs a job that pushes");
+  assert.deepEqual(workflowBreaches(keep.replace("    steps:\n", "    permissions:\n      contents: write\n    steps:\n")), []);
+  assert.deepEqual(workflowBreaches(`${ok}\n# a note at column 0\n  b:\n    runs-on: x\n`), ["b: runs-on without timeout-minutes"], "a comment at column 0 does not end jobs:");
+});
+
+test("every workflow the kit ships or runs follows the workflow contract", () => {
+  const files = [
+    ...[...kit.modules.values()].flatMap((mod) => walk(path.join(mod.dir, "files")).filter((r) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(r)).map((r) => path.join(mod.dir, "files", r))),
+    ...walk(path.join(KIT_ROOT, ".github", "workflows")).filter((r) => /\.ya?ml$/.test(r)).map((r) => path.join(KIT_ROOT, ".github", "workflows", r)),
+  ];
+  assert.ok(files.length >= 10, "the scan found the workflows");
+  const breaches = files.flatMap((f) => workflowBreaches(read(f)).map((b) => `${path.relative(KIT_ROOT, f)}: ${b}`));
+  assert.deepEqual(breaches, [], "docs/module-authoring.md § Workflows");
+});
+
+// ── The Dependabot file the kit ships ───────────────────────────────────────
+// A seed: the project's once written. What the kit ships keeps the Actions pins current (GA-1 requires SHAs), out
+// of a release's first days, with patch and minor apart, and with a slot above them for the groups of actions a
+// module pins in a workflow merged by hand.
+test("the dependabot.yml the kit ships watches the Actions pins, patch and minor apart, below the modules' groups", () => {
+  const mod = kit.modules.get("ci-security");
+  const yml = read(mod.dir, "files", ".github/dependabot.yml");
+  const actions = /\n  - package-ecosystem: github-actions\n([\s\S]*?)(?=\n  [-#]|\n\S|$)/.exec(yml)?.[1] ?? "";
+  assert.match(actions, /^    directory: \/$/m, "the workflows' directory");
+  assert.match(actions, /^      interval: weekly$/m);
+  assert.match(actions, /^    cooldown:\n      default-days: [1-9]\d*$/m, "a cooldown");
+  const slot = actions.indexOf("# harness:rows dependabot-actions-groups"), patch = actions.indexOf("actions-patch:"), minor = actions.indexOf("actions-minor:");
+  assert.ok(slot > 0 && slot < patch && patch < minor, "the modules' groups first, then patch, then minor");
+  assert.match(actions, /actions-patch:\n {8}patterns: \["\*"\]\n {8}update-types: \[patch\]\n {6}actions-minor:\n {8}patterns: \["\*"\]\n {8}update-types: \[minor\]/);
+  assert.doesNotMatch(actions, /^\s*allow:/m, "no allow: (pr-lifecycle's PL-6 refuses one with its lane on)");
+  let groups = 0;
+  for (const m of kit.modules.values()) {
+    const frag = path.join(m.dir, "fragments", ".github", "dependabot.yml", "dependabot-actions-groups.frag");
+    if (!fs.existsSync(frag)) continue;
+    groups++;
+    const body = read(frag).split("\n").filter((l) => l && !/^\s*#/.test(l));
+    assert.equal(body.length, 2, `${m.id}: one group, its name and its patterns`);
+    assert.match(body[0], /^ {6}actions-[a-z0-9-]+:$/, `${m.id}: a group named actions-…`);
+    assert.match(body[1], /^ {8}patterns: \[("[^"*]+", )*"[^"*]+"\]$/, `${m.id}: named actions, no wildcard`);
+  }
+  assert.ok(groups >= 1, "the scan found the modules' groups");
+});
+
+// ── The kit's own CI ────────────────────────────────────────────────────────
+test("the kit's CI runs the engine tests on Node 20, every test on Node 24 with factory-test, and zizmor on a full render", () => {
+  const ci = read(KIT_ROOT, ".github/workflows/ci.yml");
+  const at = (re, what) => { const m = re.exec(ci); assert.ok(m, `ci.yml: ${what}`); return m.index; };
+  const factory = at(/\n {6}- uses: actions\/checkout@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}repository: DoColl\/factory-test\n {10}ref: \$\{\{ steps\.factory\.outputs\.commit \}\}/, "factory-test checked out at the commit test/factory-test.json pins");
+  assert.match(ci, /run: echo "commit=\$\(node -p 'require\("\.\/test\/factory-test\.json"\)\.commit'\)" >> "\$GITHUB_OUTPUT"/, "the pinned commit is read from test/factory-test.json");
+  const n20 = at(/\n {10}node-version: 20\n/, "Node 20");
+  const engine = at(/\n {10}node --test test\/engine\.test\.mjs\n {10}node bin\/harness\.mjs init "\$RUNNER_TEMP\/rendered-node20" --all\n/, "engine tests and a full render on Node 20");
+  const n24 = at(/\n {10}node-version: 24\n/, "Node 24");
+  const all = at(/\n {8}env:\n {10}FACTORY_TEST_DIR: \$\{\{ github\.workspace \}\}\/factory-test\n {8}run: node --test test\/\*\.test\.mjs\n/, "every test, factory-test included, on Node 24");
+  const render = at(/\n {8}run: node bin\/harness\.mjs init "\$RUNNER_TEMP\/rendered" --all\n/, "a full render");
+  const zizmor = at(/\n {10}cd "\$RUNNER_TEMP\/rendered"\n {10}git init -q\n {10}git add -A\n {10}bash scripts\/guards\.d\/30-github-actions\.sh\n/, "GA-2 on the render");
+  assert.ok(factory < n20 && n20 < engine && engine < n24 && n24 < all && all < render && render < zizmor, "in that order");
+});
+
+// ── The kit's skills ────────────────────────────────────────────────────────
+// A skill drives the CLI: every `harness.mjs <command>` it names is one the CLI has, with options it parses.
+test("the kit's skills name only commands and options bin/harness.mjs has", () => {
+  const cli = read(KIT_ROOT, "bin/harness.mjs");
+  const commands = new Set([...cli.matchAll(/case "([a-z]+)":/g)].map((m) => m[1]));
+  const options = new Set([...(/options: \{([^\n]*)\},\n/.exec(cli)?.[1] ?? "").matchAll(/(?:"([a-z-]+)"|\b([a-z]+)): \{ type/g)].map((m) => m[1] ?? m[2]));
+  assert.ok(commands.has("update") && options.has("dry-run") && options.has("modules"), "the CLI's commands and options are read");
+  let seen = 0;
+  const unknown = [];
+  for (const f of walk(path.join(KIT_ROOT, "skills")).filter((p) => p.endsWith("SKILL.md")))
+    for (const m of read(KIT_ROOT, "skills", f).matchAll(/harness\.mjs ([a-z]+)([^`\n|#]*)/g)) {
+      seen++;
+      if (!commands.has(m[1])) unknown.push(`${f}: harness.mjs ${m[1]}`);
+      for (const o of m[2].matchAll(/(?:^|\s)--([a-z-]+)/g)) if (!options.has(o[1])) unknown.push(`${f}: harness.mjs ${m[1]} --${o[1]}`);
+    }
+  assert.ok(seen >= 10, "the scan found the skills' commands");
+  assert.deepEqual(unknown, []);
+});
