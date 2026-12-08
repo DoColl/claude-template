@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A plan is compared before the first change
-With `--plan <path>`, repeated, the report SHALL name for each other branch it compares its files under those paths (a path ending in `/` is a directory) that this branch does not change yet, evaluate no path, and refuse `--plan` with `--check`.
+With `--plan <path>`, repeated, the report SHALL name for each other branch it compares every one of its files under those paths (files or directories) that this branch does not change yet, past the first ten pushed branches too, evaluate no path, and refuse `--plan` with `--check`.
 Enforced by: `test/install.test.mjs` "parallel-sessions: --plan names the other branches' files this branch is about to change, before it holds any".
 
 #### Scenario: a fresh branch and a pushed one

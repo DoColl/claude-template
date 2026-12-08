@@ -4,7 +4,7 @@ Sessions working in parallel found their overlaps at the merge. A branch cut a m
 
 ## What Changes
 
-- `./scripts/parallel-sessions.sh --plan <path>` (repeatable; a path ending in `/` is a directory) names, for each other branch compared, its files under those paths that this branch does not change yet. `--plan` with `--check` is a usage error: the gate has no plan.
+- `./scripts/parallel-sessions.sh --plan <path>` (repeatable; a file or a directory) names, for each other branch compared, its files under those paths that this branch does not change yet. `--plan` with `--check` is a usage error: the gate has no plan.
 - The skill's first step runs the report with the paths the task will change and tells the user which branches hold them, before the first change.
 - The step before a pull request is the last one, after the reviews: catch up with the default branch, rerun the checks, and review again what catching up moved.
 
