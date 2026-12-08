@@ -1,0 +1,20 @@
+{
+  "id": "release",
+  "title": "Release with tags as a privileged trigger",
+  "summary": "Deploy is not release: a `v*` tag freezes a deployed green commit and starts the signed builds and the GitHub Release. Tags are owner-only (a tag ruleset to import), and the jobs a tag starts read their secrets in a release environment, never production's (RL-1..5).",
+  "phase": "on-demand",
+  "order": 32,
+  "requires": ["core"],
+  "placeholders": {
+    "RELEASE_ENVIRONMENT_RE": { "prompt": "Environments a tag job may read secrets in (a JavaScript regular expression matched against the environment's name)", "default": "^release$", "pattern": "[^'\\r\\n]{1,200}" },
+    "PRODUCTION_ENVIRONMENT": { "prompt": "The production deploy environment, which no tag job may run in", "default": "production", "pattern": "[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}" },
+    "PRODUCTION_SECRETS_RE": { "prompt": "Repository secrets that reach production, which no tag job may read (a JavaScript regular expression matched against the secret's name; ^$ declares none)", "default": "^$", "pattern": "[^'\\r\\n]{1,500}" }
+  },
+  "seed": ["docs/runbook/release.md", ".github/rulesets/release-tags.json"],
+  "postInstall": [
+    "Import .github/rulesets/release-tags.json as a tag ruleset (Settings → Rules → Rulesets → New ruleset → Import a ruleset), then check that its bypass list reads Repository admin. RL-5 says whether an active one covers v* tags.",
+    "Create the release environment (Settings → Environments) named as RELEASE_ENVIRONMENT_RE expects, limit its deployment tags to v*, and keep in it only the secret the release step needs, never the production deploy key.",
+    "Name the repository secrets that reach production with `update <dir> --set PRODUCTION_SECRETS_RE=<pattern>`: until then RL-3 checks the environment only.",
+    "Fill docs/runbook/release.md: the manifests the preparation pull request bumps, the build steps a tag starts, the smoke test, and add its row to the index of docs/runbook/README.md."
+  ]
+}

@@ -1,0 +1,43 @@
+# release-tags Specification
+
+## Purpose
+
+A tag is a privileged trigger: the release order is written down, the jobs a tag can start read their secrets in a release environment and never reach production, and the tag ruleset is reported. Module `release`.
+
+## Requirements
+
+### Requirement: The release order is written down
+A project with the module SHALL have `docs/runbook/release.md`, the order of a release: the preparation pull request, a deployed green commit, the tag, the release with its rollback commit (RL-1).
+Enforced by: RL-1; `test/install.test.mjs` "release: a tag job reads its secrets in the release environment…".
+
+#### Scenario: the runbook removed
+- **WHEN** `docs/runbook/release.md` is deleted
+- **THEN** RL-1 fails
+
+### Requirement: A tag job reads its secrets in a release environment
+Every job a tag can start (`push` without a branch-only filter, `create`, `delete`, `release`) that reads a secret other than `GITHUB_TOKEN` SHALL run in an environment named literally and matched by `RELEASE_ENVIRONMENT_RE`; a reusable-workflow call with secrets and a workflow the reader refuses SHALL fail (RL-2).
+Enforced by: RL-2, RL-4; self-test "checkWorkflows: RL-2 and RL-3…", "readWorkflow: fails closed…".
+
+#### Scenario: a signing key outside any environment
+- **WHEN** a workflow on `push: tags` reads `secrets.SIGNING_KEY` in a job with no `environment:`
+- **THEN** RL-2 fails
+
+#### Scenario: a push filtered to branches
+- **WHEN** a workflow runs on `push: branches: [main]` only
+- **THEN** RL-2 does not judge it
+
+### Requirement: A tag job never reaches production
+No job a tag can start SHALL run in `PRODUCTION_ENVIRONMENT` or in an environment named by an expression, nor read a secret `PRODUCTION_SECRETS_RE` matches, nor every secret once one is declared (RL-3).
+Enforced by: RL-3, RL-4; self-test "checkWorkflows: RL-2 and RL-3…"; `test/install.test.mjs` "release: a tag job reads its secrets in the release environment…".
+
+#### Scenario: a tag job in production
+- **WHEN** a tag job runs in the production environment, even without a secret
+- **THEN** RL-3 fails
+
+### Requirement: The tag ruleset is reported, never enforced
+The guard SHALL report whether an active tag ruleset on `v*` restricts creation, update and deletion, and SHALL never fail the gate on it: offline, without the GitHub CLI or a token that reads rulesets, it notes that it did not check (RL-5).
+Enforced by: RL-5; `test/install.test.mjs` "release: a tag job reads its secrets in the release environment…" (offline note).
+
+#### Scenario: offline
+- **WHEN** the gate runs with `--offline`
+- **THEN** RL-5 is a note and the gate stays green

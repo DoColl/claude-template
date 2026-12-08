@@ -12,4 +12,4 @@ Procedures someone follows under pressure: release, rollback, restore, secret ro
 
 | File | Procedure | Last exercised |
 |---|---|---|
-<!-- TODO(harness): one row per runbook. -->
+| `release.md` | A release of the kit: the release pull request, the tag, the GitHub Release | Every release since 0.8.1 (the command and the tag); this page, not yet |

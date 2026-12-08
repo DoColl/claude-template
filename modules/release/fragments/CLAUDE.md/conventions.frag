@@ -1,0 +1,1 @@
+- **Release**: a `v*` tag goes on a commit that is deployed and green, after the preparation pull request, by the owner only; follow `docs/runbook/release.md`. A job a tag starts reads its secrets in the release environment, never production's (RL-1..5). → `docs/conventions/release.md`

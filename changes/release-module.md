@@ -1,0 +1,6 @@
+bump: minor
+
+- **New module `release`**: tags as a privileged trigger. Deploy is not release: a seed runbook (`docs/runbook/release.md`) fixes the order, preparation pull request, a deployed green commit, the tag, the release with its rollback commit. A seed tag ruleset (`.github/rulesets/release-tags.json`) keeps the creation, update and deletion of `v*` tags to the repository admin role, to import by hand. Guard `32-release.sh` (RL-1..5): the runbook is there; every job a tag can start that reads a secret runs in a release environment (`RELEASE_ENVIRONMENT_RE`); none runs in the production environment or reads a production secret (`PRODUCTION_ENVIRONMENT`, `PRODUCTION_SECRETS_RE`); the workflow reader fails closed on a shape it does not read; an advisory online check of the tag ruleset.
+- The kit's root installs `release`; its runbook describes the kit's own release (`node bin/release.mjs`, then the tag `release.yml` puts on the merge).
+
+By hand: nothing for a project that does not add the module. One that adds it imports the tag ruleset, creates the release environment limited to `v*` tags, and names its production secrets with `update <dir> --set PRODUCTION_SECRETS_RE=<pattern>`.
