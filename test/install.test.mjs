@@ -2383,9 +2383,13 @@ test("RR-1..2: a pull request description without a current review record, or wi
     [rec("- /security-review: not run"), false, "an ogham space"],
     [rec("- Passes skipped: none"), false, "skipped: none is still the words: write that every pass ran"],
     [rec("- Tests: 120 passed, 2 skipped"), false, "a count with the words: write it otherwise"],
-    [rec("- /security-review: no"), false, "a status that only says no is a skipped pass"],
-    [rec("- code-review: n/a"), false, "n/a is a skipped pass too"],
+    [rec("- /security-review: no"), false, "a review pass whose status only says no is a skipped pass"],
+    [rec("1. /code-review: n/a."), false, "a numbered item, n/a and a period"],
+    [rec("+ /security-review: -"), false, "a plus bullet and a dash"],
     [rec("- /security-review: no findings"), true, "no findings is a pass that ran"],
+    [rec("- Findings: none"), true, "a line that names no review pass is not one"],
+    [rec("- Device run: n/a"), true, "the device run is AV's, not a review pass"],
+    [rec("- /security-review: no", "", "Derogation: /security-review — the owner's reason — review by 2027-01-10"), true, "a derogation covers it by name"],
     [rec("- the security pass is not running twice: done once"), true, "not running is not not run"],
     // "not required": the strict form only, in a plain record.
     [rec("- /security-review: not run, not required"), false, "not required without the strict form"],
@@ -2506,6 +2510,8 @@ test("RR-1..2: a pull request description without a current review record, or wi
   const sec = (body) => rr({ PR_BODY: body, PR_HEAD_SHA: head, RR_SECTION: "print" });
   let p = sec("Intro.\n\n## Review record\n\nDevice run: on abc1234 pass\n");
   assert.equal(p.status, 0, output(p)); assert.equal(p.stdout, "\nDevice run: on abc1234 pass\n", "the lines after the heading, nothing else");
+  p = sec("Tests: 3 skipped.\n\n## Review record\n\nx\n");
+  assert.equal(p.status, 0, `skip words above are RR-2's to report, they hide no line\n${output(p)}`);
   for (const [body, why] of [["## Review record\n\n<!-- Device run: on abc1234 pass -->\n", "a comment in the record"], ["<details>\n\n## Review record\n\nx\n", "a folded block open above"], ["## Review record\n\nx\n\n## Review record\n\ny\n", "two headings"], ["Intro.\n", "no record"]]) {
     p = sec(body); assert.notEqual(p.status, 0, why); assert.equal(p.stdout, "", `${why}: nothing printed`);
   }
@@ -2568,6 +2574,7 @@ test("AV-1..2: a change to the client app needs a current device run or a deroga
     [rec("<details>", "", `Device run: on ${doc.slice(0, 9)} pass`, "", "</details>"), false, unseen, "a line inside a folded block"],
     [`<!--\n## Review record\n\nDevice run: on ${doc.slice(0, 9)} pass\n-->\n\n` + rec(), false, /AV-1: .*no `Device run:` line/, "a record inside a comment above the one shown"],
     [rec(`- Device run: on ${doc.slice(0, 9)} pass`, "", "## Notes", "x"), false, unseen, "a section after the record"],
+    [rec("- Device run: android — flutter_test — on abc — pass"), false, unseen, "an underscore is not plain: name the suite"],
     [rec("- Device run: open point — no emulator in this session"), false, /AV-2: 1 line/, "an open point alone"],
     [rec("- Device run: open point — no emulator", "- Derogation: device run — the owner's reason — review by 2027-03-01"), true, /covered by a derogation/, "an open point with a derogation"],
     [rec("- Device run: not run", "- Derogation: device run: none"), false, /AV-2/, "a placeholder derogation"],
@@ -2603,6 +2610,10 @@ test("AV-1..2: a change to the client app needs a current device run or a deroga
   const file = path.join(dir, "..", `body-${path.basename(dir)}.md`);
   fs.writeFileSync(file, rec());
   assert.equal(av({ PR_BODY_FILE: file, PR_BASE_SHA: base, REVIEW_RECORD: "advisory" }).status, 1, "from a file, whatever REVIEW_RECORD says");
+  // A description past the size of one environment string (128 KiB on Linux) is read whole.
+  fs.writeFileSync(file, "é".repeat(70000) + "\n\n" + rec(`- Device run: on ${doc.slice(0, 9)} pass`));
+  const big = av({ PR_BODY_FILE: file, PR_HEAD_SHA: doc, PR_BASE_SHA: base });
+  assert.equal(big.status, 0, output(big)); assert.match(big.stdout, /AV-2: 1 current run/);
   // A later change to the app makes an earlier run stale.
   const app2 = commit("app/écran.js", "2\n"); // a non-ASCII name, which git quotes unless told not to
   let r = av({ PR_BODY: rec(`- Device run: on ${app1} pass`), PR_HEAD_SHA: app2, PR_BASE_SHA: base });

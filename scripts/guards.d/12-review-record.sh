@@ -25,9 +25,10 @@
 #         each a block of its own (a list item, or a line after a blank
 #         line); a derogation is one line, and its pass name holds no skip
 #         words. Any other text with the skip words (not run, skipped,
-#         omitted...), and a list item whose status only says no
-#         (`- <pass>: no`, none, n/a, -...), counts as a skipped pass no
-#         derogation can cover. The
+#         omitted...) counts as a skipped pass no derogation can cover; a
+#         list item that names a review pass as a slash command and whose
+#         status only says no (`- /security-review: no`, none, n/a, -...)
+#         is a skipped pass of that name. The
 #         date is a day that exists, at most a year ahead; one already past
 #         is a note, never a failure (a gate does not turn red on a calendar
 #         date). Which passes a tier asks for is the project's chain, not
@@ -57,7 +58,7 @@
 # RR_SECTION=print: for another guard that reads the record (AV-1..2). It
 # prints the record, the lines after its heading, and exits 0 only when RR-1
 # and RR-2 read the description as the owner sees it: one heading, nothing
-# left open above it, no skip words above it, the record in plain text.
+# left open above it, the record in plain text.
 # Otherwise it exits non-zero and prints nothing on standard output. The head
 # is not compared: the caller checks the commits it reads.
 . "$(dirname "$0")/_lib.sh"
@@ -204,7 +205,8 @@ section=""
 [ "$at" -gt 0 ] && section=$(printf '%s\n' "$body" | unix_lines | awk -v at="$at" 'NR > at')
 
 if [ -n "$section_only" ]; then
-  { [ "$found" -eq 1 ] && [ "$loose" -eq 1 ] && [ "$above" -eq 0 ] && [ "$before" -eq 0 ]; } || exit 3
+  # Skip words above the record are RR-2's to report: they hide no line.
+  { [ "$found" -eq 1 ] && [ "$loose" -eq 1 ] && [ "$before" -eq 0 ]; } || exit 3
   plain=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk "$STRIP_AWK"'{ if (!plainline($0)) bad = 1 } END { print bad ? 0 : 1 }') || exit 3
   [ "$plain" = 1 ] || exit 3
   printf '%s\n' "$section"
@@ -297,8 +299,10 @@ if [ "$found" -gt 0 ]; then
         }
         extra = (m > n) ? m - n : 0
         while (extra-- > 0) { s++; sname[s] = "" }
-        # A status that only says no is a skipped pass too.
-        if (!n && x ~ ("^- " pass ": (no|none|n/a|na|nil|skip|todo|tbd|-|—)$")) { s++; sname[s] = ""; continue }
+        # A review pass (a slash command) whose status only says no is a
+        # skipped pass too, named so that a derogation can cover it.
+        if (!n && x ~ "^([-*+]|[0-9]+[.)]) /[a-z0-9_.-]+: (no|none|n/a|na|nil|skip|todo|tbd|-|—)[.!]?$") {
+          y = x; sub(/^([-*+]|[0-9]+[.)]) /, "", y); sub(/:.*$/, "", y); s++; sname[s] = y; continue }
         if (!n) continue
         if (n == 1 && x ~ ("^- " pass ": not run$")) { s++; sname[s] = substr(x, 3, length(x) - 11); continue }
         if (plain && x ~ ("^- " pass ": not run — not required: ")) n--
