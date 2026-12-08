@@ -3,7 +3,9 @@
 # date (docs/conventions/local-gate.md § Dated derogations).
 #   DD-1  each row of the `## Derogations` table of SECURITY_REVIEW.md and of
 #         every SECURITY_REVIEW_<round>.md at the root has, in its last cell
-#         (`Review by`), a YYYY-MM-DD day that exists, at most a year ahead.
+#         (`Review by`), a YYYY-MM-DD day that exists, at most a year ahead,
+#         first in the cell (a note may follow), or `Closed` first for a
+#         derogation kept as history.
 #         A finding left open with no date to look at it again stays open by
 #         default. A date already past is a note, never a failure: the gate
 #         does not turn red on a calendar date. Rows inside an HTML comment
@@ -12,7 +14,7 @@
 # reduced to plain characters.
 . "$(dirname "$0")/_lib.sh"
 
-rows=0 past=0 problems="" seen=0
+rows=0 past=0 closed=0 problems="" seen=0
 US=$(printf '\037') # a separator that is not whitespace: an empty cell stays a field
 for f in SECURITY_REVIEW.md SECURITY_REVIEW_*.md; do
   [ -f "$f" ] || continue
@@ -75,6 +77,10 @@ for f in SECURITY_REVIEW.md SECURITY_REVIEW_*.md; do
   while IFS="$US" read -r nr id date; do
     [ -n "$nr" ] || continue
     if [ "$nr" = open ]; then problems="$problems; $fs: an HTML comment or a code block is never closed, and hides what follows"; continue; fi
+    # A closed derogation stays as history: `Closed` first, whatever follows.
+    case $date in [Cc]losed|[Cc]losed[!A-Za-z0-9]*) closed=$((closed + 1)); continue ;; esac
+    # The day first; a note may follow it.
+    [[ $date =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})([^0-9]|$) ]] && date=${BASH_REMATCH[1]}
     rows=$((rows + 1))
     shown=$(printf '%s' "$id" | tr -c 'A-Za-z0-9_.-' '?' | cut -c1-20)
     case "$(review_date "$date")" in
@@ -93,6 +99,6 @@ if [ "$seen" -eq 0 ]; then
 elif [ -n "$problems" ]; then
   fail "DD-1: ${problems#; }"
 else
-  ok "DD-1: $rows derogation(s) in the security review catalogue, each with a review date within a year"
+  ok "DD-1: $rows open derogation(s) in the security review catalogue, each with a review date within a year ($closed closed)"
 fi
 finish

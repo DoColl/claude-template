@@ -63,7 +63,7 @@
     },
     "docs/conventions/local-gate.md": {
       "module": "core",
-      "sha256": "13f21a791df6a5f7c91de475b41823b94541c48f91e6ca724dfa4f5a099828ed"
+      "sha256": "83855ebd12dcb478dbb6cb4aaecd72722dfd37e2f93092493d90b02eb1f70e18"
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",
@@ -91,7 +91,7 @@
     },
     "scripts/guards.d/13-derogation-dates.sh": {
       "module": "core",
-      "sha256": "9cb82c50f36468cc94eaa4baabe33c2efe238a5d395e08f198b07cda8b3ddbd9"
+      "sha256": "b3029f963dc72b2a667984f08b032e7aee6139966c84555c4083f8834ec59a92"
     },
     "scripts/guards.d/50-project.sh": {
       "module": "core",
