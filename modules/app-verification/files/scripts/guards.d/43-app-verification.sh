@@ -139,8 +139,9 @@ dated_re='^[[:space:]]+—[[:space:]]+(.*[^[:space:]])[[:space:]]+—[[:space:]]
 derogations=0 undated=0 lapsed=0
 while IFS= read -r d; do
   [ -n "$d" ] || continue
-  # After the first `device run`: the reason may name it again.
-  rest=$(printf '%s\n' "$d" | sed -E 's/device run/\x01/; s/^[^\x01]*\x01//')
+  # After the first `device run` (the section is lower case): the reason may
+  # name it again.
+  rest=${d#*device run}
   if [[ $rest =~ $dated_re ]] && ! grep -q -E "$placeholder" <<< "${BASH_REMATCH[1]}"; then
     case "$(review_date "${BASH_REMATCH[2]}")" in
       ok) derogations=$((derogations + 1)) ;;

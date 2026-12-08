@@ -220,7 +220,7 @@ fi
 # Markdown can always be shown a form it reads otherwise than the owner does.
 # POSIX awk only, no character class: mawk 1.3.3 has none.
 if [ "$found" -gt 0 ]; then
-  today=$(date -u +%Y-%m-%d)
+  today=${HARNESS_TODAY:-$(date -u +%Y-%m-%d)}
   counts=$(printf '%s\n' "$section" | tr 'A-Z' 'a-z' | awk -v today="$today" -v before="$before" "$STRIP_AWK"'
     function leap(y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
     function valid(d,   y, m, dd, last) { # a YYYY-MM-DD day that exists

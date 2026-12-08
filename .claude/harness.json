@@ -63,7 +63,7 @@
     },
     "docs/conventions/local-gate.md": {
       "module": "core",
-      "sha256": "c082187938f2f9c692f966bfb3de0a31268ab5999f94dc707d146c8b12236389"
+      "sha256": "63998c53d774983bd99f46c9a7f0ceb8a5ce95c5fe92fc4ff6f63067db942e74"
     },
     "docs/conventions/review-tiers.md": {
       "module": "core",
@@ -87,11 +87,11 @@
     },
     "scripts/guards.d/12-review-record.sh": {
       "module": "core",
-      "sha256": "9e4d9e1c66011866ad5145a209230e7ddde2a3c008703dcf40d7766423c2214c"
+      "sha256": "9bb8f5fbd94c1420185580f95613670f1a288be909f4d6bb2fb4f3dde8af642e"
     },
     "scripts/guards.d/13-derogation-dates.sh": {
       "module": "core",
-      "sha256": "e85d66420ed1c460872c726e1f9028d1d9ebcfe99b0d49cc782a452630c90644"
+      "sha256": "94cf7aad27576b216dec6f771d1d9149d8255a35860d0005058750998f8685dd"
     },
     "scripts/guards.d/50-project.sh": {
       "module": "core",
@@ -187,7 +187,7 @@
     },
     "scripts/guards.d/30-github-actions.sh": {
       "module": "ci-security",
-      "sha256": "3a30061765d276dc6863ead690bedfa0ce14fe87efeae1eca585a27d5390c0c8"
+      "sha256": "56b5f7bc34ae819c01667d58fe89e3b9733f029ad076914af69e79cab7857410"
     },
     ".github/workflows/pr-lifecycle-approval.yml": {
       "module": "pr-lifecycle",
@@ -287,7 +287,7 @@
     },
     "scripts/guards.d/49-eco-design.sh": {
       "module": "eco-design",
-      "sha256": "1553e3f5aad90f0e1a40c2825b2f6e2e9e196cb14634a538b040884c9562db93"
+      "sha256": "c1fe3c9a4667f9014d0e2793d8f2e6654aee67fbea4de704dcccb0f7ba091966"
     }
   },
   "fragments": [

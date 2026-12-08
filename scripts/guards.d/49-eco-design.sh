@@ -48,8 +48,15 @@ fi
 # reads as ACCEPTED, with its own pattern (green-claude's eco-audit.sh), each
 # end with `review by YYYY-MM-DD`. Prints line numbers and dates, never text.
 D=.green-claude/decisions.md
+# The pattern is green-claude's, written without the character classes an old
+# mawk lacks. A reader that fails fails the check, never reads as no line.
 if [ -f "$D" ]; then
   ed4_bad="" ed4_n=0
+  if ! ed4_lines=$(tr -d '\r' < "$D" | awk '/^[ \t]*ECO-[A-Z]+-[0-9]+[ \t]+[^ \t]+[ \t]+ACCEPTED/ {
+      d = ""; if (match($0, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/)) d = substr($0, RSTART + 10, 10)
+      print NR "\t" d }'); then
+    ed4_bad="; it could not be read"
+  fi
   while IFS="$(printf '\t')" read -r nr date; do
     [ -n "$nr" ] || continue
     ed4_n=$((ed4_n + 1))
@@ -60,8 +67,7 @@ if [ -f "$D" ]; then
       *) ed4_bad="$ed4_bad; line $nr: no \`review by YYYY-MM-DD\` at the end" ;;
     esac
   done <<LINES
-$(tr -d '\r' < "$D" | grep -n -E '^[[:space:]]*ECO-[A-Z]+-[0-9]+[[:space:]]+[^[:space:]]+[[:space:]]+ACCEPTED' \
-  | sed -E 's/^([0-9]+):.*review by ([0-9]{4}-[0-9]{2}-[0-9]{2})[[:space:]]*$/\1\t\2/; s/^([0-9]+):.*/\1\t/')
+$ed4_lines
 LINES
   if [ -n "$ed4_bad" ]; then
     fail "ED-4: $D: ${ed4_bad#; } — every ACCEPTED decision ends with its review date, at most a year ahead"

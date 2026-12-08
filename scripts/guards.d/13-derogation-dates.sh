@@ -12,15 +12,15 @@
 # reduced to plain characters.
 . "$(dirname "$0")/_lib.sh"
 
-files=$(ls SECURITY_REVIEW.md SECURITY_REVIEW_*.md 2>/dev/null || true)
-[ -n "$files" ] || { ok "DD-1: no SECURITY_REVIEW.md, no derogation to date"; finish; }
-
-rows=0 past=0 problems=""
-for f in $files; do
+rows=0 past=0 problems="" seen=0
+US=$(printf '\037') # a separator that is not whitespace: an empty cell stays a field
+for f in SECURITY_REVIEW.md SECURITY_REVIEW_*.md; do
   [ -f "$f" ] || continue
+  seen=$((seen + 1))
   # The rows of the table under `## Derogations`, up to the next heading:
   # line number, then the ID cell and the last cell, comments left out.
-  out=$(awk '
+  # A reader that fails fails the check, never reads as no row.
+  if ! out=$(tr -d '\r' < "$f" | awk -v us="$US" '
     /<!--/ { c = 1 }
     c { if (/-->/) c = 0; next }
     /^##[ \t]/ { s = ($0 ~ /^##[ \t]+Derogations[ \t]*$/); h = 0; next }
@@ -32,9 +32,12 @@ for f in $files; do
       n = split(line, cell, "|")
       id = cell[1]; last = cell[n]
       gsub(/^[ \t]+|[ \t]+$/, "", id); gsub(/^[ \t]+|[ \t]+$/, "", last)
-      print NR "\t" id "\t" last
-    }' "$f")
-  while IFS="$(printf '\t')" read -r nr id date; do
+      print NR us id us last
+    }'); then
+    problems="$problems; $f could not be read"
+    continue
+  fi
+  while IFS="$US" read -r nr id date; do
     [ -n "$nr" ] || continue
     rows=$((rows + 1))
     shown=$(printf '%s' "$id" | tr -c 'A-Za-z0-9_.-' '?' | cut -c1-20)
@@ -49,7 +52,9 @@ $out
 ROWS
 done
 
-if [ -n "$problems" ]; then
+if [ "$seen" -eq 0 ]; then
+  ok "DD-1: no SECURITY_REVIEW.md, no derogation to date"
+elif [ -n "$problems" ]; then
   fail "DD-1: ${problems#; }"
 else
   ok "DD-1: $rows derogation(s) in the security review catalogue, each with a review date within a year"

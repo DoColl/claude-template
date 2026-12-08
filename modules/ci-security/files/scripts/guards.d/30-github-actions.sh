@@ -70,12 +70,15 @@ fi
 ga3_bad="" ga3_n=0
 for cfg in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do
   [ -f "$cfg" ] || continue
-  items=$(tr -d '\r' < "$cfg" | awk '
+  # A reader that fails fails the check, never reads as no decision.
+  if ! items=$(tr -d '\r' < "$cfg" | awk '
     function ind(s) { match(s, /^ */); return RLENGTH }
     {
       l = $0
       if (l ~ /^[ \t]*(#|$)/) next
-      if (inl && ind(l) <= base) inl = 0
+      # The list ends at a key at the depth of ignore: or above; its items may
+      # sit at that depth too (an indentless sequence).
+      if (inl && (ind(l) < base || (ind(l) == base && l !~ /^ *-/))) inl = 0
       if (l ~ /^[ \t]*["\047]?ignore["\047]?[ \t]*:/) {
         v = l; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t]*#.*$/, "", v)
         if (v != "") { print NR "\tflow\t"; next }
@@ -85,7 +88,10 @@ for cfg in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do
       if (match(l, /review by [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/) && l ~ /#/) { d = substr(l, RSTART + 10, 10) }
       if (inl && l ~ /^[ \t]*-/) { print NR "\titem\t" d; next }
       if (l ~ /^[ \t]*["\047]?disable["\047]?[ \t]*:[ \t]*["\047]?(true|yes|on)/) print NR "\tdisable\t" d
-    }')
+    }'); then
+    ga3_bad="$ga3_bad; $cfg could not be read"
+    continue
+  fi
   while IFS="$(printf '\t')" read -r nr kind date; do
     [ -n "$nr" ] || continue
     if [ "$kind" = flow ]; then ga3_bad="$ga3_bad; $cfg line $nr: an \`ignore:\` flow list, whose items cannot carry their date"; continue; fi
