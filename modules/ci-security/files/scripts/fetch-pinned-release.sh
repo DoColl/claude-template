@@ -31,7 +31,7 @@ if [ "$#" -ne 6 ]; then
 fi
 repo=$1 tag=$2 asset=$3 sha256=$4 member=$5 dest=$6
 
-if ! printf '%s\n' "$sha256" | grep -qxE '[0-9a-f]{64}'; then
+if ! grep -qxE '[0-9a-f]{64}' <<< "$sha256"; then
   echo "fetch-pinned-release: the pin is not 64 lowercase hex digits: $sha256" >&2
   exit 2
 fi

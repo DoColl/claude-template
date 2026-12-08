@@ -969,3 +969,38 @@ test("the kit's skills name only commands and options bin/harness.mjs has", () =
   assert.ok(seen >= 10, "the scan found the skills' commands");
   assert.deepEqual(unknown, []);
 });
+
+// ── No quiet grep at the end of a pipeline ──────────────────────────────────
+// `… | grep -q x` stops reading at its first match; under pipefail (a guard that sets it, a workflow step that runs
+// `set -euo pipefail` or `shell: bash`) the writer then dies of SIGPIPE once its output outgrows the pipe buffer, and
+// the `if` around it reads false although the match is there. Read the input whole first: `grep -q x <<< "$text"`.
+// Lines continued with `\` or after a trailing `|` are joined first; other early readers (`head`, `grep -m`) are not
+// looked for.
+const quietGrepsAtPipeEnd = (text) =>
+  text
+    .replace(/\\\n/g, " ")
+    .replace(/\|[ \t]*\n/g, "| ")
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line) && /(?:^|[^|])\|\s*(?:git\s+)?[ef]?grep\b[^|;&<>\n]*?\s(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)(?=\s|$)/.test(line));
+
+test("quietGrepsAtPipeEnd finds a quiet grep that ends a pipeline, and only that", () => {
+  for (const l of ["a | grep -q x", "a|grep -qE x", "a | grep -i -E -q x", "a | egrep --quiet x", "a | grep -xqF x", "a | grep -e x -q", "a | git grep -q x", "a |\n  grep -q x", "a \\\n  | grep -q x"])
+    assert.equal(quietGrepsAtPipeEnd(l).length, 1, l);
+  for (const l of ["grep -q x <<< \"$a\"", "a || grep -q x f", "# a | grep -q x", "a | grep -c x", "a | grep -E -e '-q'", "a | grep -E x; b -q"])
+    assert.equal(quietGrepsAtPipeEnd(l).length, 0, l);
+});
+
+test("no script or workflow a module ships ends a pipeline in a quiet grep", () => {
+  const found = [];
+  let scanned = 0;
+  for (const mod of kit.modules.values())
+    for (const rel of walk(path.join(mod.dir, "files"))) {
+      const text = read(mod.dir, "files", rel);
+      const shell = /\.(sh|bash)$/.test(rel) || /^#!.*\b(ba)?sh\b/.test(text) || /^\.github\/workflows\/[^/]+\.ya?ml$/.test(rel);
+      if (!shell) continue;
+      scanned++;
+      for (const line of quietGrepsAtPipeEnd(text)) found.push(`${mod.id}: ${rel}: ${line.trim()}`);
+    }
+  assert.ok(scanned >= 20, "the scan found the modules' scripts and workflows");
+  assert.deepEqual(found, [], "read the input whole first: grep -q … <<< \"$text\"");
+});

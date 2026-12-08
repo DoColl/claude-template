@@ -36,6 +36,10 @@ R=.github/workflows/pr-lifecycle-approval.yml
 
 triggers() { awk '/^on:/{f=1;next} f&&/^[^ #]/{f=0} f&&/^  [a-z_]+:/{sub(/:.*/,"");gsub(/ /,"");print}' "$1" | sort | tr '\n' ' '; }
 code() { grep -vE '^\s*#' "$1"; }
+# found <file> <grep options> <pattern>: true unless grep counts no match in the
+# file's code. grep -c reads to the end (no early exit, no SIGPIPE), and any
+# count but 0, an empty one included, is a match: the check fails closed.
+found() { local f=$1; shift; [ "$(code "$f" | grep -c "$@" || true)" != 0 ]; }
 # The permissions of one job, sorted, comments dropped.
 perms_of() {
   awk -v job="$2" '
@@ -60,7 +64,7 @@ uses=$(code "$W" | grep -E '^\s*-?\s*uses:' | sed -E 's/^.*uses:[[:space:]]*//; 
 [ "$uses" = "actions/checkout " ] || bad="$bad an action other than actions/checkout ($uses);"
 checkouts=$(code "$W" | grep -cE 'uses: actions/checkout@' || true)
 [ "$(code "$W" | grep -cE '^\s+persist-credentials: false$' || true)" = "$checkouts" ] || bad="$bad a checkout without persist-credentials: false;"
-code "$W" | grep -qE '^\s+(repository|path):' && bad="$bad a checkout of another repository or into another path;"
+found "$W" -E '^\s+(repository|path):' && bad="$bad a checkout of another repository or into another path;"
 [ "$(code "$W" | grep -cxE '          ref: \$\{\{ github\.event\.repository\.default_branch \}\}' || true)" = "$checkouts" ] \
   && [ "$(code "$W" | grep -cE '^\s+ref:' || true)" = "$checkouts" ] || bad="$bad a checkout of a ref other than the default branch;"
 grep -qF "if: \${{ !cancelled() && needs.pass.outputs.merged_sha != '' }}" "$W" || bad="$bad a dispatch job that a failure after the merge would skip;"
@@ -68,7 +72,7 @@ grep -qF "(github.event_name == 'workflow_dispatch' && github.ref == format('ref
 runs=$(code "$W" | grep -E '^\s+(- )?run:' | sed -E 's/^\s+(- )?run:[[:space:]]*//' | sort | tr '\n' '|')
 [ "$runs" = "node scripts/pr-lifecycle.mjs dispatch|node scripts/pr-lifecycle.mjs main|node scripts/pr-lifecycle.mjs pass|" ] || bad="$bad commands other than node scripts/pr-lifecycle.mjs pass|dispatch|main ($runs);"
 grep -qF 'github.event.workflow_run.head_repository.full_name == github.repository &&' "$W" || bad="$bad the pass job does not refuse a run from another repository;"
-code "$W" | grep -qE 'secrets\.' && bad="$bad a secret;"
+found "$W" -E 'secrets\.' && bad="$bad a secret;"
 if [ -z "$bad" ]; then
   ok "PL-1: $W runs on workflow_run and workflow_dispatch only, checks out the default branch only, runs the script only, with the permissions each job needs"
 else
@@ -83,9 +87,9 @@ else
   [ "$(triggers "$R")" = "pull_request_review " ] || bad="$bad triggers other than pull_request_review ($(triggers "$R"));"
   grep -qxF 'permissions: {}' "$R" || bad="$bad no \`permissions: {}\` at workflow level;"
   [ "$(code "$R" | grep -cE '^\s+permissions:' || true)" = 0 ] || bad="$bad a job-level permissions block;"
-  code "$R" | grep -qE '^\s*-?\s*uses:' && bad="$bad an action;"
-  code "$R" | grep -qF '${{' && bad="$bad an expression;"
-  code "$R" | grep -qE 'secrets|token' && bad="$bad a secret or a token;"
+  found "$R" -E '^\s*-?\s*uses:' && bad="$bad an action;"
+  found "$R" -F '${{' && bad="$bad an expression;"
+  found "$R" -E 'secrets|token' && bad="$bad a secret or a token;"
   if [ -z "$bad" ]; then
     ok "PL-2: $R relays a review with no permission, action, secret or expression"
   else

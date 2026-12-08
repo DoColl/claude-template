@@ -176,7 +176,7 @@
     },
     "scripts/fetch-pinned-release.sh": {
       "module": "ci-security",
-      "sha256": "728b5710ad42f6e406907a446ec40f369c380d5fa9bd30968edf39763310ba01"
+      "sha256": "d1f67f6acf8765e3fbc32ee98269c18a903deb0e45dfeb5331f7248b5900834e"
     },
     "scripts/guards.d/30-dependency-freezes.sh": {
       "module": "ci-security",
@@ -184,7 +184,7 @@
     },
     "scripts/guards.d/30-github-actions.sh": {
       "module": "ci-security",
-      "sha256": "f25eb8d55d8c7447704330137fe32b27692d4ce715b52795ed92ac3d398a6804"
+      "sha256": "1275d1cf2e40aa3e2dc7bb84a3377de57bd83a145d7e57c56997623cd1a89eae"
     },
     ".github/workflows/pr-lifecycle-approval.yml": {
       "module": "pr-lifecycle",
@@ -200,7 +200,7 @@
     },
     "scripts/guards.d/39-pr-lifecycle.sh": {
       "module": "pr-lifecycle",
-      "sha256": "d30665ae9e52ae7284ec8881d7db6ae28d5c9721c99c77b05b2a4c6e676f4ecb"
+      "sha256": "dac43501511bd4d09d3daeff3e1060ca9089fed7c2883ec9615974d2ab3b28cd"
     },
     "scripts/pr-lifecycle.config.mjs": {
       "module": "pr-lifecycle",

@@ -85,7 +85,10 @@ else
     if grep -qE '^    needs:' <<< "$lines"; then
       fail "CW-2: job '$j' calls security.yml but waits for another job — it must run first, on every change"; cw2=1
     fi
-    if grep -vxF "$HOLD_IF" <<< "$lines" | grep -qE "^    [\"']?if[\"']?[[:space:]]*:"; then
+    # grep -c reads to the end (no early exit under pipefail); any count but
+    # 0, an empty one included, fails.
+    unheld_ifs=$(printf '%s\n' "$lines" | grep -vxF "$HOLD_IF" | grep -cE "^    [\"']?if[\"']?[[:space:]]*:" || true)
+    if [ "$unheld_ifs" != 0 ]; then
       fail "CW-2: job '$j' calls security.yml but has an if: other than the hold — the secret scan and the gate run on every change"; cw2=1
     fi
   done
@@ -95,7 +98,8 @@ fi
 # ─── CW-4 ───────────────────────────────────────────────────────────────
 # One line per job: its name, then `ok` when it has exactly one `if:` that is
 # the hold alone or the hold followed by `&&` (no `||`, which could undo it).
-if ! grep -vE '^[[:space:]]*#' "$CIWF" | grep -qF 'session-active'; then
+named=$(grep -vE '^[[:space:]]*#' "$CIWF" | grep -cF 'session-active' || true)
+if [ "$named" = 0 ]; then
   ok "CW-4: $CIWF holds no job for session-active — the CI contract does not apply"
 else
   before_cw4=$failures
