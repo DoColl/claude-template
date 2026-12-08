@@ -200,7 +200,8 @@ export function loadMajors(root, today) {
  * Why a bump touches an Action, null when it does not: a path under .github/, an action.yml or action.yaml anywhere
  * (a composite or local action kept elsewhere, which Dependabot's github_actions ecosystem updates too), or the
  * github_actions ecosystem. An Action runs with the token of every workflow that calls it: its minors and majors
- * always wait for an approval.
+ * always wait for an approval. In the lane, LANE_NEVER already holds an action.yml, a patch's included, before this
+ * runs: the test here keeps majorRelease and dependabotVerdict right on their own.
  */
 export function actionTouched(paths, ecosystem) {
   if (paths.some((p) => p.startsWith('.github/'))) return 'a path under .github/';

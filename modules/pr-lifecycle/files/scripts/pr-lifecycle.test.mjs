@@ -583,6 +583,7 @@ test('the lane: what it takes and what it never takes', () => {
   assert.equal(lane(dev, range(['openspec/specs/a/spec.md']), { dependabot: false, paths: ['openspec/**'] }).ok, false, 'openspec/ never');
   assert.equal(lane(dev, range(['docs/.Claude/x.md'])).ok, false, 'case ignored, as grep -iE');
   assert.equal(lane(dev, range(['docs/action.yml'])).ok, false, 'an action.yml, even inside unattended.paths');
+  assert.match(lane({}, range(['.github/actions/setup/action.yml'])).why, /never merged without an approval/, 'a Dependabot patch to a local action holds too');
   assert.equal(lane(dev, range(['docs/action.yml.md'])).ok, true, 'a page named after one is not one');
   assert.equal(lane({ ...dev, head: { sha: HEAD, ref: 'claude/issue-3' } }, range(['docs/guide.md'])).ok, false, 'a CI Claude branch');
   assert.equal(lane(dev, range(['package.json'])).ok, false, 'not Dependabot, not in the paths');
