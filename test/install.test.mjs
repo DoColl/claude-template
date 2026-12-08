@@ -1736,6 +1736,10 @@ test("parallel-sessions: the report compares the branches pushed from elsewhere,
 
   // --check, what the gate prints, says nothing of the pushed branches.
   assert.equal(report("--check").stdout, "");
+
+  // Past the first ten, a pushed branch that holds a file of the plan is still shown in full.
+  const old = report("--no-fetch", "--plan", "old-0.txt");
+  assert.match(old.stdout, /\n  origin\/old-00 — pushed, [^\n]*\n(?:      [^\n]*\n)*      1 of its file\(s\) in what this branch plans to change:\n        old-0\.txt\n  … and 1 more, older\n/, "old-01 counted, old-00 shown");
 });
 
 // A guard that proves a workflow step's behaviour by running its script — the lines between `# harness:<x>-begin`
@@ -1902,6 +1906,64 @@ test("DD-1, GA-3, ED-4: a derogation without a review date, or one more than a y
     const r = guard(script, files);
     if (pass) assert.notEqual(r.status, 1, `${why}\n${output(r)}`); else assert.equal(r.status, 1, `${why}\n${output(r)}`);
     assert.match(output(r), re, `${why}\n${output(r)}`);
+  }
+});
+
+test("parallel-sessions: --plan names the other branches' files this branch is about to change, before it holds any", () => {
+  if (!kit.modules.has("parallel-sessions")) return;
+  const root = tmp(), origin = path.join(root, "origin.git"), dir = path.join(root, "here"), away = path.join(root, "away");
+  const env = { ...ENV, CI: "", GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
+  const git = (cwd, ...args) => { const r = run(cwd, "git", ["-c", "commit.gpgsign=false", ...args], { env }); assert.equal(r.status, 0, `git ${args.join(" ")}\n${output(r)}`); return r.stdout; };
+  const report = (...args) => run(dir, "bash", ["scripts/parallel-sessions.sh", "--no-fetch", ...args], { env });
+  fs.mkdirSync(dir);
+  git(root, "init", "-q", "--bare", "-b", "main", origin);
+  install(dir, ["parallel-sessions"]);
+  git(dir, "init", "-q", "-b", "main");
+  write(dir, "shared.txt", "1\n"); write(dir, "docs/a.md", "a\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "init");
+  git(dir, "remote", "add", "origin", origin); git(dir, "push", "-q", "origin", "main");
+  git(root, "clone", "-q", origin, away);
+  git(away, "checkout", "-qb", "cloud");
+  write(away, "shared.txt", "2\n"); write(away, "docs/a.md", "b\n"); write(away, "docs/b.md", "b\n"); write(away, "docsx.md", "x\n");
+  write(away, "notes/résumé.md", "r\n");
+  git(away, "add", "-A"); git(away, "commit", "-qm", "cloud"); git(away, "push", "-q", "origin", "cloud");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "checkout", "-qb", "mine");
+
+  // A fresh branch holds nothing: without a plan, the overlap does not show.
+  const bare = report();
+  assert.equal(bare.status, 0, output(bare));
+  assert.match(bare.stdout, /\n  origin\/cloud — [^\n]*\n[^\n]*\n      no file in common with this branch\n(?!      [0-9])/);
+  assert.doesNotMatch(bare.stdout, /plan/);
+
+  // A file and a directory, with a leading ./ and in both spellings; a directory is a prefix that ends at a slash.
+  const r = report("--plan", "./shared.txt", "--plan=docs/");
+  assert.equal(r.status, 0, output(r));
+  assert.match(r.stdout, /\n  up to date with origin\/main\nits plan, compared with the other branches below: docs\/, shared\.txt\n/);
+  assert.match(r.stdout, /\n      no file in common with this branch\n      3 of its file\(s\) in what this branch plans to change:\n        docs\/a\.md\n        docs\/b\.md\n        shared\.txt\n/);
+  assert.doesNotMatch(r.stdout, /docsx\.md/, "docs/ is not a prefix of docsx.md");
+
+  // An existing directory without its slash is a directory; a name outside ASCII is matched as it is, not as git quotes it.
+  write(dir, "notes/keep.md", "k\n"); git(dir, "add", "-A"); git(dir, "commit", "-qm", "notes");
+  const accents = report("--plan", "notes");
+  assert.match(accents.stdout, /\n      1 of its file\(s\) in what this branch plans to change:\n        notes\/résumé\.md\n/);
+  assert.match(report("--plan", "notes/résumé.md").stdout, /\n        notes\/résumé\.md\n/);
+
+  // A planned file this branch already changes is named once, as a file in common.
+  write(dir, "shared.txt", "3\n"); git(dir, "commit", "-qam", "mine");
+  const once = report("--plan", "shared.txt", "--plan", "docs/a.md");
+  assert.match(once.stdout, /\n      1 file\(s\) in common with this branch: shared\.txt\n      merging the two CONFLICTS in: shared\.txt\n      1 of its file\(s\) in what this branch plans to change:\n        docs\/a\.md\n/);
+
+  // A path that names nothing in the repository, or a hostile one, is compared as text and never run.
+  const hostile = report("--plan", "$(touch PWNED)", "--plan", "`touch PWNED2`;x");
+  assert.equal(hostile.status, 0, output(hostile));
+  assert.deepEqual(fs.readdirSync(root, { recursive: true }).filter((f) => /^PWNED2?$/.test(path.basename(String(f)))), []);
+
+  // No path, an empty one, an absolute one, and --plan with --check, which the gate runs: a usage error.
+  for (const args of [["--plan"], ["--plan", ""], ["--plan=./"], ["--plan", "/etc/passwd"], ["--check", "--plan", "x"], ["--plan", "x", "--check"], ["--plan", "--check"], ["--plan", "--no-fetch"], ["--plan", "."], ["--plan", "../x"], ["--plan", "a/../../x"]]) {
+    const bad = run(dir, "bash", ["scripts/parallel-sessions.sh", ...args], { env });
+    assert.equal(bad.status, 2, `${args.join(" ")}\n${output(bad)}`);
+    assert.equal(bad.stdout, "");
   }
 });
 
@@ -2587,4 +2649,75 @@ test("NA-3: a Node runtime other than the pinned major is noted, never a failure
   assert.equal(na3({ ".nvmrc": `${major + 1}\n`, "package.json": JSON.stringify({ engines: { node: `${major + 1}` } }) }).split("\n").length, 1, "one line for every pin that differs");
   const r = run(dir, "bash", ["scripts/guards.d/na3-only.sh"], { env: { ...ENV, GITHUB_ACTIONS: "true" } });
   assert.match(r.stdout, /^::warning::NA-3: runtime mismatch/m, "a warning annotation on a runner");
+});
+
+// claude-review's two shell steps, run as written: the review job bounds the verdict it reads from the action's
+// execution file, the report job posts it with a stand-in `gh`. The verdict reaches the report as one environment
+// variable, which Linux caps at 128 KiB: a review of any length must still be posted, and its verdict kept.
+test("claude-review bounds a verdict of any length, keeps the verdict, posts it and holds on anything but a pass", (t) => {
+  for (const tool of ["jq"]) if (!run(os.tmpdir(), "bash", ["-c", `type -P ${tool}`]).stdout.trim()) {
+    if (process.env.CI) assert.fail(`${tool} is missing on this runner`);
+    return t.skip(`${tool} is not installed here`);
+  }
+  const yml = read(KIT_ROOT, "modules/claude-review/files/.github/workflows/claude-review.yml");
+  const step = (name) => {
+    const m = new RegExp(`- name: ${name}\\n(?: {8}.*\\n)*? {8}run: \\|\\n((?: {10}.*\\n|\\n)+)`).exec(yml);
+    assert.ok(m, `claude-review.yml has the step "${name}"`);
+    return m[1].split("\n").map((l) => l.slice(10)).join("\n");
+  };
+  const dir = tmp();
+  write(dir, "bound.sh", step("Bound the verdict"));
+  write(dir, "post.sh", step("Post the verdict, fail unless it is a pass"));
+  write(dir, "bin/gh", '#!/usr/bin/env bash\n[ "$1 $2" = "pr comment" ] && [ "$4" = "--body-file" ] && cp "$5" "$COMMENT"\n', 0o755);
+  const execution = (structured) => JSON.stringify([
+    { type: "system", subtype: "init", session_id: "s" },
+    { type: "assistant", message: "x".repeat(1000) },
+    ...(structured === undefined ? [] : [{ type: "result", subtype: "success", is_error: false, structured_output: structured }]),
+  ]);
+  const review = (structured) => {
+    const out = path.join(dir, "out"), rt = tmp();
+    fs.writeFileSync(path.join(dir, "exec.json"), execution(structured));
+    fs.writeFileSync(out, "");
+    const bound = run(dir, "bash", ["bound.sh"], { env: { ...ENV, EXECUTION_FILE: path.join(dir, "exec.json"), GITHUB_OUTPUT: out } });
+    const output = fs.readFileSync(out, "utf8");
+    if (bound.status !== 0) return { bound };
+    assert.match(output, /^verdict=[^\n]*\n$/, "one line of output, the JSON on it");
+    const verdict = output.slice("verdict=".length, -1);
+    const comment = path.join(dir, "comment.md");
+    fs.rmSync(comment, { force: true });
+    const post = run(dir, "bash", ["post.sh"], { env: { ...ENV, PATH: `${path.join(dir, "bin")}:${ENV.PATH}`, LANG: "C.UTF-8", COMMENT: comment, RUNNER_TEMP: rt, PR: "12", HEAD_SHA: "abc", REVIEW_RESULT: "success", VERDICT_JSON: verdict } });
+    return { bound, verdict, post, comment: fs.existsSync(comment) ? fs.readFileSync(comment, "utf8") : null, kept: JSON.parse(read(rt, "verdict/verdict.json")) };
+  };
+  const finding = (i, text) => ({ severity: i === 0 ? "blocking" : "minor", file: `f${i}`, line: i + 1, finding: text });
+
+  // A hold of 300 KB in a multi-byte script: bounded in bytes, the verdict kept, the dropped findings counted.
+  const long = review({ verdict: "hold", summary: "S".repeat(10000), findings: Array.from({ length: 100 }, (_, i) => finding(i, "é".repeat(3000))) });
+  assert.equal(long.bound.status, 0, long.bound.stderr);
+  assert.ok(Buffer.byteLength(long.verdict) <= 56000, `bounded to 56 kB, got ${Buffer.byteLength(long.verdict)}`);
+  const bounded = JSON.parse(long.verdict);
+  assert.equal(bounded.verdict, "hold");
+  assert.ok(bounded.omitted > 0 && bounded.omitted + bounded.findings.length === 100, "every finding is kept or counted");
+  assert.equal(bounded.findings[0].severity, "blocking", "the first findings are the ones kept");
+  assert.equal(long.post.status, 1, "a hold fails the run");
+  assert.match(long.comment, /^Automated review of abc\n\n````text\nVerdict: hold\n/);
+  assert.match(long.comment, new RegExp(`\\n${bounded.omitted} more finding\\(s\\) not shown`), "the comment says how many findings were not shown");
+  assert.equal(long.kept.verdict, "hold");
+
+  // A pass with backticks: posted as text inside the fence, the run green.
+  const pass = review({ verdict: "pass", summary: "fine ````", findings: [finding(1, "a `name`")] });
+  assert.equal(pass.post.status, 0, pass.post.stderr);
+  assert.equal(JSON.parse(pass.verdict).omitted, 0);
+  assert.match(pass.comment, /Verdict: pass\n\nfine ''''\n\n- \[minor\] f1:2: a 'name'\n````\n$/);
+  assert.doesNotMatch(pass.comment, /not shown/);
+
+  // Keys outside the schema are dropped, however long: they never reach the report.
+  const extra = review({ verdict: "hold", summary: "s", findings: [{ ...finding(0, "f"), note: "N".repeat(200000) }], x: "A".repeat(200000) });
+  assert.equal(extra.bound.status, 0, extra.bound.stderr);
+  assert.deepEqual(JSON.parse(extra.verdict), { verdict: "hold", summary: "s", findings: [{ severity: "blocking", file: "f0", line: 1, finding: "f" }], omitted: 0 });
+
+  // Nothing usable: the review job fails, which the report turns into a hold.
+  for (const [structured, why] of [[undefined, "no result message"], [{ verdict: "PASS", summary: "", findings: [] }, "a verdict outside the schema"], ["pass", "not an object"], [{ verdict: "pass", summary: "x", findings: "none" }, "findings not a list"]]) {
+    const r = review(structured);
+    assert.notEqual(r.bound.status, 0, `${why}: the review job fails`);
+  }
 });
