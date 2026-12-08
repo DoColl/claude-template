@@ -299,11 +299,11 @@
     },
     "docs/conventions/eco-design.md": {
       "module": "eco-design",
-      "sha256": "b4b13b1fe5b3441eb5cb991051e7eeef770ea6b7617a2ee7ede125795e285d6c"
+      "sha256": "bc4d233338dcfc433dcad5b64832973f883c74b5648c3a680d22b141d7f9ae9c"
     },
     "scripts/eco-design-audit.mjs": {
       "module": "eco-design",
-      "sha256": "a5cafd91d74b5179f4d7b5c5d25918331d18e9baa698ae3c9d2dca73150ec4ad"
+      "sha256": "aafec30883b8027339c78788bbb440555bc40e10eb3fb0877ec6211ba35bff87"
     },
     "scripts/eco-design-audit.test.mjs": {
       "module": "eco-design",

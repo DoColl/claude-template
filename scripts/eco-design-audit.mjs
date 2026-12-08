@@ -173,9 +173,9 @@ function runAudit(skill, cwd, paths) {
     const run = () => spawnSync("bash", [join(skill, "scripts", "eco-audit.sh"), ...chunk.map((p) => `./${p}`)], { cwd, env, encoding: "utf8", maxBuffer: 1 << 28 });
     const sigpipe = (x) => !x.error && (x.status === 141 || x.signal === "SIGPIPE");
     let r = run(), retried = false;
-    // 141 is SIGPIPE: at the pinned commit, eco-audit.sh pipes a rule's
-    // matches into `head -5` under `pipefail`, and the writer is killed at
-    // random when `head` exits first. One more run of the same chunk, for that
+    // 141 is SIGPIPE: eco-audit.sh (bc2a1cf, still at dcf784f) pipes a
+    // detector's matches into `head -5` under `pipefail`, and the writer is
+    // killed at random when `head` exits first, even on a few lines. One more run of the same chunk, for that
     // status only; remove this once a pin without the bug is read.
     if (sigpipe(r)) {
       console.error(`eco-design: eco-audit.sh exited with 141 (SIGPIPE), running these ${chunk.length} file(s) once more`);
