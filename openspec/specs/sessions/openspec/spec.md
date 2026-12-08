@@ -23,7 +23,7 @@ Enforced by: OS-1; `test/install.test.mjs` "openspec: on a runner OS-1 installs 
 
 ### Requirement: Generated files are never hand-edited
 The skills under `.agents/skills/openspec*` and their links in `.claude/skills/` SHALL be written only by `openspec init` or `openspec update` at the pinned version, and a recording of that output SHALL keep the gate green next to every module but `headroom`.
-Enforced by: `test/install.test.mjs` "openspec: what openspec init … writes at the pin keeps the gate green…" and the `headroom` incompatibility (HR-1 red).
+Enforced by: `test/install.test.mjs` "<id>: what <run> writes at the pin keeps the gate green…" (`openspec init`) and the `headroom` incompatibility (HR-1 red).
 
 #### Scenario: installed with headroom
 - **WHEN** the recorded output is replayed next to `headroom`

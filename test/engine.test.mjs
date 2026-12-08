@@ -775,3 +775,68 @@ test("every guard check of every module is named by a requirement of openspec/sp
   }
   assert.deepEqual(missing, [], "add each to the `Enforced by:` line of the requirement it proves");
 });
+
+// The other direction: what an `Enforced by:` line names exists. An ID no guard defines, or a test title no test
+// has (renamed, retired), leaves a requirement pointing at nothing while every check stays green.
+const HOLE = "\u0000";
+// Test titles of a test file: `test("…")`, `test('…')`, and template titles, whose `${…}` parts become holes.
+const testTitles = (src) =>
+  [...src.matchAll(/\btest\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)/g)].map(
+    (m) => m[1] ?? m[2] ?? m[3].replace(/\$\{[^}]*\}/g, HOLE),
+  );
+// A cited name matches a title when equal, or a prefix of it when it ends in "…"; a `<word>` in the name stands for
+// a hole of a template title (`"<id>: installs with what it requires…"`).
+const citesTitle = (name, titles) => {
+  const n = name.replace(/<[^<>\s]+>/g, HOLE);
+  return n.endsWith("…") ? titles.some((t) => t.startsWith(n.slice(0, -1))) : titles.includes(n);
+};
+// What each `Enforced by:` line quotes, clause by clause (`;`): a quoted name follows the `test/<file>` the clause
+// last named, else it may be any test of the kit (a module's self-test, "engine …").
+const citedTests = (text) => {
+  const out = [];
+  for (const line of text.split("\n").filter((l) => l.startsWith("Enforced by:")))
+    for (const clause of line.split(";")) {
+      let file = null;
+      for (const m of clause.matchAll(/`(test\/[\w.-]+\.test\.mjs)`|"([^"]+)"/g))
+        if (m[1]) file = m[1];
+        else out.push({ file, name: m[2] });
+    }
+  return out;
+};
+
+test("citesTitle and citedTests read test names as the specs write them", () => {
+  const titles = testTitles('test("a b c", () => {});\ntest(`${id}: what ${rec.run.join(" ")} writes`, () => {});\n');
+  assert.deepEqual(titles, ["a b c", `${HOLE}: what ${HOLE} writes`]);
+  assert.ok(citesTitle("a b c", titles) && citesTitle("a b…", titles) && citesTitle("<id>: what <run> writes", titles));
+  assert.ok(!citesTitle("a b", titles) && !citesTitle("a c…", titles) && !citesTitle("openspec: what openspec init writes", titles), "a name is the title or its prefix, holes named as holes");
+  assert.deepEqual(citedTests('Enforced by: AV-1; `test/install.test.mjs` "x…", "y"; engine "z".\n"w" in prose'), [
+    { file: "test/install.test.mjs", name: "x…" },
+    { file: "test/install.test.mjs", name: "y" },
+    { file: null, name: "z" },
+  ]);
+});
+
+test("every guard ID and test an `Enforced by:` line of openspec/specs/ names exists", () => {
+  const specs = path.join(KIT_ROOT, "openspec", "specs");
+  if (!fs.existsSync(specs)) return;
+  const defined = new Set();
+  const titles = new Map(); // test file (from the kit's root) -> its titles
+  for (const f of walk(path.join(KIT_ROOT, "test")).filter((p) => p.endsWith(".test.mjs")))
+    titles.set(`test/${f}`, testTitles(read(KIT_ROOT, "test", f)));
+  for (const mod of kit.modules.values())
+    for (const f of walk(path.join(mod.dir, "files"))) {
+      if (/^scripts\/guards\.d\/[^/]+\.sh$/.test(f)) for (const g of guardIds(read(mod.dir, "files", f))) defined.add(g);
+      if (f.endsWith(".test.mjs")) titles.set(`modules/${mod.id}/files/${f}`, testTitles(read(mod.dir, "files", f)));
+    }
+  const every = [...titles.values()].flat();
+  const unknown = [];
+  for (const f of walk(specs).filter((p) => p.endsWith("spec.md"))) {
+    const text = read(specs, f);
+    for (const id of enforcedIds(text)) if (!defined.has(id)) unknown.push(`${f}: ${id}, defined by no guard`);
+    for (const { file, name } of citedTests(text))
+      if (file && !titles.has(file)) unknown.push(`${f}: ${file}, no such test file`);
+      else if (!citesTitle(name, file ? titles.get(file) : every)) unknown.push(`${f}: "${name}", no such test${file ? ` in ${file}` : ""}`);
+  }
+  assert.ok(defined.size >= 40 && every.length >= 200, `the scan found the kit's guards and tests (${defined.size} IDs, ${every.length} titles)`);
+  assert.deepEqual(unknown, [], "name an ID a guard prints or defines, and a test by its title or a prefix of it ending in …; a template title's ${…} is written <word>");
+});

@@ -56,7 +56,7 @@ Enforced by: PL-5; "pr-lifecycle: broken copies…".
 
 ### Requirement: The unattended lane takes only what the project names
 Once turned on, the lane SHALL merge with no approval a Dependabot pull request, or one whose every file matches `unattended.paths`, judged on the range from the default branch's tip, once a signal ran green and never with rebase; never a path the gate holds or `PROJECT_GATE_RE` names, nor a CI Claude branch.
-Enforced by: PL-3 (self-test "the lane: what it takes…", "decide: the lane merges…"); engine "pr-lifecycle's gate pattern…".
+Enforced by: PL-3 (self-test "the lane: what it takes…", "decide: the lane merges…"); engine "the merge gate and the rework hold every file…".
 
 #### Scenario: a documentation change that also edits CLAUDE.md
 - **WHEN** every other file matches `unattended.paths`
