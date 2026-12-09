@@ -1,0 +1,6 @@
+bump: minor
+
+- **github-release** (new module, requires `release`): `.github/workflows/github-release.yml` and its `postMergeSkip` row leave `release` for a module of their own, with a convention page. A project whose own tag workflow publishes the GitHub Release leaves it out.
+- **release**: the convention page describes a build environment open to the default branch and `v*` tags beside the tags-only publication environment, and says that RL-3 knows production secrets by name only. The runbook seed no longer names the workflow.
+
+By hand: a project that has `release` and keeps the kit's GitHub Release workflow, with `pr-lifecycle`, first deletes the `postMergeSkip` row of `.github/workflows/github-release.yml` in `scripts/pr-lifecycle.config.mjs`; then it runs `node bin/harness.mjs add <dir> --modules github-release` before `update`, which keeps the workflow in place and its `LIGHT_RUNNER` value (`update` first would remove the workflow and, where no other installed module declares it, forget a custom runner), then `update`. Skipping the deletion leaves two rows for one path, and pr-lifecycle then stops on every run. A project whose own tag workflow publishes the release runs `update`, deletes that row (PL-4 reports it as naming no workflow) and rewords step 4 of `docs/runbook/release.md`, a seed, which still names `github-release.yml`.

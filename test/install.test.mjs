@@ -1485,10 +1485,38 @@ test("release.yml tags the version of kit.json once, publishes its release with 
   assert.doesNotMatch(bad.calls, /git\/refs |releases/, "and creates nothing");
 });
 
-// The release module's GitHub Release workflow, rendered, its one step run as written with a stand-in `gh`.
-test("release: github-release.yml publishes the release of a v* tag once, with GitHub's notes, and nothing else", () => {
+// github-release split out of release: without it, no workflow and no postMergeSkip row; a project installed before
+// the split follows the By hand steps of its changelog fragment (delete the row, add, update) and keeps its runner.
+test("github-release: release without it has no workflow and no skip row, and a project from before the split moves over", () => {
+  const WF = ".github/workflows/github-release.yml", CFG = "scripts/pr-lifecycle.config.mjs";
+  const alone = tmp();
+  install(alone, ["release", "pr-lifecycle"]);
+  assert.ok(!fs.existsSync(path.join(alone, WF)));
+  assert.ok(!read(alone, CFG).includes(WF), "no postMergeSkip row for a workflow that is not there");
+  assert.equal(gate(alone).status, 0);
+
+  // A project as the kit installed it before the split: the workflow and its row recorded under release.
+  const old = tmp();
+  install(old, ["release", "github-release", "pr-lifecycle"], { given: { PROJECT_NAME: "demo-app", LIGHT_RUNNER: "my-runner" } });
+  const m = readManifest(old);
+  m.modules = m.modules.filter((id) => id !== "github-release");
+  for (const rel of Object.keys(m.files)) if (m.files[rel].module === "github-release") { if (rel === WF) m.files[rel].module = "release"; else { delete m.files[rel]; fs.rmSync(path.join(old, rel)); } }
+  m.fragments = m.fragments.filter((k) => !k.startsWith("github-release:")).concat("release:scripts/pr-lifecycle.config.mjs#pr-lifecycle-skip");
+  write(old, MANIFEST, `${JSON.stringify(m, null, 2)}\n`);
+  write(old, "docs/conventions/README.md", read(old, "docs/conventions/README.md").replace(/^\| `github-release\.md`.*\n/m, ""));
+  write(old, CFG, read(old, CFG).replace(/^.*github-release\.yml.*\n/m, "")); // By hand: delete the old row first
+  install(old, ["github-release"]); // add, before update
+  applyPlan(buildPlan({ kit, target: old, mode: "update" }));
+  assert.equal(read(old, CFG).split(WF).length - 1, 1, "one row for the workflow");
+  assert.match(read(old, WF), /runs-on: my-runner/, "the custom runner is kept");
+  assert.equal(readManifest(old).files[WF].module, "github-release");
+  assert.equal(gate(old).status, 0);
+});
+
+// The github-release module's workflow, rendered, its one step run as written with a stand-in `gh`.
+test("github-release: github-release.yml publishes the release of a v* tag once, with GitHub's notes, and nothing else", () => {
   const dir = tmp();
-  install(dir, ["release"], { given: { PROJECT_NAME: "demo-app" } });
+  install(dir, ["github-release"], { given: { PROJECT_NAME: "demo-app" } });
   const yml = read(dir, ".github/workflows/github-release.yml");
   assert.match(yml, /^on:\n  push:\n    tags: \['v\*'\]\n\npermissions: \{\}\n/m, "started by a v* tag only, no permission at the top");
   assert.match(yml, /^ {6}contents: write # /m, "the job writes contents, and nothing else");
@@ -2741,6 +2769,7 @@ test("AV-1: with no client app declared, the guard notes it and asks nothing", (
 test("release: a tag job reads its secrets in the release environment, never production's, and the gate says so", () => {
   const dir = tmp();
   install(dir, ["release"], { given: { PROJECT_NAME: "demo-app", PRODUCTION_SECRETS_RE: "^PROD_" } });
+  assert.ok(!fs.existsSync(path.join(dir, ".github/workflows/github-release.yml")), "the GitHub Release workflow comes with github-release only");
   run(dir, "git", ["init", "-q"]);
   const rl = (env = {}) => run(dir, "bash", ["scripts/guards.d/32-release.sh"], { env: { ...ENV, HARNESS_OFFLINE: "true", ...env } });
   let r = gate(dir);
@@ -2753,7 +2782,7 @@ test("release: a tag job reads its secrets in the release environment, never pro
     [tagJob("    environment:\n      name: staging\n"), 1, /RL-2: .*does not match/, "another environment"],
     [tagJob("    environment: production\n"), 1, /RL-3: .*the production environment/, "production"],
     [tagJob("    environment: release\n").replace("STORE_KEY", "PROD_DEPLOY"), 1, /RL-3: .*production secret\(s\) PROD_DEPLOY/, "a production secret"],
-    [tagJob("").replace("tags: ['v*']", "branches: [main]"), 0, /2 workflow\(s\), 1 a tag can start/, "a branch filter keeps tags out (the one a tag starts is github-release.yml)"],
+    [tagJob("").replace("tags: ['v*']", "branches: [main]"), 0, /1 workflow\(s\), 0 a tag can start/, "a branch filter keeps tags out"],
     [tagJob("").replace("  push:\n    tags: ['v*']", "  release:\n    types: [published]"), 1, /RL-2: .*\(a tag starts it: release\)/, "a release starts it"],
     ["on: {push: {}}\njobs: {}\n", 1, /RL-2: .*cannot tell whether a tag starts it/, "a workflow the reader refuses"],
   ];

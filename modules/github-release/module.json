@@ -1,0 +1,14 @@
+{
+  "id": "github-release",
+  "title": "GitHub Release of each v* tag, published by a workflow",
+  "summary": "On the push of a `v*` tag, one job with `contents: write` only publishes the tag's GitHub Release with the notes GitHub generates. Leave it out when the project's own tag workflow publishes the release.",
+  "phase": "on-demand",
+  "order": 33,
+  "requires": ["core", "release"],
+  "placeholders": {
+    "LIGHT_RUNNER": { "prompt": "Runner label for the short jobs that need only bash, git, jq, the GitHub CLI and Node.js (ubuntu-latest keeps the 2-core runner; a self-hosted label works too)", "default": "ubuntu-slim", "pattern": "[A-Za-z0-9][A-Za-z0-9._-]{0,63}" }
+  },
+  "postInstall": [
+    "Push the next v* tag as docs/runbook/release.md says, check that the GitHub Release run is green, then add the rollback commit to the release notes by hand."
+  ]
+}
