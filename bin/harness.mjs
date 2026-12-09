@@ -151,7 +151,7 @@ function report(kit, plan, { dryRun, mode }) {
   line(`${verb}updated`, s.updated);
   line(`${verb}merged — the project's changes and the kit's, to read before committing`, s.merged);
   line(`${verb}appended to`, s.appended);
-  line(`${verb}removed — no longer shipped by the kit or turned off, untouched here`, s.removed);
+  line(`${verb}removed — no longer shipped by the kit, untouched here`, s.removed);
   line(`fragments ${verb}inserted`, s.fragmentsInserted);
   line("kept — project-owned files already present", s.kept);
   line(`${dryRun ? "would be " : ""}adopted — the project's own version stays, recorded as a kit file edited here (lines only here / only in the kit)`, s.adopted.map((a) => `${a.file}  [${a.module}]  +${a.onlyHere} / -${a.onlyKit}`));
@@ -159,13 +159,11 @@ function report(kit, plan, { dryRun, mode }) {
   line("newer version in the kit — run `update` to refresh", s.outdated);
   line("CONFLICTS — left untouched, compare by hand or re-run with --force", s.conflicts.map((c) => `${c.file}  (${c.why})`));
   line("fragments NOT inserted — the slot is gone from the file, paste them by hand", s.fragmentsMissingSlot.map((f) => `${f.source} → ${f.target}`));
-  line(`fragments ${verb}taken out — turned off`, s.fragmentsOffRemoved);
-  line("fragments turned off and NOT taken out — not found as inserted; remove them by hand", s.fragmentsOffLeft.map((f) => `${f.source} → ${f.target}`));
   line(`fragments ${verb}declined — no slot for them, not proposed again`, s.fragmentsDeclined.map((f) => `${f.source} → ${f.target}`));
-  line("no longer shipped by the kit or turned off, and edited here or yours to begin with — remove by hand if unused", s.dropped);
+  line("no longer shipped by the kit, and edited here or yours to begin with — remove by hand if unused", s.dropped);
   line("no longer shipped by the kit — `update` removes the ones left untouched", s.pendingRemoval);
   line("not selected — still behind the kit", s.deferred);
-  if (!s.created.length && !s.updated.length && !s.appended.length && !s.fragmentsInserted.length && !s.fragmentsOffRemoved.length && !s.removed.length && !s.merged.length) out(`\nnothing to write: the project is in step with the kit for ${s.deferred.length ? "this selection" : "these modules"}`);
+  if (!s.created.length && !s.updated.length && !s.appended.length && !s.fragmentsInserted.length && !s.removed.length && !s.merged.length) out(`\nnothing to write: the project is in step with the kit for ${s.deferred.length ? "this selection" : "these modules"}`);
   return s;
 }
 

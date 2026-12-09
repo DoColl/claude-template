@@ -8,6 +8,7 @@
     "parallel-sessions",
     "ci-security",
     "release",
+    "github-release",
     "pr-lifecycle",
     "weekly-digest",
     "openspec",
@@ -21,7 +22,6 @@
     "RELEASE_ENVIRONMENT_RE": "^release$",
     "PRODUCTION_ENVIRONMENT": "production",
     "PRODUCTION_SECRETS_RE": "^$",
-    "GITHUB_RELEASE": "on",
     "LIGHT_RUNNER": "ubuntu-slim",
     "CI_WORKFLOW": "CI",
     "MERGE_ON_APPROVAL": "merge",
@@ -198,13 +198,9 @@
       "module": "release",
       "seed": true
     },
-    ".github/workflows/github-release.yml": {
-      "module": "release",
-      "sha256": "918465c9a46caa8fecc519bd596192a370677578072d3a2cc40c0f7158a9d94a"
-    },
     "docs/conventions/release.md": {
       "module": "release",
-      "sha256": "47483ec52de9da2ce987fade15f2f8d84ffef7a3f228a21744e01e694428adba"
+      "sha256": "560cfda6df62214a5aa998ee5c884968326ddd1541bb7378ecfa44fbaacec64a"
     },
     "docs/runbook/release.md": {
       "module": "release",
@@ -221,6 +217,14 @@
     "scripts/guards.d/32-release.sh": {
       "module": "release",
       "sha256": "0afe1d30c22b993ffc91543d82a638f89e05796020b178ff0f7c2b698941b13b"
+    },
+    ".github/workflows/github-release.yml": {
+      "module": "github-release",
+      "sha256": "918465c9a46caa8fecc519bd596192a370677578072d3a2cc40c0f7158a9d94a"
+    },
+    "docs/conventions/github-release.md": {
+      "module": "github-release",
+      "sha256": "0798e22ded8fb6c67cc94e8a258a0a0d1b1e0ee5b09b783743ff26a65ac78bc4"
     },
     ".github/workflows/pr-lifecycle-approval.yml": {
       "module": "pr-lifecycle",
@@ -329,6 +333,8 @@
     "eco-design:CLAUDE.md#conventions",
     "eco-design:docs/conventions/README.md#conventions-index",
     "eco-design:scripts/pr-lifecycle.config.mjs#pr-lifecycle-signals",
+    "github-release:docs/conventions/README.md#conventions-index",
+    "github-release:scripts/pr-lifecycle.config.mjs#pr-lifecycle-skip",
     "openspec:CLAUDE.md#conventions",
     "openspec:docs/conventions/README.md#conventions-index",
     "parallel-sessions:docs/conventions/README.md#conventions-index",
@@ -336,7 +342,6 @@
     "pr-lifecycle:docs/conventions/README.md#conventions-index",
     "release:CLAUDE.md#conventions",
     "release:docs/conventions/README.md#conventions-index",
-    "release:scripts/pr-lifecycle.config.mjs#pr-lifecycle-skip",
     "weekly-digest:CLAUDE.md#conventions",
     "weekly-digest:docs/conventions/README.md#conventions-index"
   ],

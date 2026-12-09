@@ -31,7 +31,7 @@ export default {
   ],
   postMergeSkip: [
     { path: '.github/workflows/release.yml', reason: 'release pull requests change kit.json and are merged by hand (MANUAL_MERGE_RE), so their push runs it' },
-    { path: '.github/workflows/github-release.yml', reason: 'it runs on the push of a v* tag only, which no merge starts (release)' },
+    { path: '.github/workflows/github-release.yml', reason: 'it runs on the push of a v* tag only, which no merge starts (github-release)' },
     // harness:rows pr-lifecycle-skip
   ],
 

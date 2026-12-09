@@ -29,5 +29,6 @@ Decisions that outlive their context (a technology, a pattern, a trade-off) go t
 | `openspec-workflow.md` | Specs versus changes, the propose → apply → sync → archive loop, generated files | OS-1 |
 | `pr-lifecycle.md` | From the last push to the merge: drafts lifted on green signals, merged on an admin's approval of the head, branches deleted, push workflows started again | PL-1..5 |
 | `release.md` | Deploy is not release; a tag names a deployed green commit, only the owner pushes one, and the jobs it starts hold the least they need | RL-1..5 |
+| `github-release.md` | The GitHub Release of each `v*` tag, published by a workflow with the notes GitHub generates; when to leave it out | — |
 <!-- harness:rows conventions-index -->
 <!-- TODO(harness): one row per convention of your own. -->
