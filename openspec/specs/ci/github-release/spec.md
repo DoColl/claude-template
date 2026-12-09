@@ -24,8 +24,8 @@ Enforced by: `test/install.test.mjs` "github-release: github-release.yml publish
 
 ### Requirement: A project that publishes its own release leaves the module out
 The workflow and its `postMergeSkip` row SHALL come with the `github-release` module only, so that a project without it gets neither and `update` does not bring them back.
-Enforced by: `test/install.test.mjs` "release: a tag job reads its secrets in the release environment…", "github-release: github-release.yml publishes…".
+Enforced by: `test/install.test.mjs` "github-release: release without it has no workflow and no skip row…".
 
 #### Scenario: release installed alone
-- **WHEN** a project installs `release` without `github-release`
+- **WHEN** a project installs `release` and `pr-lifecycle` without `github-release`
 - **THEN** it gets no `github-release.yml` and no `postMergeSkip` row for it, and its gate is green

@@ -1485,6 +1485,34 @@ test("release.yml tags the version of kit.json once, publishes its release with 
   assert.doesNotMatch(bad.calls, /git\/refs |releases/, "and creates nothing");
 });
 
+// github-release split out of release: without it, no workflow and no postMergeSkip row; a project installed before
+// the split follows the By hand steps of its changelog fragment (delete the row, add, update) and keeps its runner.
+test("github-release: release without it has no workflow and no skip row, and a project from before the split moves over", () => {
+  const WF = ".github/workflows/github-release.yml", CFG = "scripts/pr-lifecycle.config.mjs";
+  const alone = tmp();
+  install(alone, ["release", "pr-lifecycle"]);
+  assert.ok(!fs.existsSync(path.join(alone, WF)));
+  assert.ok(!read(alone, CFG).includes(WF), "no postMergeSkip row for a workflow that is not there");
+  assert.equal(gate(alone).status, 0);
+
+  // A project as the kit installed it before the split: the workflow and its row recorded under release.
+  const old = tmp();
+  install(old, ["release", "github-release", "pr-lifecycle"], { given: { PROJECT_NAME: "demo-app", LIGHT_RUNNER: "my-runner" } });
+  const m = readManifest(old);
+  m.modules = m.modules.filter((id) => id !== "github-release");
+  for (const rel of Object.keys(m.files)) if (m.files[rel].module === "github-release") { if (rel === WF) m.files[rel].module = "release"; else { delete m.files[rel]; fs.rmSync(path.join(old, rel)); } }
+  m.fragments = m.fragments.filter((k) => !k.startsWith("github-release:")).concat("release:scripts/pr-lifecycle.config.mjs#pr-lifecycle-skip");
+  write(old, MANIFEST, `${JSON.stringify(m, null, 2)}\n`);
+  write(old, "docs/conventions/README.md", read(old, "docs/conventions/README.md").replace(/^\| `github-release\.md`.*\n/m, ""));
+  write(old, CFG, read(old, CFG).replace(/^.*github-release\.yml.*\n/m, "")); // By hand: delete the old row first
+  install(old, ["github-release"]); // add, before update
+  applyPlan(buildPlan({ kit, target: old, mode: "update" }));
+  assert.equal(read(old, CFG).split(WF).length - 1, 1, "one row for the workflow");
+  assert.match(read(old, WF), /runs-on: my-runner/, "the custom runner is kept");
+  assert.equal(readManifest(old).files[WF].module, "github-release");
+  assert.equal(gate(old).status, 0);
+});
+
 // The github-release module's workflow, rendered, its one step run as written with a stand-in `gh`.
 test("github-release: github-release.yml publishes the release of a v* tag once, with GitHub's notes, and nothing else", () => {
   const dir = tmp();
