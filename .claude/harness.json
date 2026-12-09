@@ -21,6 +21,7 @@
     "RELEASE_ENVIRONMENT_RE": "^release$",
     "PRODUCTION_ENVIRONMENT": "production",
     "PRODUCTION_SECRETS_RE": "^$",
+    "GITHUB_RELEASE": "on",
     "LIGHT_RUNNER": "ubuntu-slim",
     "CI_WORKFLOW": "CI",
     "MERGE_ON_APPROVAL": "merge",
@@ -203,7 +204,7 @@
     },
     "docs/conventions/release.md": {
       "module": "release",
-      "sha256": "48767ea681a9d2f4da6c9c41f093936802d663f060de45d9755a063cd445d0be"
+      "sha256": "47483ec52de9da2ce987fade15f2f8d84ffef7a3f228a21744e01e694428adba"
     },
     "docs/runbook/release.md": {
       "module": "release",

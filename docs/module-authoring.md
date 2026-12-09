@@ -28,7 +28,8 @@ modules/<id>/
   "append": [{ "file": ".gitignore", "from": "append/gitignore", "marker": "claude-template:weekly-digest" }],
   "postInstall": ["What the project owner must do or fill after installing, one line each."],
   "incompatible": [{ "module": "other-module", "guard": "AB-1", "reason": "Why AB-1 refuses what the other module's tool writes." }],
-  "replaces": ["older-module"]
+  "replaces": ["older-module"],
+  "optional": { "DIGEST_WORKFLOW": [".github/workflows/weekly-digest.yml", "CLAUDE.md#conventions"] }
 }
 ```
 
@@ -37,6 +38,7 @@ modules/<id>/
 - `recommended` puts the module in the default day-1 selection.
 - `incompatible` lists the modules this one cannot be installed with, and the check that goes red when both are (§ A pinned tool's output). Rare, and the last resort.
 - `replaces` lists the modules this one takes the place of: never installed beside it, never one it requires or declares `incompatible`. Each names a module the kit still ships or one retired in `kit.json` (below).
+- `optional` lists the pieces a project may turn off, by an on/off placeholder of the module (`"pattern": "on|off"`, a default of `on` or `off`): each entry is a kit-owned file (`<path>`) or a fragment (`<target path>#<slot>`) installed only while that value is `on`. Turned off by `update --set <KEY>=off`, a file left untouched is removed and an edited one listed, like a file the kit no longer ships; a fragment is taken out of its seed as `remove` would. The value is kept in the manifest, so later updates keep the pieces out. For a piece a project replaces with its own (a workflow), never for a guard or what one checks.
 - Unknown keys are rejected.
 
 ### Retiring a module

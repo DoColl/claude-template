@@ -130,6 +130,29 @@ test("loadKit: an incompatibility is declared on both sides, with one guard, bet
   assert.equal(loadKit(fixtureKit({ a: base("a", { incompatible: [inc("b")] }), b: base("b", { incompatible: [inc("a")] }) })).modules.size, 2);
 });
 
+test("loadKit: an optional piece is a shipped kit-owned file or fragment, behind an on/off placeholder of its module", () => {
+  const sw = (pattern = "on|off", dflt = "on") => ({ SW: { prompt: "p", default: dflt, pattern } });
+  const shipping = (extra, files = ["files/w.yml", "fragments/CLAUDE.md/s.frag"]) => {
+    const root = fixtureKit({ a: base("a", extra) });
+    for (const f of files) { fs.mkdirSync(path.dirname(path.join(root, "modules/a", f)), { recursive: true }); fs.writeFileSync(path.join(root, "modules/a", f), "x\n"); }
+    return root;
+  };
+  const bad = {
+    "an undeclared placeholder": [{ optional: { SW: ["w.yml"] } }, /must be a placeholder of this module with the pattern "on\|off"/],
+    "another pattern": [{ placeholders: sw("on|off|maybe"), optional: { SW: ["w.yml"] } }, /the pattern "on\|off"/],
+    "a default that is neither": [{ placeholders: sw("on|off", "yes"), optional: { SW: ["w.yml"] } }, /a default of "on" or "off"/],
+    "no entry": [{ placeholders: sw(), optional: { SW: [] } }, /non-empty array/],
+    "a path out of the project": [{ placeholders: sw(), optional: { SW: ["../w.yml"] } }, /bad entry/],
+    "twice": [{ placeholders: sw(), optional: { SW: ["w.yml", "w.yml"] } }, /lists "w.yml" twice/],
+    "a file not shipped": [{ placeholders: sw(), optional: { SW: ["ghost.yml"] } }, /does not ship \(files\/ghost\.yml\)/],
+    "a fragment not shipped": [{ placeholders: sw(), optional: { SW: ["CLAUDE.md#ghost"] } }, /fragments\/CLAUDE\.md\/ghost\.frag/],
+    "a seed": [{ placeholders: sw(), seed: ["w.yml"], optional: { SW: ["w.yml"] } }, /a seed/],
+    "not an object": [{ placeholders: sw(), optional: ["w.yml"] }, /must be an object/],
+  };
+  for (const [why, [extra, re]] of Object.entries(bad)) assert.throws(() => loadKit(shipping(extra)), re, why);
+  assert.equal(loadKit(shipping({ placeholders: sw(), optional: { SW: ["w.yml", "CLAUDE.md#s"] } })).modules.size, 1);
+});
+
 test("loadKit: a module replaces another module or a retired one, and kit.json says where a retired module went", () => {
   const gone = (extra = {}) => ({ since: "1.0.0", reason: "r", ...extra });
   const bad = {

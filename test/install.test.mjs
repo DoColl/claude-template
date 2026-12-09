@@ -1485,6 +1485,45 @@ test("release.yml tags the version of kit.json once, publishes its release with 
   assert.doesNotMatch(bad.calls, /git\/refs |releases/, "and creates nothing");
 });
 
+// GITHUB_RELEASE=off: a project whose own tag workflow publishes the release keeps the kit's out, across updates.
+test("release: GITHUB_RELEASE=off keeps github-release.yml and its postMergeSkip row out, and on brings them back", () => {
+  const WF = ".github/workflows/github-release.yml", CFG = "scripts/pr-lifecycle.config.mjs", KEY = "release:scripts/pr-lifecycle.config.mjs#pr-lifecycle-skip";
+  const has = (dir) => ({ workflow: fs.existsSync(path.join(dir, WF)), row: read(dir, CFG).includes(WF), recorded: Boolean(readManifest(dir).files[WF]), fragment: readManifest(dir).fragments.includes(KEY) });
+  const none = { workflow: false, row: false, recorded: false, fragment: false }, all = { workflow: true, row: true, recorded: true, fragment: true };
+  const update = (dir, given = {}) => { const plan = buildPlan({ kit, target: dir, mode: "update", given }); applyPlan(plan); return plan; };
+
+  const off = tmp();
+  install(off, ["release", "pr-lifecycle"], { given: { PROJECT_NAME: "demo-app", GITHUB_RELEASE: "off" } });
+  assert.deepEqual(has(off), none, "installed off: neither the workflow nor its row");
+  assert.equal(readManifest(off).values.GITHUB_RELEASE, "off");
+  update(off);
+  assert.deepEqual(has(off), none, "a later update keeps them out");
+  assert.equal(gate(off, "--offline").status, 0, "the gate is green without them (PL-4 has no row naming a missing workflow)");
+
+  const on = tmp();
+  install(on, ["release", "pr-lifecycle"]);
+  assert.deepEqual(has(on), all, "on by default");
+  const cfg = read(on, CFG);
+  const turned = update(on, { GITHUB_RELEASE: "off" });
+  assert.deepEqual(has(on), none, "turned off: the untouched workflow is removed, the row taken out of the seed");
+  assert.deepEqual(summarize(turned).removed, [WF]);
+  assert.deepEqual(summarize(turned).fragmentsOffRemoved, [KEY]);
+  assert.equal(read(on, CFG), cfg.replace(/^.*github-release\.yml.*\n/m, ""), "only that row goes");
+  update(on, { GITHUB_RELEASE: "on" });
+  assert.deepEqual(has(on), all, "turned on again: both come back");
+  assert.equal(read(on, CFG), cfg);
+
+  const edited = tmp();
+  install(edited, ["release", "pr-lifecycle"]);
+  fs.appendFileSync(path.join(edited, WF), "# ours\n");
+  write(edited, CFG, read(edited, CFG).replace("(release)'", "(release, ours)'"));
+  const kept = update(edited, { GITHUB_RELEASE: "off" });
+  assert.ok(fs.existsSync(path.join(edited, WF)), "an edited workflow is left");
+  assert.deepEqual(kept.dropped, [WF], "and listed, to remove by hand");
+  assert.deepEqual(summarize(kept).fragmentsOffLeft.map((f) => f.key), [KEY], "an edited row is left and listed");
+  assert.ok(readManifest(edited).fragments.includes(KEY), "and still recorded, so the next update tries again");
+});
+
 // The release module's GitHub Release workflow, rendered, its one step run as written with a stand-in `gh`.
 test("release: github-release.yml publishes the release of a v* tag once, with GitHub's notes, and nothing else", () => {
   const dir = tmp();

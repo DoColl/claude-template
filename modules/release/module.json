@@ -9,13 +9,16 @@
     "RELEASE_ENVIRONMENT_RE": { "prompt": "Environments a tag job may read secrets in (a JavaScript regular expression matched against the environment's name, case ignored)", "default": "^release$", "pattern": "[^'\\r\\n]{1,200}" },
     "PRODUCTION_ENVIRONMENT": { "prompt": "The production deploy environment, which no tag job may run in", "default": "production", "pattern": "[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}" },
     "PRODUCTION_SECRETS_RE": { "prompt": "Repository secrets that reach production, which no tag job may read (a JavaScript regular expression matched against the secret's name; ^$ declares none)", "default": "^$", "pattern": "[^'\\r\\n]{1,500}" },
+    "GITHUB_RELEASE": { "prompt": "Install the workflow that publishes the GitHub Release of a v* tag (off when the project's own tag workflow publishes it)", "default": "on", "pattern": "on|off" },
     "LIGHT_RUNNER": { "prompt": "Runner label for the short jobs that need only bash, git, jq, the GitHub CLI and Node.js (ubuntu-latest keeps the 2-core runner; a self-hosted label works too)", "default": "ubuntu-slim", "pattern": "[A-Za-z0-9][A-Za-z0-9._-]{0,63}" }
   },
+  "optional": { "GITHUB_RELEASE": [".github/workflows/github-release.yml", "scripts/pr-lifecycle.config.mjs#pr-lifecycle-skip"] },
   "seed": ["docs/runbook/release.md", ".github/rulesets/release-tags.json"],
   "postInstall": [
     "Import .github/rulesets/release-tags.json as a tag ruleset (Settings → Rules → Rulesets → New ruleset → Import a ruleset), then check that its bypass list reads Repository admin. RL-5 says whether an active one covers v* tags.",
-    "Create the release environment (Settings → Environments) named as RELEASE_ENVIRONMENT_RE expects, limit its deployment tags to v*, and keep in it only the secret the release step needs, never the production deploy key.",
-    "Name the repository secrets that reach production with `update <dir> --set PRODUCTION_SECRETS_RE=<pattern>`: until then RL-3 checks the environment only.",
+    "Create the release environment (Settings → Environments) named as RELEASE_ENVIRONMENT_RE expects, limit its deployment tags to v*, and keep in it only the secret the release step needs, never the production deploy key. A secret that builds from the default branch also need goes in a second environment, open to the default branch and v* tags, that RELEASE_ENVIRONMENT_RE names too (docs/conventions/release.md).",
+    "If the project's own tag workflow publishes the GitHub Release, turn the kit's off with `update <dir> --set GITHUB_RELEASE=off`.",
+    "Name the repository secrets that reach production with `update <dir> --set PRODUCTION_SECRETS_RE=<pattern>`: until then RL-3 checks the environment only. RL-3 goes by name: name the secrets that grant access (the deploy key), not every name production also uses.",
     "Fill docs/runbook/release.md: the manifests the preparation pull request bumps, the build steps a tag starts, the smoke test, and add its row to the index of docs/runbook/README.md."
   ]
 }
